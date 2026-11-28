@@ -401,32 +401,24 @@ function HHFilterSheet({ filterStatus, filterRoom, centerName, centersList = [],
 /* ──────────────────────────────────────────────
    Room Assignment Sheet
    ────────────────────────────────────────────── */
-function RoomAssignSheet({ household, centersList = [], centerRooms, onAssign, onClose }) {
-  const [selectedCenterId, setSelectedCenterId] = useState(() => {
-    const householdCenter = centersList.find((center) =>
-      (household.centerId && center.id === household.centerId) ||
-      center.displayName === household.center ||
-      center.name === household.center
-    );
-    return householdCenter?.id || household.centerId || '';
-  });
+function RoomAssignSheet({ household, center, centerRooms, onAssign, onClose }) {
   const [feedback, setFeedback] = useState(null);
 
-  const matchedCenterObj = centersList.find((center) => center.id === selectedCenterId) ||
-    centersList.find((center) =>
-      center.displayName === household.center || center.name === household.center
-    ) ||
-    centersList[0] ||
-    null;
-  const selectedCenter = matchedCenterObj?.displayName || matchedCenterObj?.name || '';
-
-  const rooms = (centerRooms && centerRooms[matchedCenterObj?.id]) || matchedCenterObj?.rooms || [];
+  const selectedCenter = center?.displayName || center?.name || '';
+  const rooms = (center?.id && centerRooms?.[center.id]) || center?.rooms || [];
   const neededSlots = household.familyCount || 1;
+  const isCurrentRoom = (room) => household.room === room.id &&
+    (household.centerId === center?.id || household.center === selectedCenter);
 
   // Auto-Assign Logic
   const assignRoom = async (room, successMessage) => {
+    if (!center?.id) {
+      setFeedback({ type: 'error', message: 'No evacuation center is selected. Choose a center before assigning a room.' });
+      return;
+    }
+
     try {
-      const result = await onAssign(household.id, room, matchedCenterObj?.id, neededSlots);
+      const result = await onAssign(household.id, room, center.id, neededSlots);
       if (result?.success === false) {
         setFeedback({ type: 'error', message: result.message });
         return;
@@ -449,11 +441,12 @@ function RoomAssignSheet({ household, centersList = [], centerRooms, onAssign, o
   const handleAutoAssign = () => {
     // Look for first room that has enough space and isn't already the current room
     const candidate = rooms.find(
-      (r) => r.id !== household.room && (r.capacity - r.occupied) >= neededSlots
+      (room) => !isCurrentRoom(room) && (room.capacity - room.occupied) >= neededSlots
     );
 
     if (!candidate) {
-      if (rooms.some((r) => r.id === household.room && (r.capacity - r.occupied + neededSlots) >= neededSlots)) {
+      if (rooms.some((room) => isCurrentRoom(room) &&
+        (room.capacity - room.occupied + neededSlots) >= neededSlots)) {
         setFeedback({
           type: 'info',
           message: `${household.name} is already assigned to Room ${household.room}, which has adequate capacity!`,
@@ -462,7 +455,7 @@ function RoomAssignSheet({ household, centersList = [], centerRooms, onAssign, o
       }
       setFeedback({
         type: 'error',
-        message: `Validation Error: No room in "${selectedCenter}" has ${neededSlots} free slots! Please select another center.`,
+        message: `Validation Error: No room in "${selectedCenter}" has enough free slots for this household.`,
       });
       return;
     }
@@ -472,8 +465,7 @@ function RoomAssignSheet({ household, centersList = [], centerRooms, onAssign, o
 
   // Manual Assign Logic with validation
   const handleManualAssign = (room) => {
-    const isCurrent = household.room === room.id && household.center === selectedCenter;
-    if (isCurrent) {
+    if (isCurrentRoom(room)) {
       setFeedback({
         type: 'info',
         message: `${household.name} is already assigned to Room ${room.id}.`,
@@ -528,34 +520,15 @@ function RoomAssignSheet({ household, centersList = [], centerRooms, onAssign, o
           </div>
         </div>
 
-        {/* Center Selector */}
+        {/* Current Center */}
         <div className="vin-room-center-select-wrap">
           <label className="vin-mob-input-label">
             <Building size={13} style={{ display: 'inline', marginRight: 4, verticalAlign: '-1px' }} />
-            EVACUATION CENTER
+            CURRENT EVACUATION CENTER
           </label>
-          <select
-            className="vin-mob-select"
-            value={matchedCenterObj?.id || ''}
-            onChange={(e) => {
-              setSelectedCenterId(e.target.value);
-              setFeedback(null);
-            }}
-          >
-            {centersList
-              .slice()
-              .sort((a, b) =>
-                (a.displayName || a.name || '').localeCompare(
-                  b.displayName || b.name || '',
-                  undefined,
-                  { sensitivity: 'base', numeric: true }
-                )
-              )
-              .map((c) => {
-                const val = c.displayName || c.name;
-                return <option key={c.id || val} value={c.id || ''}>{val}</option>;
-              })}
-          </select>
+          <div className="vin-room-current-center">
+            {selectedCenter || 'No center selected'}
+          </div>
         </div>
 
         {/* Assignment result dialog */}
@@ -595,6 +568,7 @@ function RoomAssignSheet({ household, centersList = [], centerRooms, onAssign, o
             type="button"
             className="vin-auto-assign-action-btn"
             onClick={handleAutoAssign}
+            disabled={!center?.id}
           >
             Auto-Assign
           </button>
@@ -602,10 +576,16 @@ function RoomAssignSheet({ household, centersList = [], centerRooms, onAssign, o
 
         {/* Rooms Grid */}
         <div className="vin-room-cards-container">
+          {!center?.id && (
+            <p className="vin-room-empty">Choose a center after login before assigning a room.</p>
+          )}
+          {center?.id && rooms.length === 0 && (
+            <p className="vin-room-empty">No rooms are configured for {selectedCenter}.</p>
+          )}
           {rooms.map((room) => {
             const remaining = Math.max(0, room.capacity - room.occupied);
             const percentFilled = Math.min(100, Math.round((room.occupied / room.capacity) * 100));
-            const isCurrent = household.room === room.id && household.center === selectedCenter;
+            const isCurrent = isCurrentRoom(room);
             const hasCapacity = remaining >= neededSlots;
             const isFull = remaining <= 0;
 
@@ -716,6 +696,7 @@ export default function MobileHouseholds() {
   }, [search]);
 
   const queryCenterId = assignedCenterObj?.id || assignedCenterId || '';
+  const currentCenter = centers.find((center) => center.id === queryCenterId) || assignedCenterObj || null;
   useEffect(() => {
     const channel = supabase
       .channel('mobile-household-assignment-sync')
@@ -1672,7 +1653,7 @@ export default function MobileHouseholds() {
       {assigningHousehold && (
         <RoomAssignSheet
           household={displayedAssigningHousehold}
-          centersList={centers}
+          center={currentCenter}
           centerRooms={centerRooms}
           onAssign={handleAssignRoom}
           onClose={() => setAssigningHousehold(null)}

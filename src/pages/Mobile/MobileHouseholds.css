@@ -655,11 +655,30 @@
   color: #b45309;
 }
 
-/* Center Selector */
+/* Current Center */
 .vin-room-center-select-wrap {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.vin-room-current-center {
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
+.vin-room-empty {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 16px;
+  color: #64748b;
+  font-size: 0.85rem;
+  text-align: center;
 }
 
 /* Auto-Assign Action Button (Right-aligned in section header) */
@@ -678,6 +697,11 @@
   transition: all 0.15s ease;
   box-shadow: 0 2px 6px rgba(107, 33, 168, 0.2);
   white-space: nowrap;
+}
+
+.vin-auto-assign-action-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .vin-auto-assign-action-btn:hover {
