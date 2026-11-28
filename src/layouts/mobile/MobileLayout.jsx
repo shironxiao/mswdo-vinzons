@@ -4,6 +4,8 @@ import {
   Wifi,
   WifiOff,
   User,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
 import { MOBILE_NAV_ITEMS } from './mobileNavConfig';
 import { ConfirmModal } from '../../components/ConfirmModal.jsx';
@@ -17,6 +19,7 @@ import './MobileLayout.css';
 export default function MobileLayout({ children }) {
   const navigate = useNavigate();
   const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const [autoSyncResult, setAutoSyncResult] = useState(null);
   const {
     centers,
     assignedCenter,
@@ -39,6 +42,12 @@ export default function MobileLayout({ children }) {
     const updatePending = () => {
       getPendingMutationsCount().then(setPendingCount).catch(() => {});
     };
+    const handleAutoSyncComplete = (event) => {
+      const result = event.detail;
+      if (result?.status === 'success' && ((result.flushed || 0) > 0 || (result.failures || []).length > 0)) {
+        setAutoSyncResult(result);
+      }
+    };
 
     updatePending();
 
@@ -46,12 +55,14 @@ export default function MobileLayout({ children }) {
     window.addEventListener('offline', handleOffline);
     window.addEventListener(SYNC_QUEUE_EVENT, updatePending);
     window.addEventListener('vinzons-sync-state-changed', updatePending);
+    window.addEventListener('vinzons-auto-sync-complete', handleAutoSyncComplete);
 
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener(SYNC_QUEUE_EVENT, updatePending);
       window.removeEventListener('vinzons-sync-state-changed', updatePending);
+      window.removeEventListener('vinzons-auto-sync-complete', handleAutoSyncComplete);
     };
   }, []);
 
@@ -119,6 +130,47 @@ export default function MobileLayout({ children }) {
       </div>
 
       {/* Custom Logout Confirmation Dialog */}
+      {autoSyncResult && (
+        <div className="vin-mob-sheet-overlay" onClick={() => setAutoSyncResult(null)} style={{ zIndex: 1200 }}>
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="auto-sync-title"
+            className="vin-mob-sheet-content"
+            onClick={(event) => event.stopPropagation()}
+            style={{ maxWidth: 420 }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
+              {autoSyncResult.failures?.length
+                ? <AlertCircle size={24} color="#b45309" />
+                : <CheckCircle2 size={24} color="#15803d" />}
+              <h2 id="auto-sync-title" className="vin-mob-sheet-title" style={{ margin: 0 }}>
+                {autoSyncResult.failures?.length ? 'Sync needs attention' : 'Offline data synced'}
+              </h2>
+            </div>
+            {autoSyncResult.failures?.length ? (
+              <p style={{ color: '#475569', lineHeight: 1.5 }}>
+                {autoSyncResult.flushed || 0} record(s) synced. {autoSyncResult.failures.length} record(s) need review, including {autoSyncResult.failures.filter((failure) => failure.duplicate).length} duplicate(s). Open Sync Status to see which record failed, edit its details, or remove it from the upload queue.
+              </p>
+            ) : (
+              <p style={{ color: '#475569', lineHeight: 1.5 }}>
+                {autoSyncResult.flushed} offline record(s) uploaded successfully. Your device is now up to date.
+              </p>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
+              {autoSyncResult.failures?.length > 0 && (
+                <button type="button" className="vin-mob-sheet-submit-btn" onClick={() => { setAutoSyncResult(null); navigate('/mobile/sync-status'); }}>
+                  Review records
+                </button>
+              )}
+              <button type="button" onClick={() => setAutoSyncResult(null)} style={{ border: '1px solid #cbd5e1', borderRadius: 8, padding: '9px 14px', background: '#fff', color: '#475569', fontWeight: 700 }}>
+                Done
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
       <ConfirmModal
         isOpen={showLogoutModal}
         title="Log Out"

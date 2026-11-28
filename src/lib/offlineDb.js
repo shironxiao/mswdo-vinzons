@@ -44,7 +44,7 @@ export async function queuePendingMutation(type, table, payload) {
  */
 export async function getPendingMutationsCount() {
   try {
-    return await db.pending_mutations.where('status').equals('pending').count();
+    return await db.pending_mutations.where('status').anyOf('pending', 'failed').count();
   } catch {
     return 0;
   }

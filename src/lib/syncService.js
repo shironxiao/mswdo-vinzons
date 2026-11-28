@@ -35,6 +35,7 @@ export async function flushPendingMutations() {
   if (pendingList.length === 0) return { flushed: 0, pending: 0 };
 
   let flushedCount = 0;
+  const failures = [];
 
   for (const item of pendingList) {
     try {
@@ -342,14 +343,17 @@ export async function flushPendingMutations() {
       flushedCount += 1;
     } catch (err) {
       console.warn('Failed to flush mutation:', item, err);
-      await markPendingMutationFailed(item.id, err.message || String(err));
+      const message = err.message || String(err);
+      const duplicate = err.code === '23505' || /duplicate|already exists|unique constraint/i.test(message);
+      failures.push({ id: item.id, type: item.type, payload: item.payload, error: message, duplicate });
+      await markPendingMutationFailed(item.id, message);
       // Stop sequential execution on severe network failure so order is preserved
       break;
     }
   }
 
   notifySyncQueueChanged();
-  return { flushed: flushedCount, pending: await getPendingMutationsCount() };
+  return { flushed: flushedCount, pending: await getPendingMutationsCount(), failures };
 }
 
 /**
@@ -486,6 +490,7 @@ export async function syncNow(options = {}) {
       status: 'success',
       flushed: pushResult.flushed,
       pending: pushResult.pending,
+      failures: pushResult.failures || [],
       pulled: pullResult.success,
       timestamp: pullResult.timestamp || new Date().toISOString(),
     };
@@ -832,6 +837,8 @@ export async function getSyncStatusSummary() {
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => {
     console.log('[SyncService] Device is back online. Auto-flushing pending changes...');
-    syncNow();
+    syncNow().then((result) => {
+      window.dispatchEvent(new CustomEvent('vinzons-auto-sync-complete', { detail: result }));
+    });
   });
 }

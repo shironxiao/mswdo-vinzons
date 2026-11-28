@@ -1,8 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
-  Home,
   Building,
-  Ticket,
   Activity,
   ChevronRight,
   MapPin,
@@ -68,8 +66,6 @@ export default function MobileDashboard() {
 
   // Fast, lightweight counts queried directly via Supabase HEAD requests
   const [metrics, setMetrics] = useState({
-    householdsCount: 0,
-    stubsCount: 0,
     monitoringCount: 0,
     loading: true,
   });
@@ -86,18 +82,10 @@ export default function MobileDashboard() {
     // If offline, directly read from local Dexie database
     if (!isOnline()) {
       try {
-        const hhLocal = activeCenterId 
-          ? await db.households.where('centerId').equals(activeCenterId).count()
-          : await db.households.count();
-        const stubsLocal = activeCenterId
-          ? await db.households.where('centerId').equals(activeCenterId).filter((h) => Boolean(h.stubIssued)).count()
-          : await db.households.filter((h) => Boolean(h.stubIssued)).count();
         const monLocal = activeCenterId
           ? await db.monitoring_logs.where('centerId').equals(activeCenterId).count()
           : await db.monitoring_logs.count();
         setMetrics({
-          householdsCount: hhLocal,
-          stubsCount: stubsLocal,
           monitoringCount: monLocal,
           loading: false,
         });
@@ -108,43 +96,25 @@ export default function MobileDashboard() {
     }
 
     try {
-      let hhQuery = supabase.from('households').select('*', { count: 'exact', head: true });
-      let stubsQuery = supabase.from('households').select('*', { count: 'exact', head: true }).eq('stub_issued', true);
       let monQuery = supabase.from('monitoring_logs').select('*', { count: 'exact', head: true });
 
       if (activeCenterId) {
-        hhQuery = hhQuery.eq('center_id', activeCenterId);
-        stubsQuery = stubsQuery.eq('center_id', activeCenterId);
         monQuery = monQuery.eq('center_id', activeCenterId);
       }
 
-      const [hhRes, stubsRes, monRes] = await Promise.all([
-        hhQuery,
-        stubsQuery,
-        monQuery,
-      ]);
+      const monRes = await monQuery;
 
       setMetrics({
-        householdsCount: hhRes.count ?? 0,
-        stubsCount: stubsRes.count ?? 0,
         monitoringCount: monRes.count ?? 0,
         loading: false,
       });
     } catch (err) {
       console.warn('Error loading dashboard scoped metrics, falling back to Dexie:', err);
       try {
-        const hhLocal = activeCenterId 
-          ? await db.households.where('centerId').equals(activeCenterId).count()
-          : await db.households.count();
-        const stubsLocal = activeCenterId
-          ? await db.households.where('centerId').equals(activeCenterId).filter((h) => Boolean(h.stubIssued)).count()
-          : await db.households.filter((h) => Boolean(h.stubIssued)).count();
         const monLocal = activeCenterId
           ? await db.monitoring_logs.where('centerId').equals(activeCenterId).count()
           : await db.monitoring_logs.count();
         setMetrics({
-          householdsCount: hhLocal,
-          stubsCount: stubsLocal,
           monitoringCount: monLocal,
           loading: false,
         });
@@ -515,22 +485,6 @@ export default function MobileDashboard() {
 
       {/* 2x2 Scoped Dynamic Metric Cards Grid */}
       <div className="vin-mob-metrics-grid">
-        {/* Card 1: Households in this Station */}
-        <div
-          className="vin-mob-metric-card"
-          onClick={() => navigate('/mobile/households')}
-          style={{ cursor: 'pointer' }}
-          title="View Households"
-        >
-          <div className="vin-mob-icon-box green">
-            <Home size={22} />
-          </div>
-          <div className="vin-mob-metric-val">{metrics.householdsCount}</div>
-          <div className="vin-mob-metric-lbl">
-            {assignedCenterObj ? 'Station Families' : 'Households'}
-          </div>
-        </div>
-
         {/* Card 2: Center Rooms & Capacity */}
         <div
           className="vin-mob-metric-card"
@@ -543,20 +497,6 @@ export default function MobileDashboard() {
           </div>
           <div className="vin-mob-metric-val">{centerCardDetails.value}</div>
           <div className="vin-mob-metric-lbl">{centerCardDetails.label}</div>
-        </div>
-
-        {/* Card 3: Stubs Issued in this Station */}
-        <div
-          className="vin-mob-metric-card"
-          onClick={() => navigate('/mobile/households')}
-          style={{ cursor: 'pointer' }}
-          title="View Households & Stubs"
-        >
-          <div className="vin-mob-icon-box yellow">
-            <Ticket size={22} />
-          </div>
-          <div className="vin-mob-metric-val">{metrics.stubsCount}</div>
-          <div className="vin-mob-metric-lbl">Stubs Issued</div>
         </div>
 
         {/* Card 4: Attendance Checks in this Station */}

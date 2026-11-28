@@ -20,6 +20,17 @@ export default function MobileSyncStatus() {
   });
 
   const [syncMessage, setSyncMessage] = useState(null);
+  const [queuedRecords, setQueuedRecords] = useState([]);
+  const [editingRecord, setEditingRecord] = useState(null);
+
+  const refreshQueue = useCallback(async () => {
+    try {
+      const records = await db.pending_mutations.where('status').anyOf('pending', 'failed').sortBy('id');
+      setQueuedRecords(records);
+    } catch {
+      setQueuedRecords([]);
+    }
+  }, []);
 
   // Refresh status summary
   const refreshStatus = useCallback(async () => {
@@ -36,10 +47,11 @@ export default function MobileSyncStatus() {
         db.monitoring_logs.count().catch(() => 0),
       ]);
       setDbCounts({ households: hhCount, logs: logsCount });
+      await refreshQueue();
     } catch (err) {
       console.warn('Could not read sync status:', err);
     }
-  }, []);
+  }, [refreshQueue]);
 
   useEffect(() => {
     refreshStatus();
@@ -57,14 +69,16 @@ export default function MobileSyncStatus() {
     window.addEventListener('offline', handleOffline);
     window.addEventListener(SYNC_QUEUE_EVENT, refreshStatus);
     window.addEventListener('vinzons-sync-state-changed', refreshStatus);
+    window.addEventListener(SYNC_QUEUE_EVENT, refreshQueue);
 
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener(SYNC_QUEUE_EVENT, refreshStatus);
       window.removeEventListener('vinzons-sync-state-changed', refreshStatus);
+      window.removeEventListener(SYNC_QUEUE_EVENT, refreshQueue);
     };
-  }, [refreshStatus]);
+  }, [refreshStatus, refreshQueue]);
 
   const handleSync = async () => {
     setSyncMessage(null);
@@ -73,13 +87,16 @@ export default function MobileSyncStatus() {
     const res = await syncNow();
 
     await refreshStatus();
+    await refreshQueue();
     setSyncState((prev) => ({ ...prev, isSyncing: false }));
 
     if (res.status === 'success') {
       const flushedCount = res.flushed || 0;
       setSyncMessage({
-        type: 'success',
-        text: flushedCount > 0
+        type: res.failures?.length ? 'warning' : 'success',
+        text: res.failures?.length
+          ? `${flushedCount} record(s) synced; ${res.failures.length} record(s) need review below.`
+          : flushedCount > 0
           ? `Uploaded ${flushedCount} pending offline record(s) and synced with cloud!`
           : 'Database is up to date with Supabase cloud.',
       });
@@ -95,6 +112,37 @@ export default function MobileSyncStatus() {
         text: res.error || 'Failed to sync. Please check your connection.',
       });
     }
+  };
+
+  const saveQueuedRecord = async () => {
+    if (!editingRecord) return;
+    await db.pending_mutations.update(editingRecord.id, {
+      payload: editingRecord.payload,
+      status: 'pending',
+      lastError: null,
+    });
+    if (editingRecord.payload.tempId) {
+      await db.households.update(editingRecord.payload.tempId, {
+        householdCode: editingRecord.payload.householdCode,
+        headName: editingRecord.payload.head,
+        name: editingRecord.payload.head,
+        barangay: editingRecord.payload.barangay,
+        purok: editingRecord.payload.purok,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+    setEditingRecord(null);
+    await refreshQueue();
+    await refreshStatus();
+  };
+
+  const deleteQueuedRecord = async (record) => {
+    await db.pending_mutations.delete(record.id);
+    if (record.type === 'CREATE_HOUSEHOLD' && record.payload?.tempId) {
+      await db.households.delete(record.payload.tempId);
+    }
+    await refreshQueue();
+    await refreshStatus();
   };
 
   const formattedLastSync = syncState.lastSyncTime
@@ -237,6 +285,57 @@ export default function MobileSyncStatus() {
           <RefreshCw size={20} className={syncState.isSyncing ? 'animate-spin' : ''} />
           <span>{syncState.isSyncing ? 'Syncing...' : 'Sync Now'}</span>
         </button>
+
+        {queuedRecords.length > 0 && (
+          <section style={{ marginTop: 18, borderTop: '1px solid #e2e8f0', paddingTop: 16 }}>
+            <h2 style={{ margin: '0 0 6px', fontSize: '1rem', color: '#0f172a' }}>Offline records to upload</h2>
+            <p style={{ margin: '0 0 12px', color: '#64748b', fontSize: '.82rem', lineHeight: 1.45 }}>
+              Failed records stay on this device. Review the message, correct the details, then sync again. Removing a record deletes it from the offline upload queue.
+            </p>
+            <div style={{ display: 'grid', gap: 10 }}>
+              {queuedRecords.map((record) => {
+                const payload = record.payload || {};
+                const isCreate = record.type === 'CREATE_HOUSEHOLD';
+                const isDuplicate = /duplicate|already exists|unique constraint/i.test(record.lastError || '');
+                const displayName = payload.head || payload.headName || payload.logData?.checkedBy || 'Offline change';
+                return (
+                  <article key={record.id} style={{ padding: 12, border: `1px solid ${record.lastError ? '#fed7aa' : '#e2e8f0'}`, borderRadius: 10, background: '#fff' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+                      <div>
+                        <strong style={{ color: '#0f172a', fontSize: '.88rem' }}>{displayName}</strong>
+                        <div style={{ color: '#64748b', fontSize: '.76rem', marginTop: 3 }}>{record.type.replaceAll('_', ' ')} · {new Date(record.clientTimestamp).toLocaleString()}</div>
+                        {payload.householdCode && <div style={{ color: '#64748b', fontSize: '.76rem', marginTop: 3 }}>Household code: {payload.householdCode}</div>}
+                      </div>
+                      {isDuplicate && <span style={{ color: '#b45309', fontSize: '.72rem', fontWeight: 800 }}>DUPLICATE</span>}
+                    </div>
+                    {record.lastError && <p style={{ color: '#9a3412', fontSize: '.78rem', margin: '8px 0' }}>{record.lastError}</p>}
+                    {editingRecord?.id === record.id ? (
+                      <div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
+                        {[
+                          ['head', 'Family head'], ['householdCode', 'Household code'], ['barangay', 'Barangay'], ['purok', 'Purok'],
+                        ].map(([key, label]) => (
+                          <label key={key} style={{ display: 'grid', gap: 4, color: '#475569', fontSize: '.76rem', fontWeight: 700 }}>
+                            {label}
+                            <input className="vin-mob-select" value={editingRecord.payload[key] || ''} onChange={(event) => setEditingRecord((current) => ({ ...current, payload: { ...current.payload, [key]: event.target.value } }))} />
+                          </label>
+                        ))}
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                          <button type="button" onClick={() => setEditingRecord(null)} style={{ border: '1px solid #cbd5e1', borderRadius: 8, padding: '8px 12px', background: '#fff', color: '#475569', fontWeight: 700 }}>Cancel</button>
+                          <button type="button" onClick={saveQueuedRecord} className="vin-mob-sync-btn" style={{ width: 'auto', margin: 0, padding: '8px 12px' }}>Save changes</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 10 }}>
+                        {isCreate && <button type="button" onClick={() => setEditingRecord({ ...record, payload: { ...payload } })} style={{ border: '1px solid #cbd5e1', borderRadius: 8, padding: '8px 12px', background: '#fff', color: '#6b21a8', fontWeight: 700 }}>Edit details</button>}
+                        <button type="button" onClick={() => deleteQueuedRecord(record)} style={{ border: '1px solid #fecaca', borderRadius: 8, padding: '8px 12px', background: '#fff', color: '#b91c1c', fontWeight: 700 }}>Remove</button>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', color: '#7c3aed', fontSize: '0.82rem', fontWeight: 600, lineHeight: 1.4 }}>
           <CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
