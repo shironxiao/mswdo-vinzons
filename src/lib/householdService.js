@@ -1460,8 +1460,8 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
     const existing = (await db.households.get(id)) || {};
     const detailEntry = await db.household_details.get(id);
     const base = detailEntry?.data || existing;
-    let localRoomId = base.roomId || null;
-    if (!preservePlacement && centerId && formData.room && formData.room !== 'Unassigned') {
+    let localRoomId = formData.roomId || base.roomId || null;
+    if (!localRoomId && !preservePlacement && centerId && formData.room && formData.room !== 'Unassigned') {
       const localRooms = await db.rooms.where('centerId').equals(centerId).toArray();
       localRoomId = localRooms.find((room) => room.name === formData.room)?.id || localRoomId;
     }
@@ -1506,24 +1506,27 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
   }
 
   try {
-    let roomId = null;
-    if (!preservePlacement && centerId && formData.room && formData.room !== 'Unassigned') {
-      const { data: roomData } = await supabase
+    let roomId = formData.roomId || null;
+    if (!roomId && !preservePlacement && centerId && formData.room && formData.room !== 'Unassigned') {
+      const { data: roomData, error: roomLookupError } = await supabase
         .from('rooms')
         .select('id')
         .eq('center_id', centerId)
         .eq('room_name', formData.room)
         .maybeSingle();
+      if (roomLookupError) throw roomLookupError;
 
       if (roomData) {
         roomId = roomData.id;
       } else {
-        const { data: newRoom } = await supabase
+        const { data: newRoom, error: createRoomError } = await supabase
           .from('rooms')
           .insert({ center_id: centerId, room_name: formData.room, capacity_individuals: 30 })
           .select('id')
           .single();
-        if (newRoom) roomId = newRoom.id;
+        if (createRoomError) throw createRoomError;
+        if (!newRoom) throw new Error(`Could not create room "${formData.room}".`);
+        roomId = newRoom.id;
       }
     }
 

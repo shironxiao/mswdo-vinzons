@@ -1021,6 +1021,7 @@ export default function MobileHouseholds() {
           characteristicsRemarks: household.characteristicsRemarks,
           center: resolvedCenterName,
           centerId: center.id,
+          roomId: room.dbId || null,
           room: resolvedRoomName,
         }, centers);
       } else {

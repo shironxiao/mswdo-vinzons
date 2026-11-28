@@ -259,24 +259,27 @@ export async function flushPendingMutations() {
         const { id, formData, preservePlacement } = payload;
         const now = new Date().toISOString();
         const centerId = formData.centerId || null;
-        let roomId = null;
+        let roomId = formData.roomId || null;
 
-        if (!preservePlacement && centerId && formData.room && formData.room !== 'Unassigned') {
-          const { data: existingRoom } = await supabase
+        if (!roomId && !preservePlacement && centerId && formData.room && formData.room !== 'Unassigned') {
+          const { data: existingRoom, error: roomLookupError } = await supabase
             .from('rooms')
             .select('id')
             .eq('center_id', centerId)
             .eq('room_name', formData.room)
             .maybeSingle();
+          if (roomLookupError) throw roomLookupError;
           if (existingRoom) {
             roomId = existingRoom.id;
           } else {
-            const { data: newRoom } = await supabase
+            const { data: newRoom, error: createRoomError } = await supabase
               .from('rooms')
               .insert({ center_id: centerId, room_name: formData.room, capacity_individuals: 30 })
               .select('id')
               .maybeSingle();
-            if (newRoom) roomId = newRoom.id;
+            if (createRoomError) throw createRoomError;
+            if (!newRoom) throw new Error(`Could not create room "${formData.room}".`);
+            roomId = newRoom.id;
           }
         }
 
