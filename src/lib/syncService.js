@@ -550,7 +550,7 @@ export function getCenterCommunityBarangay(center) {
  * Build the Supabase OR filter to select ALL households in the database belonging to a center
  * (via official barangay/purok assignments, center community fallback, or current center_id assignment).
  */
-export function buildCenterHouseholdFilter(centerId, center, assignments = []) {
+function buildCenterHouseholdFilterTerms(centerId, center, assignments = []) {
   const quoteVal = (v) => `"${String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
   const orFilters = [`center_id.eq.${quoteVal(centerId)}`];
   const centerAssignments = (assignments || []).filter(
@@ -575,7 +575,11 @@ export function buildCenterHouseholdFilter(centerId, center, assignments = []) {
     }
   }
 
-  return orFilters.join(',');
+  return [...new Set(orFilters)];
+}
+
+export function buildCenterHouseholdFilter(centerId, center, assignments = []) {
+  return buildCenterHouseholdFilterTerms(centerId, center, assignments).join(',');
 }
 
 /**
@@ -646,69 +650,77 @@ export async function downloadCenterOfflinePack(centerId, centersList = [], onPr
   const targetCenter = centerData || matchedCenter;
 
   // 3. Build comprehensive filter for ALL households in the database belonging to this center
-  const combinedFilter = buildCenterHouseholdFilter(centerId, targetCenter, allAssignments);
-
-  // Get exact count for accurate progress bar
-  const { count: expectedCount } = await supabase
-    .from('households')
-    .select('id', { count: 'exact', head: true })
-    .or(combinedFilter);
-
   const BATCH_SIZE = 100; // Small batches keep RAM low on budget phones
-  let downloadedCount = 0;
-  const downloadedHouseholdIds = [];
-  const totalExpected = typeof expectedCount === 'number' && expectedCount > 0 ? expectedCount : 100;
+  const filterTerms = buildCenterHouseholdFilterTerms(centerId, targetCenter, allAssignments);
+  // Keep each PostgREST OR expression short. Centers with many assigned
+  // barangay/purok pairs can otherwise exceed URL or parser limits.
+  const FILTER_GROUP_SIZE = 8;
+  const filterGroups = [];
+  for (let index = 0; index < filterTerms.length; index += FILTER_GROUP_SIZE) {
+    filterGroups.push(filterTerms.slice(index, index + FILTER_GROUP_SIZE));
+  }
 
-  for (let offset = 0; ; offset += BATCH_SIZE) {
-    const { data: batch, error: batchErr } = await supabase
+  let expectedCount = 0;
+  for (const terms of filterGroups) {
+    const { count, error } = await supabase
       .from('households')
-      .select(HOUSEHOLD_DETAIL_SELECT)
-      .or(combinedFilter)
-      .order('head_name', { ascending: true })
-      .order('id', { ascending: true })
-      .range(offset, offset + BATCH_SIZE - 1);
+      .select('id', { count: 'exact', head: true })
+      .or(terms.join(','));
+    if (error) throw error;
+    expectedCount += count || 0;
+  }
+  await yieldToUi();
 
-    if (batchErr) throw batchErr;
-    const rows = batch || [];
-    if (rows.length === 0) break;
+  const downloadedHouseholdIds = new Set();
+  for (const terms of filterGroups) {
+    for (let offset = 0; ; offset += BATCH_SIZE) {
+      const { data: batch, error: batchErr } = await supabase
+        .from('households')
+        .select(HOUSEHOLD_DETAIL_SELECT)
+        .or(terms.join(','))
+        .order('head_name', { ascending: true })
+        .order('id', { ascending: true })
+        .range(offset, offset + BATCH_SIZE - 1);
 
-    rows.forEach((r) => {
-      if (r?.id) downloadedHouseholdIds.push(r.id);
-    });
+      if (batchErr) throw batchErr;
+      const rows = batch || [];
+      if (rows.length === 0) break;
 
-    const normalizedBatch = rows
-      .map((row) => normalizeHousehold(row, centersList))
-      .filter((h) => h && !protectedHouseholdIds.has(h.id));
+      const uniqueRows = rows.filter((row) => row?.id && !downloadedHouseholdIds.has(row.id));
+      uniqueRows.forEach((row) => downloadedHouseholdIds.add(row.id));
+      const normalizedBatch = uniqueRows
+        .map((row) => normalizeHousehold(row, centersList))
+        .filter((household) => household && !protectedHouseholdIds.has(household.id));
 
-    if (normalizedBatch.length > 0) {
-      await db.households.bulkPut(normalizedBatch);
-      await db.household_details.bulkPut(
-        normalizedBatch.map((h) => ({
-          id: h.id,
-          data: h,
-          updatedAt: Date.now(),
-        }))
-      );
+      if (normalizedBatch.length > 0) {
+        await db.households.bulkPut(normalizedBatch);
+        await db.household_details.bulkPut(
+          normalizedBatch.map((household) => ({
+            id: household.id,
+            data: household,
+            updatedAt: Date.now(),
+          }))
+        );
+      }
+
+      const downloadedCount = downloadedHouseholdIds.size;
+      const ratio = expectedCount > 0 ? Math.min(0.99, downloadedCount / expectedCount) : 0;
+      onProgress?.({
+        percent: Math.round(30 + ratio * 65),
+        label: `Downloading households (${downloadedCount}${expectedCount ? ` / about ${expectedCount}` : ''})...`,
+      });
+
+      await yieldToUi();
+      if (rows.length < BATCH_SIZE) break;
     }
-
-    downloadedCount += rows.length;
-    const ratio = Math.min(1, downloadedCount / totalExpected);
-    const percent = Math.round(30 + ratio * 65);
-    onProgress?.({
-      percent,
-      label: `Downloading households (${downloadedCount}${expectedCount ? ` / ${expectedCount}` : ''})...`,
-    });
-
-    await yieldToUi();
-    if (rows.length < BATCH_SIZE) break;
   }
 
   const nowIso = new Date().toISOString();
   const packMeta = {
     centerId,
     centerName: centerData?.name || matchedCenter?.displayName || matchedCenter?.name || 'Evacuation Center',
-    householdCount: downloadedCount,
-    householdIds: downloadedHouseholdIds,
+    householdCount: downloadedHouseholdIds.size,
+    householdIds: [...downloadedHouseholdIds],
     downloadedAt: nowIso,
   };
   await setSyncMeta(`center_pack_${centerId}`, packMeta);
