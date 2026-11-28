@@ -682,43 +682,88 @@
   transform: scale(0.97);
 }
 
-/* Feedback Alert Banner */
-.vin-room-feedback-banner {
+/* Room Assignment Result Dialog */
+.vin-room-result-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  border-radius: 12px;
-  padding: 11px 14px;
-  font-size: 0.82rem;
-  line-height: 1.4;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.58);
   animation: fadeIn 0.15s ease-out;
 }
 
-.vin-room-feedback-banner.success {
-  background: #f5f3ff;
-  border: 1.5px solid #ddd6fe;
+.vin-room-result-panel {
+  width: min(100%, 360px);
+  padding: 26px 22px 20px;
+  border: 1px solid #e2e8f0;
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: 0 24px 70px rgba(15, 23, 42, 0.28);
+  text-align: center;
+  animation: vinRoomResultIn 0.2s ease-out;
+}
+
+.vin-room-result-icon {
+  width: 52px;
+  height: 52px;
+  margin: 0 auto 12px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+
+.vin-room-result-panel.success .vin-room-result-icon {
   color: #6b21a8;
+  background: #f3e8ff;
 }
 
-.vin-room-feedback-banner.error {
-  background: #fef2f2;
-  border: 1.5px solid #fca5a5;
-  color: #991b1b;
+.vin-room-result-panel.error .vin-room-result-icon {
+  color: #b91c1c;
+  background: #fee2e2;
 }
 
-.vin-room-feedback-banner.info {
-  background: #eff6ff;
-  border: 1.5px solid #bfdbfe;
-  color: #1e40af;
+.vin-room-result-panel.info .vin-room-result-icon {
+  color: #1d4ed8;
+  background: #dbeafe;
 }
 
-.vin-room-feed-icon {
-  flex-shrink: 0;
-  margin-top: 1px;
+.vin-room-result-panel h3 {
+  margin: 0;
+  color: #0f172a;
+  font-size: 1.08rem;
+  font-weight: 800;
 }
 
-.vin-room-feed-text {
-  font-weight: 600;
+.vin-room-result-panel p {
+  margin: 8px 0 20px;
+  color: #475569;
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.vin-room-result-panel button {
+  width: 100%;
+  min-height: 44px;
+  border: 0;
+  border-radius: 12px;
+  background: #6b21a8;
+  color: #ffffff;
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.vin-room-result-panel button:focus-visible {
+  outline: 3px solid #c4b5fd;
+  outline-offset: 3px;
+}
+
+@keyframes vinRoomResultIn {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 /* Room List Header */

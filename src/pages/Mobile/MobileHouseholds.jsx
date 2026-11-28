@@ -424,6 +424,22 @@ function RoomAssignSheet({ household, centersList = [], centerRooms, onAssign, o
   const neededSlots = household.familyCount || 1;
 
   // Auto-Assign Logic
+  const assignRoom = async (room, successMessage) => {
+    try {
+      const result = await onAssign(household.id, room.id, selectedCenter, neededSlots);
+      if (result?.success === false) {
+        setFeedback({ type: 'error', message: result.message });
+        return;
+      }
+      setFeedback({ type: 'success', message: successMessage });
+    } catch (error) {
+      setFeedback({
+        type: 'error',
+        message: error.message || 'Could not assign this household. Please try again.',
+      });
+    }
+  };
+
   const handleAutoAssign = () => {
     // Look for first room that has enough space and isn't already the current room
     const candidate = rooms.find(
@@ -445,11 +461,7 @@ function RoomAssignSheet({ household, centersList = [], centerRooms, onAssign, o
       return;
     }
 
-    onAssign(household.id, candidate.id, selectedCenter, neededSlots);
-    setFeedback({
-      type: 'success',
-      message: `Auto-assigned to Room ${candidate.id} (${candidate.name})!`,
-    });
+    assignRoom(candidate, `Auto-assigned to Room ${candidate.id} (${candidate.name})!`);
   };
 
   // Manual Assign Logic with validation
@@ -472,11 +484,7 @@ function RoomAssignSheet({ household, centersList = [], centerRooms, onAssign, o
       return;
     }
 
-    onAssign(household.id, room.id, selectedCenter, neededSlots);
-    setFeedback({
-      type: 'success',
-      message: `Successfully assigned ${household.name} to Room ${room.id}!`,
-    });
+    assignRoom(room, `Successfully assigned ${household.name} to Room ${room.id}!`);
   };
 
   return (
@@ -544,13 +552,33 @@ function RoomAssignSheet({ household, centersList = [], centerRooms, onAssign, o
           </select>
         </div>
 
-        {/* Feedback Alert Banner */}
+        {/* Assignment result dialog */}
         {feedback && (
-          <div className={`vin-room-feedback-banner ${feedback.type}`}>
-            {feedback.type === 'success' && <CheckCircle2 size={16} className="vin-room-feed-icon" />}
-            {feedback.type === 'error' && <AlertTriangle size={16} className="vin-room-feed-icon" />}
-            {feedback.type === 'info' && <CheckCircle2 size={16} className="vin-room-feed-icon" />}
-            <span className="vin-room-feed-text">{feedback.message}</span>
+          <div
+            className="vin-room-result-overlay"
+            onClick={() => setFeedback(null)}
+          >
+            <div
+              className={`vin-room-result-panel ${feedback.type}`}
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="vin-room-result-title"
+              aria-describedby="vin-room-result-message"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="vin-room-result-icon">
+                {feedback.type === 'error'
+                  ? <AlertTriangle size={24} />
+                  : <CheckCircle2 size={24} />}
+              </div>
+              <h3 id="vin-room-result-title">
+                {feedback.type === 'success' ? 'Room Assigned' : feedback.type === 'error' ? 'Unable to Assign' : 'Assignment Notice'}
+              </h3>
+              <p id="vin-room-result-message">{feedback.message}</p>
+              <button type="button" onClick={() => setFeedback(null)}>
+                {feedback.type === 'success' ? 'Done' : 'OK'}
+              </button>
+            </div>
           </div>
         )}
 
@@ -975,9 +1003,7 @@ export default function MobileHouseholds() {
     );
     const room = centerRooms[centerName]?.find((item) => item.id === roomId);
     if (!center?.id || !room) {
-      setToastMsg('Could not find that evacuation center or room in the database.');
-      setTimeout(() => setToastMsg(''), 4000);
-      return;
+      return { success: false, message: 'Could not find that evacuation center or room in the database.' };
     }
 
     const household =
@@ -1060,13 +1086,13 @@ export default function MobileHouseholds() {
         } : prev));
       }
 
-      await Promise.all([refreshHouseholds(), refreshPlacements(), refreshMasterlist?.()]);
-      setToastMsg(`Assigned to ${resolvedRoomName}.`);
+      Promise.all([refreshHouseholds(), refreshPlacements(), refreshMasterlist?.()])
+        .catch((refreshError) => console.warn('Could not refresh household assignment views:', refreshError));
+      return { success: true };
     } catch (error) {
       console.error('Could not save household room assignment:', error);
-      setToastMsg(`Could not assign room: ${error.message || 'Please try again.'}`);
+      return { success: false, message: `Could not assign room: ${error.message || 'Please try again.'}` };
     }
-    setTimeout(() => setToastMsg(''), 4000);
   };
 
   /* ── Register / Edit ── */
