@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react
 import {
   Search, X, Clock, CheckCircle2, XCircle, ChevronDown,
   ChevronLeft, ChevronRight, SlidersHorizontal, AlertTriangle, Building,
-  QrCode, Ticket, PackageCheck, User, Package, Calendar, History, Home,
+  QrCode, Ticket, PackageCheck, User, Package, Calendar, History,
 } from 'lucide-react';
 import './MobileCommon.css';
 import './MobileSubpages.css';
@@ -24,8 +24,6 @@ import { useActiveEvent } from '../../lib/evacuationEventService.js';
 import { useMobileCenter } from '../../context/MobileCenterContext.jsx';
 import { useMonitoringLogs, recordMonitoringLog } from '../../lib/monitoringService.js';
 import { RoomSelectSheet } from '../../components/CenterSelectSheet';
-import { supabase } from '../../lib/supabase.js';
-import { db, isOnline } from '../../lib/offlineDb.js';
 
 const QrScannerModal = lazy(() => import('../../components/QrScannerModal'));
 
@@ -74,66 +72,6 @@ export default function MobileMonitor() {
     householdStatus: 'Present',
     remarks: '',
   });
-  const [stationMetrics, setStationMetrics] = useState({ households: 0, stubs: 0 });
-
-  useEffect(() => {
-    let active = true;
-    let refreshTimer;
-    const loadStationMetrics = async () => {
-      try {
-        if (!isOnline()) {
-          const [households, stubs] = await Promise.all([
-            activeCenterId ? db.households.where('centerId').equals(activeCenterId).count() : db.households.count(),
-            activeCenterId
-              ? db.households.where('centerId').equals(activeCenterId).filter((household) => Boolean(household.stubIssued)).count()
-              : db.households.filter((household) => Boolean(household.stubIssued)).count(),
-          ]);
-          if (active) setStationMetrics({ households, stubs });
-          return;
-        }
-        let householdsQuery = supabase.from('households').select('*', { count: 'exact', head: true });
-        let stubsQuery = supabase.from('households').select('*', { count: 'exact', head: true }).eq('stub_issued', true);
-        if (activeCenterId) {
-          householdsQuery = householdsQuery.eq('center_id', activeCenterId);
-          stubsQuery = stubsQuery.eq('center_id', activeCenterId);
-        }
-        const [householdsResult, stubsResult] = await Promise.all([householdsQuery, stubsQuery]);
-        if (householdsResult.error || stubsResult.error) throw householdsResult.error || stubsResult.error;
-        if (active) setStationMetrics({ households: householdsResult.count || 0, stubs: stubsResult.count || 0 });
-      } catch (error) {
-        console.warn('Could not load monitor station totals:', error);
-        try {
-          const [households, stubs] = await Promise.all([
-            activeCenterId ? db.households.where('centerId').equals(activeCenterId).count() : db.households.count(),
-            activeCenterId
-              ? db.households.where('centerId').equals(activeCenterId).filter((household) => Boolean(household.stubIssued)).count()
-              : db.households.filter((household) => Boolean(household.stubIssued)).count(),
-          ]);
-          if (active) setStationMetrics({ households, stubs });
-        } catch {}
-      }
-    };
-    const scheduleRefresh = () => {
-      window.clearTimeout(refreshTimer);
-      refreshTimer = window.setTimeout(loadStationMetrics, 200);
-    };
-    const householdChanges = { event: '*', schema: 'public', table: 'households' };
-    if (activeCenterId) householdChanges.filter = `center_id=eq.${activeCenterId}`;
-    const channel = supabase.channel(`mobile-monitor-metrics-${activeCenterId || 'all'}`)
-      .on('postgres_changes', householdChanges, scheduleRefresh)
-      .subscribe();
-    loadStationMetrics();
-    window.addEventListener('online', scheduleRefresh);
-    window.addEventListener('vinzons-households-changed', scheduleRefresh);
-    return () => {
-      active = false;
-      window.clearTimeout(refreshTimer);
-      window.removeEventListener('online', scheduleRefresh);
-      window.removeEventListener('vinzons-households-changed', scheduleRefresh);
-      supabase.removeChannel(channel);
-    };
-  }, [activeCenterId]);
-
   // Load relief assistance history whenever the family log modal is opened
   useEffect(() => {
     if (historyFamily) {
@@ -631,19 +569,6 @@ export default function MobileMonitor() {
           </p>
         </div>
       </header>
-
-      <div className="vin-mob-metrics-grid">
-        <div className="vin-mob-metric-card">
-          <div className="vin-mob-icon-box green"><Home size={22} /></div>
-          <div className="vin-mob-metric-val">{stationMetrics.households}</div>
-          <div className="vin-mob-metric-lbl">{assignedCenterObj ? 'Station Families' : 'Households'}</div>
-        </div>
-        <div className="vin-mob-metric-card">
-          <div className="vin-mob-icon-box yellow"><Ticket size={22} /></div>
-          <div className="vin-mob-metric-val">{stationMetrics.stubs}</div>
-          <div className="vin-mob-metric-lbl">Stubs Issued</div>
-        </div>
-      </div>
 
       {/* Search + Scan Toolbar */}
       <div className="vin-hh-toolbar">
