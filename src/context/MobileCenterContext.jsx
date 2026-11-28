@@ -30,14 +30,15 @@ export function MobileCenterProvider({ children }) {
   // Match the assigned center object from the loaded centers list
   const assignedCenterObj = useMemo(() => {
     if (!assignedCenter || assignedCenter === 'All Centers') return null;
-    return (
-      centers.find(
-        (c) =>
-          (assignedCenterId && c.id === assignedCenterId) ||
-          c.displayName === assignedCenter ||
-          c.name === assignedCenter
-      ) || null
-    );
+    const idMatch = centers.find((center) => center.id === assignedCenterId);
+    const displayNameMatches = centers.filter((center) => center.displayName === assignedCenter);
+    if (displayNameMatches.length === 1) return displayNameMatches[0];
+    if (idMatch && displayNameMatches.some((center) => center.id === idMatch.id)) return idMatch;
+    if (displayNameMatches.length > 1) return displayNameMatches[0];
+
+    const nameMatches = centers.filter((center) => center.name === assignedCenter);
+    if (idMatch && nameMatches.some((center) => center.id === idMatch.id)) return idMatch;
+    return nameMatches[0] || idMatch || null;
   }, [centers, assignedCenter, assignedCenterId]);
 
   // Keep ID in sync if we only had the name or vice versa
@@ -64,9 +65,8 @@ export function MobileCenterProvider({ children }) {
 
       let cid = centerId;
       if (!cid && val !== 'All Centers') {
-        const match = centers.find(
-          (c) => c.displayName === val || c.name === val
-        );
+        const match = centers.find((center) => center.displayName === val) ||
+          centers.find((center) => center.name === val);
         cid = match?.id || '';
       }
 

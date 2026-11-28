@@ -227,7 +227,11 @@ export default function MobileLayout({ children }) {
         <CenterSelectSheet
           selected={assignedCenter}
           centersList={centers}
-          onSelect={(centerName) => setAssignedCenter(centerName)}
+          onSelect={(centerName) => {
+            const center = centers.find((item) => item.displayName === centerName) ||
+              centers.find((item) => item.name === centerName);
+            setAssignedCenter(centerName, center?.id || null);
+          }}
           onClose={closeCenterPicker}
           showAllOption={true}
           allCentersLabel="All Centers"
