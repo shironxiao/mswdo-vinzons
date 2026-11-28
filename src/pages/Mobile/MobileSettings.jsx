@@ -44,6 +44,8 @@ export default function MobileSettings() {
     const saved = localStorage.getItem('mswdo_manual_sync');
     return saved !== null ? saved === 'true' : true;
   });
+  const [pendingSyncMode, setPendingSyncMode] = useState(null);
+  const [showSyncConfirmation, setShowSyncConfirmation] = useState(false);
 
   // Last sync timestamp
   const [lastSyncTime, setLastSyncTime] = useState(() => {
@@ -200,19 +202,26 @@ export default function MobileSettings() {
 
   // Toggle manual sync
   const handleToggleManualSync = (e) => {
-    const isChecked = e.target.checked;
-    setManualSync(isChecked);
-    localStorage.setItem('mswdo_manual_sync', String(isChecked));
-
-    if (isChecked) {
-      showFeedback('info', 'Manual Sync Mode', 'Data will sync only when you tap the "Sync Now" button.');
-    } else {
-      showFeedback('success', 'Auto-Sync Mode', 'Data will continuously synchronize with cloud storage in the background.');
-    }
+    setPendingSyncMode(e.target.checked);
   };
 
-  // Trigger manual sync now
-  const handleTriggerManualSync = async () => {
+  const confirmSyncMode = () => {
+    if (pendingSyncMode === null) return;
+    setManualSync(pendingSyncMode);
+    localStorage.setItem('mswdo_manual_sync', String(pendingSyncMode));
+    showFeedback(
+      pendingSyncMode ? 'info' : 'success',
+      'Sync Mode Updated',
+      pendingSyncMode ? 'You will be asked before syncing when the device reconnects.' : 'Offline changes will sync automatically when the device reconnects.'
+    );
+    setPendingSyncMode(null);
+  };
+
+  const handleTriggerManualSync = () => setShowSyncConfirmation(true);
+
+  // Run the confirmed sync
+  const performSync = async () => {
+    setShowSyncConfirmation(false);
     setIsSyncing(true);
 
     try {
@@ -452,7 +461,7 @@ export default function MobileSettings() {
             </div>
             <div className="vin-mob-toggle-info">
               <span className="vin-mob-toggle-title">Manual Sync</span>
-              <span className="vin-mob-toggle-sub">Sync data on-demand to save data</span>
+              <span className="vin-mob-toggle-sub">{manualSync ? 'Ask before syncing when reconnected' : 'Sync automatically when reconnected'}</span>
             </div>
           </div>
           <label className="vin-switch">
@@ -759,6 +768,34 @@ export default function MobileSettings() {
         onConfirm={handleConfirmDelete}
         onCancel={() => setDeleteTarget(null)}
       />
+      {pendingSyncMode !== null && (
+        <div className="vin-mob-sheet-overlay" style={{ zIndex: 1200 }}>
+          <section role="dialog" aria-modal="true" className="vin-mob-sheet-content" style={{ maxWidth: 420 }}>
+            <h2 className="vin-mob-sheet-title">Confirm sync mode</h2>
+            <p style={{ color: '#475569', lineHeight: 1.5 }}>
+              {pendingSyncMode
+                ? 'Manual mode will ask before uploading offline changes each time the device reconnects.'
+                : 'Auto-sync mode will upload queued offline changes automatically when the device reconnects.'}
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
+              <button type="button" onClick={() => setPendingSyncMode(null)} style={{ border: '1px solid #cbd5e1', borderRadius: 8, padding: '9px 14px', background: '#fff', color: '#475569', fontWeight: 700 }}>Cancel</button>
+              <button type="button" className="vin-mob-sheet-submit-btn" onClick={confirmSyncMode}>Confirm</button>
+            </div>
+          </section>
+        </div>
+      )}
+      {showSyncConfirmation && (
+        <div className="vin-mob-sheet-overlay" style={{ zIndex: 1200 }}>
+          <section role="dialog" aria-modal="true" className="vin-mob-sheet-content" style={{ maxWidth: 420 }}>
+            <h2 className="vin-mob-sheet-title">Sync offline data now?</h2>
+            <p style={{ color: '#475569', lineHeight: 1.5 }}>This will upload queued changes to the database and download the latest cloud data.</p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
+              <button type="button" onClick={() => setShowSyncConfirmation(false)} style={{ border: '1px solid #cbd5e1', borderRadius: 8, padding: '9px 14px', background: '#fff', color: '#475569', fontWeight: 700 }}>Cancel</button>
+              <button type="button" className="vin-mob-sheet-submit-btn" onClick={performSync}>Sync now</button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

@@ -833,12 +833,3 @@ export async function getSyncStatusSummary() {
   };
 }
 
-// Auto-sync listener when browser reconnects to network
-if (typeof window !== 'undefined') {
-  window.addEventListener('online', () => {
-    console.log('[SyncService] Device is back online. Auto-flushing pending changes...');
-    syncNow().then((result) => {
-      window.dispatchEvent(new CustomEvent('vinzons-auto-sync-complete', { detail: result }));
-    });
-  });
-}

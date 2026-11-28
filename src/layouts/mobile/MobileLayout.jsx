@@ -13,6 +13,7 @@ import { CenterSelectSheet } from '../../components/CenterSelectSheet.jsx';
 import { useMobileCenter } from '../../context/MobileCenterContext.jsx';
 import { logoutMobileSession } from '../../auth/userAuth.jsx';
 import { getPendingMutationsCount, SYNC_QUEUE_EVENT } from '../../lib/offlineDb.js';
+import { syncNow } from '../../lib/syncService.js';
 import mswoLogo from '../../assets/mswdo logo.png';
 import './MobileLayout.css';
 
@@ -20,6 +21,7 @@ export default function MobileLayout({ children }) {
   const navigate = useNavigate();
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [autoSyncResult, setAutoSyncResult] = useState(null);
+  const [showReconnectPrompt, setShowReconnectPrompt] = useState(false);
   const {
     centers,
     assignedCenter,
@@ -37,7 +39,18 @@ export default function MobileLayout({ children }) {
   const [pendingCount, setPendingCount] = useState(0);
 
   useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
+    const handleOnline = async () => {
+      setIsOnline(true);
+      const pending = await getPendingMutationsCount();
+      setPendingCount(pending);
+      if (pending === 0) return;
+      if (localStorage.getItem('mswdo_manual_sync') === 'false') {
+        const result = await syncNow();
+        if (result.status === 'success') setAutoSyncResult(result);
+      } else {
+        setShowReconnectPrompt(true);
+      }
+    };
     const handleOffline = () => setIsOnline(false);
     const updatePending = () => {
       getPendingMutationsCount().then(setPendingCount).catch(() => {});
@@ -130,6 +143,29 @@ export default function MobileLayout({ children }) {
       </div>
 
       {/* Custom Logout Confirmation Dialog */}
+      {showReconnectPrompt && (
+        <div className="vin-mob-sheet-overlay" style={{ zIndex: 1190 }}>
+          <section role="dialog" aria-modal="true" aria-labelledby="reconnect-title" className="vin-mob-sheet-content" style={{ maxWidth: 420 }}>
+            <h2 id="reconnect-title" className="vin-mob-sheet-title">You’re back online</h2>
+            <p style={{ color: '#475569', lineHeight: 1.5 }}>
+              There are {pendingCount} offline change(s) waiting on this device. Would you like to sync them now?
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8, marginTop: 16 }}>
+              <button type="button" onClick={() => setShowReconnectPrompt(false)} style={{ border: '1px solid #cbd5e1', borderRadius: 8, padding: '9px 12px', background: '#fff', color: '#475569', fontWeight: 700 }}>Not now</button>
+              <button type="button" onClick={() => {
+                setShowReconnectPrompt(false);
+                localStorage.setItem('mswdo_manual_sync', 'false');
+                syncNow().then((result) => { if (result.status === 'success') setAutoSyncResult(result); });
+              }} style={{ border: '1px solid #7c3aed', borderRadius: 8, padding: '9px 12px', background: '#fff', color: '#6b21a8', fontWeight: 700 }}>Enable auto-sync</button>
+              <button type="button" className="vin-mob-sheet-submit-btn" onClick={() => {
+                setShowReconnectPrompt(false);
+                syncNow().then((result) => { if (result.status === 'success') setAutoSyncResult(result); });
+              }}>Sync now</button>
+            </div>
+          </section>
+        </div>
+      )}
+
       {autoSyncResult && (
         <div className="vin-mob-sheet-overlay" onClick={() => setAutoSyncResult(null)} style={{ zIndex: 1200 }}>
           <section
