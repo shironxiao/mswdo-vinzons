@@ -1460,6 +1460,11 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
     const existing = (await db.households.get(id)) || {};
     const detailEntry = await db.household_details.get(id);
     const base = detailEntry?.data || existing;
+    let localRoomId = base.roomId || null;
+    if (!preservePlacement && centerId && formData.room && formData.room !== 'Unassigned') {
+      const localRooms = await db.rooms.where('centerId').equals(centerId).toArray();
+      localRoomId = localRooms.find((room) => room.name === formData.room)?.id || localRoomId;
+    }
     const updatedLocal = {
       ...base,
       id,
@@ -1476,6 +1481,7 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
         centerId: centerId || null,
         center: formData.center || base.center || 'Unassigned Center',
         room: formData.room || base.room || 'Unassigned',
+        roomId: localRoomId,
         evacueeStatus: centerId ? 'Active' : (base.evacueeStatus || 'Decamped'),
         status: centerId ? 'Evacuated' : (base.status || 'Decamped'),
       } : {}),
@@ -1992,13 +1998,18 @@ export async function transferHouseholdRoom({
   const now = new Date().toISOString();
 
   // 1. Immediately update Dexie locally (households + household_details) so UI responds everywhere
+  let localResolvedRoomId = roomId || null;
   try {
     const existing = await db.households.get(householdId);
     const detailEntry = await db.household_details.get(householdId);
     const centerRecord = !centerName ? await db.centers.get(centerId) : null;
     const resolvedCenterName = centerName || centerRecord?.displayName || centerRecord?.name || existing?.center || householdSnapshot?.center || 'Assigned Center';
     const resolvedRoomName = roomName || existing?.room || householdSnapshot?.room || 'Assigned Room';
-    const resolvedRoomId = roomId || existing?.roomId || null;
+    if (!localResolvedRoomId && resolvedRoomName && resolvedRoomName !== 'Unassigned') {
+      const localRooms = await db.rooms.where('centerId').equals(centerId).toArray();
+      localResolvedRoomId = localRooms.find((room) => room.name === resolvedRoomName)?.id || null;
+    }
+    localResolvedRoomId = localResolvedRoomId || existing?.roomId || null;
 
     const baseRow = existing || detailEntry?.data || householdSnapshot || { id: householdId };
     const updatedRow = {
@@ -2006,7 +2017,7 @@ export async function transferHouseholdRoom({
       id: householdId,
       centerId,
       center: resolvedCenterName,
-      roomId: resolvedRoomId,
+      roomId: localResolvedRoomId,
       room: resolvedRoomName,
       evacueeStatus: 'Active',
       status: 'Evacuated',
@@ -2021,7 +2032,7 @@ export async function transferHouseholdRoom({
           ...detailEntry.data,
           centerId,
           center: resolvedCenterName,
-          roomId: resolvedRoomId,
+          roomId: localResolvedRoomId,
           room: resolvedRoomName,
           evacueeStatus: 'Active',
           status: 'Evacuated',
@@ -2040,7 +2051,7 @@ export async function transferHouseholdRoom({
       householdId,
       eventId,
       centerId,
-      roomId,
+      roomId: localResolvedRoomId,
       roomName,
     });
     notifyHouseholdChanges();
@@ -2127,7 +2138,7 @@ export async function transferHouseholdRoom({
       householdId,
       eventId,
       centerId,
-      roomId,
+      roomId: localResolvedRoomId || roomId,
       roomName,
     });
     notifyHouseholdChanges();

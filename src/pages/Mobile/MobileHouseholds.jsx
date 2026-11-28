@@ -480,8 +480,8 @@ function RoomAssignSheet({ household, centersList = [], centerRooms, onAssign, o
   };
 
   return (
-    <div className="vin-mob-sheet-overlay" onClick={onClose}>
-      <div className="vin-mob-sheet-content vin-room-sheet-modal" onClick={(e) => e.stopPropagation()}>
+    <div className="vin-mob-sheet-overlay" onClick={onClose} style={{ alignItems: 'center', padding: 20, zIndex: 1000 }}>
+      <div className="vin-mob-sheet-content vin-room-sheet-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520, borderRadius: 20 }}>
         {/* Header */}
         <div className="vin-mob-sheet-header">
           <div>
