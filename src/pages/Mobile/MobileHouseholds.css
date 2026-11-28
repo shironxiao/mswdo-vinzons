@@ -605,6 +605,13 @@
   gap: 14px;
 }
 
+.vin-room-sheet-modal .vin-room-sheet-close {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  border-radius: 12px;
+}
+
 .vin-room-sheet-desc {
   font-size: 0.76rem;
   color: #64748b;

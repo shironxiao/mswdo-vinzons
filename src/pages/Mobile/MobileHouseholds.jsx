@@ -440,6 +440,12 @@ function RoomAssignSheet({ household, centersList = [], centerRooms, onAssign, o
     }
   };
 
+  const dismissFeedback = () => {
+    const assignmentSucceeded = feedback?.type === 'success';
+    setFeedback(null);
+    if (assignmentSucceeded) onClose();
+  };
+
   const handleAutoAssign = () => {
     // Look for first room that has enough space and isn't already the current room
     const candidate = rooms.find(
@@ -498,8 +504,8 @@ function RoomAssignSheet({ household, centersList = [], centerRooms, onAssign, o
               Allocate household to an available room with capacity validation
             </p>
           </div>
-          <button type="button" className="vin-mob-sheet-close" onClick={onClose} aria-label="Close">
-            <X size={18} />
+          <button type="button" className="vin-mob-sheet-close vin-room-sheet-close" onClick={onClose} aria-label="Close">
+            <X size={24} />
           </button>
         </div>
 
@@ -556,7 +562,7 @@ function RoomAssignSheet({ household, centersList = [], centerRooms, onAssign, o
         {feedback && (
           <div
             className="vin-room-result-overlay"
-            onClick={() => setFeedback(null)}
+            onClick={dismissFeedback}
           >
             <div
               className={`vin-room-result-panel ${feedback.type}`}
@@ -575,7 +581,7 @@ function RoomAssignSheet({ household, centersList = [], centerRooms, onAssign, o
                 {feedback.type === 'success' ? 'Room Assigned' : feedback.type === 'error' ? 'Unable to Assign' : 'Assignment Notice'}
               </h3>
               <p id="vin-room-result-message">{feedback.message}</p>
-              <button type="button" onClick={() => setFeedback(null)}>
+              <button type="button" onClick={dismissFeedback}>
                 {feedback.type === 'success' ? 'Done' : 'OK'}
               </button>
             </div>
@@ -659,15 +665,6 @@ function RoomAssignSheet({ household, centersList = [], centerRooms, onAssign, o
           })}
         </div>
 
-        {/* Done Button */}
-        <button
-          type="button"
-          className="vin-btn-cancel"
-          style={{ width: '100%', padding: '12px', borderRadius: '12px', fontSize: '.88rem', fontWeight: 700 }}
-          onClick={onClose}
-        >
-          Close
-        </button>
       </div>
     </div>
   );
@@ -1015,52 +1012,18 @@ export default function MobileHouseholds() {
     const resolvedCenterName = center.displayName || center.name;
 
     try {
-      if (activeEvent?.status === 'Active' && activeEvent.id !== 'default-active-event') {
-        await transferHouseholdRoom({
-          householdId: hhId,
-          eventId: activeEvent.id,
-          centerId: center.id,
-          centerName: resolvedCenterName,
-          roomId: room.dbId || null,
-          roomName: resolvedRoomName,
-          householdSnapshot: household,
-        });
-      } else if (household) {
-        await updateHousehold(hhId, {
-          head: household.name,
-          age: household.age,
-          sex: household.sex,
-          headOccupation: household.headOccupation,
-          barangay: household.barangay,
-          purok: household.purok,
-          vulnerabilities: household.vulnerabilities,
-          members: household.members,
-          monthlyIncome: household.monthlyIncome,
-          hasWorkedDole: household.hasWorkedDole,
-          doleEmploymentYear: household.doleEmploymentYear,
-          hasReceivedGovernmentAssistance: household.hasReceivedGovernmentAssistance,
-          govAssistanceAvailed: household.govAssistanceAvailed,
-          governmentAssistanceYear: household.governmentAssistanceYear,
-          hasReceivedReliefAssistance: household.hasReceivedReliefAssistance,
-          otherIncomeSource: household.otherIncomeSource,
-          floodDepthLevel: household.floodDepthLevel,
-          characteristicsRemarks: household.characteristicsRemarks,
-          center: resolvedCenterName,
-          centerId: center.id,
-          roomId: room.dbId || null,
-          room: resolvedRoomName,
-        }, centers);
-      } else {
-        await transferHouseholdRoom({
-          householdId: hhId,
-          eventId: activeEvent?.id || null,
-          centerId: center.id,
-          centerName: resolvedCenterName,
-          roomId: room.dbId || null,
-          roomName: resolvedRoomName,
-          householdSnapshot: household,
-        });
-      }
+      const eventId = activeEvent?.status === 'Active' && activeEvent.id !== 'default-active-event'
+        ? activeEvent.id
+        : null;
+      await transferHouseholdRoom({
+        householdId: hhId,
+        eventId,
+        centerId: center.id,
+        centerName: resolvedCenterName,
+        roomId: room.dbId || null,
+        roomName: resolvedRoomName,
+        householdSnapshot: household,
+      });
 
       if (selectedHousehold?.id === hhId) {
         setSelectedHousehold((prev) => (prev ? {

@@ -119,6 +119,8 @@ export default function MobileDashboard() {
       }
 
       const [householdsRes, stubsRes, monRes] = await Promise.all([householdsQuery, stubsQuery, monQuery]);
+      const metricError = householdsRes.error || stubsRes.error || monRes.error;
+      if (metricError) throw metricError;
 
       setMetrics({
         householdsCount: householdsRes.count ?? 0,
@@ -271,15 +273,9 @@ export default function MobileDashboard() {
       ]);
 
       if (requestId !== activityRequestSequence.current) return;
-      if (householdsResult.error && monitoringResult.error && placementsResult.error) {
-        setActivityState((previous) => ({
-          scopeKey: activityScopeKey,
-          activities: previous.scopeKey === activityScopeKey ? previous.activities : [],
-          loading: false,
-          error: true,
-        }));
-        return;
-      }
+      const activityQueryError =
+        householdsResult.error || monitoringResult.error || placementsResult.error;
+      if (activityQueryError) throw activityQueryError;
 
       const activities = [];
       (householdsResult.data || []).forEach((household) => {
@@ -374,19 +370,27 @@ export default function MobileDashboard() {
           ? await db.households.where('centerId').equals(activeCenterId).toArray()
           : await db.households.toArray();
         if (localHHs.length > 0) {
-          const localActivities = localHHs.slice(0, 10).map((h) => ({
-            id: `hh-${h.id}`,
-            path: '/mobile/households',
-            type: 'Household Registered',
-            title: `${h.headName || h.name || 'Household'} Family`,
-            sub: `${h.purok || ''}, ${h.barangay || ''}`,
-            timestamp: h.updatedAt || h.createdAt || new Date().toISOString(),
-            badge: h.stubIssued ? 'Stub Issued' : 'Registered',
-            badgeVariant: 'purple',
-            icon: Home,
-            iconColor: '#7c3aed',
-            iconBgClass: 'purple',
-          }));
+          const localActivities = localHHs
+            .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0))
+            .slice(0, 10)
+            .map((h) => {
+              const isAssigned = Boolean(h.room && h.room !== 'Unassigned');
+              return {
+                id: `hh-${h.id}`,
+                path: '/mobile/households',
+                type: isAssigned ? 'Assigned to Center' : 'Household Registered',
+                title: `${h.headName || h.name || 'Household'} Family`,
+                sub: isAssigned
+                  ? `${h.room} • ${h.center || 'Assigned Center'}`
+                  : `${h.purok || ''}, ${h.barangay || ''}`,
+                timestamp: h.updatedAt || h.createdAt || new Date().toISOString(),
+                badge: h.stubIssued ? 'Stub Issued' : (isAssigned ? 'Assigned' : 'Registered'),
+                badgeVariant: isAssigned ? 'mint' : 'purple',
+                icon: Home,
+                iconColor: '#7c3aed',
+                iconBgClass: isAssigned ? 'mint' : 'purple',
+              };
+            });
           setActivityState({
             scopeKey: activityScopeKey,
             activities: localActivities,

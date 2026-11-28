@@ -208,6 +208,7 @@ export async function flushPendingMutations() {
             center_id: centerId,
             room_id: resolvedRoomId,
             status: 'Evacuated',
+            check_in_at: now,
           })
           .eq('household_id', householdId)
           .eq('status', 'Evacuated');

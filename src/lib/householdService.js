@@ -1456,6 +1456,7 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
   const now = new Date().toISOString();
 
   // Always update local Dexie cache immediately so UI reflects edits offline & online
+  let localUpdated = false;
   try {
     const existing = (await db.households.get(id)) || {};
     const detailEntry = await db.household_details.get(id);
@@ -1475,6 +1476,7 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
       headOccupation: formData.headOccupation ?? base.headOccupation ?? null,
       barangay: formData.barangay || base.barangay || 'Unassigned',
       purok: formData.purok || base.purok || 'Unassigned',
+      familyCount: formData.familyCount ?? base.familyCount ?? 1,
       vulnerabilities: Array.isArray(formData.vulnerabilities) ? formData.vulnerabilities : (base.vulnerabilities || []),
       members: Array.isArray(formData.members) ? formData.members : (base.members || []),
       ...(!preservePlacement ? {
@@ -1488,12 +1490,14 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
       updatedAt: now,
     };
     await db.households.put(updatedLocal);
+    localUpdated = true;
     if (detailEntry) {
       await db.household_details.put({ id, data: updatedLocal, updatedAt: Date.now() });
     }
   } catch (e) {
     console.warn('Local Dexie updateHousehold error:', e);
   }
+  if (localUpdated) notifyHouseholdChanges();
 
   if (!isOnline()) {
     await queuePendingMutation('UPDATE_HOUSEHOLD', 'households', {
@@ -1501,7 +1505,6 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
       formData,
       preservePlacement,
     });
-    notifyHouseholdChanges();
     return { id, isOffline: true };
   }
 
@@ -1618,7 +1621,6 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
       formData,
       preservePlacement,
     });
-    notifyHouseholdChanges();
   }
 }
 
@@ -2002,6 +2004,7 @@ export async function transferHouseholdRoom({
 
   // 1. Immediately update Dexie locally (households + household_details) so UI responds everywhere
   let localResolvedRoomId = roomId || null;
+  let localUpdated = false;
   try {
     const existing = await db.households.get(householdId);
     const detailEntry = await db.household_details.get(householdId);
@@ -2028,6 +2031,7 @@ export async function transferHouseholdRoom({
     };
 
     await db.households.put(updatedRow);
+    localUpdated = true;
     if (detailEntry?.data) {
       await db.household_details.put({
         id: householdId,
@@ -2047,6 +2051,7 @@ export async function transferHouseholdRoom({
   } catch (e) {
     console.warn('Local Dexie transfer update error:', e);
   }
+  if (localUpdated) notifyHouseholdChanges();
 
   // 2. If offline, queue mutation
   if (!isOnline()) {
@@ -2057,7 +2062,6 @@ export async function transferHouseholdRoom({
       roomId: localResolvedRoomId,
       roomName,
     });
-    notifyHouseholdChanges();
     return { success: true, centerId, roomId, roomName, isOffline: true };
   }
 
@@ -2096,6 +2100,7 @@ export async function transferHouseholdRoom({
         center_id: centerId,
         room_id: resolvedRoomId,
         status: 'Evacuated',
+        check_in_at: now,
       })
       .eq('household_id', householdId)
       .eq('status', 'Evacuated');
