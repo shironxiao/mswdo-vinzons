@@ -144,8 +144,8 @@ export default function MobileLayout({ children }) {
 
       {/* Custom Logout Confirmation Dialog */}
       {showReconnectPrompt && (
-        <div className="vin-mob-sheet-overlay" style={{ zIndex: 1190 }}>
-          <section role="dialog" aria-modal="true" aria-labelledby="reconnect-title" className="vin-mob-sheet-content" style={{ maxWidth: 420 }}>
+        <div className="vin-mob-sheet-overlay" style={{ zIndex: 1190, alignItems: 'center', padding: 20 }}>
+          <section role="dialog" aria-modal="true" aria-labelledby="reconnect-title" className="vin-mob-sheet-content" style={{ maxWidth: 420, borderRadius: 20 }}>
             <h2 id="reconnect-title" className="vin-mob-sheet-title">You’re back online</h2>
             <p style={{ color: '#475569', lineHeight: 1.5 }}>
               There are {pendingCount} offline change(s) waiting on this device. Would you like to sync them now?
@@ -167,14 +167,14 @@ export default function MobileLayout({ children }) {
       )}
 
       {autoSyncResult && (
-        <div className="vin-mob-sheet-overlay" onClick={() => setAutoSyncResult(null)} style={{ zIndex: 1200 }}>
+        <div className="vin-mob-sheet-overlay" onClick={() => setAutoSyncResult(null)} style={{ zIndex: 1200, alignItems: 'center', padding: 20 }}>
           <section
             role="dialog"
             aria-modal="true"
             aria-labelledby="auto-sync-title"
             className="vin-mob-sheet-content"
             onClick={(event) => event.stopPropagation()}
-            style={{ maxWidth: 420 }}
+            style={{ maxWidth: 420, borderRadius: 20 }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
               {autoSyncResult.failures?.length

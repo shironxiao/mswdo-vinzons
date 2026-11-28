@@ -368,7 +368,7 @@ export async function pullCloudData(options = {}) {
     // 1. Pull Centers & Rooms
     const { data: centersData, error: centersErr } = await supabase
       .from('evacuation_centers')
-      .select('id, name, location, capacity, total_rooms, status, rooms:rooms(id, room_name, capacity_individuals)');
+      .select('id, name, location, capacity, total_rooms, rooms:rooms(id, room_name, capacity_individuals)');
 
     if (!centersErr && Array.isArray(centersData)) {
       const formattedCenters = [];
@@ -382,7 +382,7 @@ export async function pullCloudData(options = {}) {
           location: c.location,
           capacity: c.capacity,
           totalRooms: c.total_rooms,
-          status: c.status,
+          status: 'Active',
         });
 
         if (Array.isArray(c.rooms)) {
@@ -617,7 +617,7 @@ export async function downloadCenterOfflinePack(centerId, centersList = [], onPr
   onProgress?.({ percent: 25, label: 'Loading center rooms...' });
   const { data: centerData, error: centerErr } = await supabase
     .from('evacuation_centers')
-    .select('id, name, location, capacity, total_rooms, status, rooms:rooms(id, room_name, capacity_individuals)')
+    .select('id, name, location, capacity, total_rooms, rooms:rooms(id, room_name, capacity_individuals)')
     .eq('id', centerId)
     .maybeSingle();
 
@@ -631,7 +631,7 @@ export async function downloadCenterOfflinePack(centerId, centersList = [], onPr
       location: centerData.location,
       capacity: centerData.capacity,
       totalRooms: centerData.total_rooms,
-      status: centerData.status,
+      status: 'Active',
     });
     if (Array.isArray(centerData.rooms) && centerData.rooms.length > 0) {
       await db.rooms.bulkPut(

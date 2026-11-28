@@ -769,8 +769,8 @@ export default function MobileSettings() {
         onCancel={() => setDeleteTarget(null)}
       />
       {pendingSyncMode !== null && (
-        <div className="vin-mob-sheet-overlay" style={{ zIndex: 1200 }}>
-          <section role="dialog" aria-modal="true" className="vin-mob-sheet-content" style={{ maxWidth: 420 }}>
+        <div className="vin-mob-sheet-overlay" style={{ zIndex: 1200, alignItems: 'center', padding: 20 }}>
+          <section role="dialog" aria-modal="true" className="vin-mob-sheet-content" style={{ maxWidth: 420, borderRadius: 20 }}>
             <h2 className="vin-mob-sheet-title">Confirm sync mode</h2>
             <p style={{ color: '#475569', lineHeight: 1.5 }}>
               {pendingSyncMode
@@ -785,8 +785,8 @@ export default function MobileSettings() {
         </div>
       )}
       {showSyncConfirmation && (
-        <div className="vin-mob-sheet-overlay" style={{ zIndex: 1200 }}>
-          <section role="dialog" aria-modal="true" className="vin-mob-sheet-content" style={{ maxWidth: 420 }}>
+        <div className="vin-mob-sheet-overlay" style={{ zIndex: 1200, alignItems: 'center', padding: 20 }}>
+          <section role="dialog" aria-modal="true" className="vin-mob-sheet-content" style={{ maxWidth: 420, borderRadius: 20 }}>
             <h2 className="vin-mob-sheet-title">Sync offline data now?</h2>
             <p style={{ color: '#475569', lineHeight: 1.5 }}>This will upload queued changes to the database and download the latest cloud data.</p>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
