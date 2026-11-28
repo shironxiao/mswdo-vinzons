@@ -420,13 +420,13 @@ function RoomAssignSheet({ household, centersList = [], centerRooms, onAssign, o
     null;
   const selectedCenter = matchedCenterObj?.displayName || matchedCenterObj?.name || '';
 
-  const rooms = (centerRooms && centerRooms[selectedCenter]) || matchedCenterObj?.rooms || [];
+  const rooms = (centerRooms && centerRooms[matchedCenterObj?.id]) || matchedCenterObj?.rooms || [];
   const neededSlots = household.familyCount || 1;
 
   // Auto-Assign Logic
   const assignRoom = async (room, successMessage) => {
     try {
-      const result = await onAssign(household.id, room.id, selectedCenter, neededSlots);
+      const result = await onAssign(household.id, room, matchedCenterObj?.id, neededSlots);
       if (result?.success === false) {
         setFeedback({ type: 'error', message: result.message });
         return;
@@ -829,7 +829,6 @@ export default function MobileHouseholds() {
   const displayedAssigningHousehold = assigningHousehold;
 
   const centerRooms = useMemo(() => Object.fromEntries(centers.map((center) => {
-    const centerName = center.displayName || center.name;
     const rooms = (center.rooms || []).map((room) => {
       const activePlacements = (placements || []).filter(
         (p) =>
@@ -846,7 +845,7 @@ export default function MobileHouseholds() {
         occupied,
       };
     });
-    return [centerName, rooms];
+    return [center.id, rooms];
   })), [centers, placements]);
   const [toastMsg, setToastMsg] = useState('');
   const [modalMode, setModalMode] = useState(null);
@@ -994,11 +993,9 @@ export default function MobileHouseholds() {
   };
 
   /* ── Room assignment ── */
-  const handleAssignRoom = async (hhId, roomId, centerName) => {
-    const center = centers.find((item) =>
-      item.displayName === centerName || item.name === centerName
-    );
-    const room = centerRooms[centerName]?.find((item) => item.id === roomId);
+  const handleAssignRoom = async (hhId, selectedRoom, centerId) => {
+    const center = centers.find((item) => item.id === centerId);
+    const room = centerRooms[centerId]?.find((item) => item.id === selectedRoom?.id);
     if (!center?.id || !room) {
       return { success: false, message: 'Could not find that evacuation center or room in the database.' };
     }
@@ -1008,7 +1005,7 @@ export default function MobileHouseholds() {
       households.find((item) => item.id === hhId) ||
       (selectedHousehold?.id === hhId ? selectedHousehold : null) ||
       (assigningHousehold?.id === hhId ? assigningHousehold : null);
-    const resolvedRoomName = room.name || roomId;
+    const resolvedRoomName = room.name || room.id;
     const resolvedCenterName = center.displayName || center.name;
 
     try {
