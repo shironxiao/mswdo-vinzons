@@ -1017,8 +1017,6 @@ export default function MobileMonitor() {
                 {historyFamily.name}
               </h3>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4, fontSize: '.78rem', color: '#64748b' }}>
-                <span>Code: <strong>{historyFamily.householdCode || historyFamily.id}</strong></span>
-                <span>•</span>
                 <span>Stub: <strong>{historyFamily.stubCode || 'N/A'}</strong></span>
               </div>
             </div>
