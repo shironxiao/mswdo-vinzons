@@ -70,6 +70,7 @@ export default function MobileSettings() {
   const [offlinePacks, setOfflinePacks] = useState({});
   const [downloadingCenterId, setDownloadingCenterId] = useState('');
   const [downloadProgress, setDownloadProgress] = useState({ percent: 0, label: '' });
+  const [downloadAllProgress, setDownloadAllProgress] = useState(null);
   const [showAllCenters, setShowAllCenters] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null); // { type: 'center', center } | { type: 'all' }
 
@@ -276,6 +277,89 @@ export default function MobileSettings() {
     } finally {
       setDownloadingCenterId('');
       setDownloadProgress({ percent: 0, label: '' });
+    }
+  };
+
+  const handleDownloadAllCenters = async () => {
+    if (!orderedCenters.length || downloadingCenterId) return;
+    if (!isOnline()) {
+      showFeedback('info', 'Device Offline', 'Connect to WiFi or mobile data to download all center households.');
+      return;
+    }
+
+    const validCenters = orderedCenters.filter((center) => center?.id);
+    if (!validCenters.length) {
+      showFeedback('info', 'No Centers Available', 'There are no evacuation centers available to download.');
+      return;
+    }
+
+    const failedCenters = [];
+    setShowAllCenters(true);
+    setDownloadAllProgress({ completed: 0, total: validCenters.length, percent: 0, label: 'Starting download...' });
+
+    try {
+      for (let index = 0; index < validCenters.length; index += 1) {
+        const center = validCenters[index];
+        const centerName = center.displayName || center.name || 'Evacuation Center';
+        setDownloadingCenterId(center.id);
+        setDownloadProgress({ percent: 0, label: '' });
+        setDownloadAllProgress({
+          completed: index,
+          total: validCenters.length,
+          percent: Math.round((index / validCenters.length) * 100),
+          label: `Downloading ${centerName} (${index + 1} of ${validCenters.length})`,
+        });
+
+        try {
+          await downloadCenterOfflinePack(center.id, centers, (progress) => {
+            const percent = Math.round(((index + progress.percent / 100) / validCenters.length) * 100);
+            setDownloadProgress({
+              ...progress,
+              label: `${centerName} (${index + 1}/${validCenters.length}): ${progress.label}`,
+            });
+            setDownloadAllProgress({
+              completed: index,
+              total: validCenters.length,
+              percent,
+              label: `${centerName} (${index + 1} of ${validCenters.length}): ${progress.label}`,
+            });
+          });
+        } catch (error) {
+          console.error(`Could not download offline data for ${centerName}:`, error);
+          failedCenters.push(centerName);
+        }
+
+        setDownloadAllProgress((current) => ({
+          ...current,
+          completed: index + 1,
+          percent: Math.round(((index + 1) / validCenters.length) * 100),
+        }));
+      }
+
+      const packs = await getCenterOfflinePacks();
+      setOfflinePacks(packs);
+      await loadCenterCounts(packs, orderedCenters);
+
+      if (failedCenters.length > 0) {
+        showFeedback(
+          'info',
+          'Download Partially Complete',
+          `Downloaded data for ${validCenters.length - failedCenters.length} of ${validCenters.length} centers. Failed: ${failedCenters.join(', ')}.`
+        );
+      } else {
+        showFeedback(
+          'success',
+          'All Center Data Ready',
+          `Downloaded offline household data for all ${validCenters.length} evacuation centers.`
+        );
+      }
+    } catch (error) {
+      console.error('Could not refresh downloaded offline center data:', error);
+      showFeedback('info', 'Download Completed with Refresh Issue', error?.message || 'Some offline data may have downloaded, but the center list could not be refreshed.');
+    } finally {
+      setDownloadingCenterId('');
+      setDownloadProgress({ percent: 0, label: '' });
+      setDownloadAllProgress(null);
     }
   };
 
@@ -540,6 +624,47 @@ export default function MobileSettings() {
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '4px' }}>
+          <button
+            type="button"
+            onClick={handleDownloadAllCenters}
+            disabled={!orderedCenters.length || Boolean(downloadingCenterId)}
+            style={{
+              padding: '10px 12px',
+              borderRadius: '10px',
+              border: 'none',
+              backgroundColor: downloadingCenterId ? '#a78bfa' : '#6b21a8',
+              color: '#ffffff',
+              fontSize: '0.82rem',
+              fontWeight: 700,
+              cursor: downloadingCenterId ? 'not-allowed' : 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '7px',
+            }}
+          >
+            <Download size={15} />
+            <span>{downloadAllProgress ? `Downloading All (${downloadAllProgress.percent}%)` : `Download All Households (${orderedCenters.length} Centers)`}</span>
+          </button>
+
+          {downloadAllProgress && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }} role="status" aria-live="polite">
+              <div style={{ width: '100%', height: '6px', borderRadius: '9999px', backgroundColor: '#e9d5ff', overflow: 'hidden' }}>
+                <div
+                  style={{
+                    width: `${downloadAllProgress.percent}%`,
+                    height: '100%',
+                    backgroundColor: '#7c3aed',
+                    transition: 'width 0.15s ease',
+                  }}
+                />
+              </div>
+              <span style={{ fontSize: '0.72rem', color: '#6b21a8', fontWeight: 600 }}>
+                {downloadAllProgress.label} · {downloadAllProgress.completed}/{downloadAllProgress.total} centers
+              </span>
+            </div>
+          )}
+
           {(showAllCenters ? orderedCenters : orderedCenters.slice(0, activeCenterId ? 1 : 3)).map((center) => {
             const pack = offlinePacks[center.id];
             const isDownloadingThis = downloadingCenterId === center.id;
