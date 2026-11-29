@@ -318,6 +318,21 @@ export async function fetchHouseholdPuroks(barangay) {
   return Array.from(puroks.values()).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 }
 
+function getAssignedLocationsFilter(assignedLocations) {
+  const locations = assignedLocations
+    .filter((location) => location?.barangay && location?.purok)
+    .map((location) => ({
+      barangay: String(location.barangay).trim(),
+      purok: String(location.purok).trim(),
+    }));
+  const quoteFilterValue = (value) => `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  return locations.map(({ barangay, purok }) => (
+    purok.toLowerCase() === 'all'
+      ? `barangay.eq.${quoteFilterValue(barangay)}`
+      : `and(barangay.eq.${quoteFilterValue(barangay)},purok.eq.${quoteFilterValue(purok)})`
+  )).join(',');
+}
+
 /**
  * Server-side paginated & filtered households query
  */
@@ -342,24 +357,11 @@ export async function fetchPaginatedHouseholds({
     .select(HOUSEHOLD_SUMMARY_SELECT, { count: 'exact' });
 
   if (Array.isArray(assignedLocations)) {
-    const locations = assignedLocations
-      .filter((location) => location?.barangay && location?.purok)
-      .map((location) => ({
-        barangay: String(location.barangay).trim(),
-        purok: String(location.purok).trim(),
-      }));
-
-    if (locations.length === 0) {
+    const assignedLocationsFilter = getAssignedLocationsFilter(assignedLocations);
+    if (!assignedLocationsFilter) {
       return { data: [], totalCount: 0, page, pageSize, totalPages: 1 };
     }
-
-    const quoteFilterValue = (value) => `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
-    const filters = locations.map(({ barangay: locationBarangay, purok: locationPurok }) => (
-      locationPurok.toLowerCase() === 'all'
-        ? `barangay.eq.${quoteFilterValue(locationBarangay)}`
-        : `and(barangay.eq.${quoteFilterValue(locationBarangay)},purok.eq.${quoteFilterValue(locationPurok)})`
-    ));
-    query = query.or(filters.join(','));
+    query = query.or(assignedLocationsFilter);
   }
 
   const trimmed = search?.trim();
@@ -497,7 +499,7 @@ export async function countHouseholdsForPrint({
 /**
  * Search and filter households directly from local IndexedDB (Dexie)
  */
-export async function searchOfflineHouseholds(query = '', { centerId = '', assignedLocations = null, roomId = '', evacueeStatus = '', stubStatus = 'All' } = {}) {
+export async function searchOfflineHouseholds(query = '', { centerId = '', assignedLocations = null, roomId = '', purok = '', evacueeStatus = '', stubStatus = 'All' } = {}) {
   try {
     let list = (centerId && centerId !== 'All' && centerId !== 'All Centers')
       ? await db.households.where('centerId').equals(centerId).toArray()
@@ -515,6 +517,9 @@ export async function searchOfflineHouseholds(query = '', { centerId = '', assig
     }
     if (roomId && roomId !== 'All Rooms' && roomId !== 'All') {
       list = list.filter((h) => h.roomId === roomId || h.room === roomId);
+    }
+    if (purok && purok !== 'All Puroks' && purok !== 'All') {
+      list = list.filter((h) => String(h.purok || '').trim().toLowerCase() === String(purok).trim().toLowerCase());
     }
     if (evacueeStatus === 'Active') {
       list = list.filter((h) => h.evacueeStatus === 'Active' && h.centerId && h.roomId);
@@ -554,6 +559,7 @@ export function usePaginatedMasterlist({
   pageSize = 25,
   search = '',
   barangay = '',
+  purok = '',
   centerId = '',
   assignedLocations = null,
   roomId = '',
@@ -582,8 +588,9 @@ export function usePaginatedMasterlist({
       try {
         const offlineMatches = await searchOfflineHouseholds(search, {
           centerId,
-          assignedLocations: search?.trim() ? null : assignedLocations,
+          assignedLocations,
           roomId,
+          purok,
           evacueeStatus,
           stubStatus,
         });
@@ -601,7 +608,41 @@ export function usePaginatedMasterlist({
 
     try {
       if (search?.trim()) {
-        const matches = await searchHouseholdsFromDatabase(search, centersList);
+        const searchResults = await searchHouseholdsFromDatabase(
+          search,
+          centersList,
+          1000,
+          centerId || null,
+          assignedLocations
+        );
+        const matches = searchResults.filter((household) => {
+          if (Array.isArray(assignedLocations)) {
+            const matchesLocation = assignedLocations.some((location) => {
+              const matchesBarangay = String(location.barangay || '').trim().toLowerCase() ===
+                String(household.barangay || '').trim().toLowerCase();
+              const assignedPurok = String(location.purok || '').trim().toLowerCase();
+              const matchesPurok = assignedPurok === 'all' ||
+                assignedPurok === String(household.purok || '').trim().toLowerCase();
+              return matchesBarangay && matchesPurok;
+            });
+            if (!matchesLocation) return false;
+          }
+          if (purok && purok !== 'All Puroks' && purok !== 'All' &&
+            String(household.purok || '').trim().toLowerCase() !== String(purok).trim().toLowerCase()) {
+            return false;
+          }
+          if (evacueeStatus === 'Active' &&
+            (household.evacueeStatus !== 'Active' || !household.centerId || !household.roomId)) {
+            return false;
+          }
+          if (evacueeStatus === 'Not Active' &&
+            household.evacueeStatus === 'Active' && household.centerId && household.roomId) {
+            return false;
+          }
+          if (stubStatus === 'Issued' && !household.stubIssued) return false;
+          if (stubStatus === 'Not Issued' && household.stubIssued) return false;
+          return true;
+        });
         if (reqId === reqSequence.current) {
           const from = (page - 1) * pageSize;
           setData(matches.slice(from, from + pageSize));
@@ -616,6 +657,7 @@ export function usePaginatedMasterlist({
         pageSize,
         search,
         barangay,
+        purok,
         centerId,
         assignedLocations,
         roomId,
@@ -642,8 +684,9 @@ export function usePaginatedMasterlist({
         try {
           const offlineMatches = await searchOfflineHouseholds(search, {
             centerId,
-            assignedLocations: search?.trim() ? null : assignedLocations,
+            assignedLocations,
             roomId,
+            purok,
             evacueeStatus,
             stubStatus,
           });
@@ -660,7 +703,7 @@ export function usePaginatedMasterlist({
         setLoading(false);
       }
     }
-  }, [page, pageSize, search, barangay, centerId, assignedLocations, roomId, evacueeStatus, stubStatus, centersList, enabled]);
+  }, [page, pageSize, search, barangay, purok, centerId, assignedLocations, roomId, evacueeStatus, stubStatus, centersList, enabled]);
 
   useEffect(() => {
     let active = true;
@@ -699,15 +742,22 @@ export function usePaginatedMasterlist({
  * Dynamically queries Supabase across all households (head name, code, barangay, purok, stub code, member name)
  * Used for dynamic search that finds any record across the entire database in real-time.
  */
-export async function searchHouseholdsFromDatabase(query, centersList = [], limit = 1000, centerId = null) {
+export async function searchHouseholdsFromDatabase(query, centersList = [], limit = 1000, centerId = null, assignedLocations = null) {
   const rawTerm = query?.trim();
   if (!rawTerm) return [];
 
   // Clean characters that interfere with PostgREST URL syntax
   const clean = rawTerm.replace(/[,()]/g, ' ').trim();
   if (!clean) return [];
+  const assignedLocationsFilter = Array.isArray(assignedLocations)
+    ? getAssignedLocationsFilter(assignedLocations)
+    : '';
+  if (Array.isArray(assignedLocations) && !assignedLocationsFilter) return [];
 
-  const orFilter = `head_name.ilike.%${clean}%,household_code.ilike.%${clean}%,barangay.ilike.%${clean}%,purok.ilike.%${clean}%,stub_code.ilike.%${clean}%`;
+  const textFilter = `head_name.ilike.%${clean}%,household_code.ilike.%${clean}%,barangay.ilike.%${clean}%,purok.ilike.%${clean}%,stub_code.ilike.%${clean}%`;
+  const orFilter = assignedLocationsFilter
+    ? `and(or(${textFilter}),or(${assignedLocationsFilter}))`
+    : textFilter;
   let householdQuery = supabase
     .from('households')
     .select(HOUSEHOLD_JOIN_SELECT)
@@ -752,10 +802,17 @@ export async function searchHouseholdsFromDatabase(query, centersList = [], limi
   const memberHouseholds = [];
 
   for (let index = 0; index < neededIds.length; index += 100) {
-    const { data, error } = await supabase
+    let memberHouseholdsQuery = supabase
       .from('households')
       .select(HOUSEHOLD_JOIN_SELECT)
       .in('id', neededIds.slice(index, index + 100));
+    if (assignedLocationsFilter) {
+      memberHouseholdsQuery = memberHouseholdsQuery.or(assignedLocationsFilter);
+    }
+    if (centerId) {
+      memberHouseholdsQuery = memberHouseholdsQuery.eq('center_id', centerId);
+    }
+    const { data, error } = await memberHouseholdsQuery;
     if (error) throw error;
     memberHouseholds.push(...(data || []));
   }

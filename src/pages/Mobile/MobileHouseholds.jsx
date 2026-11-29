@@ -27,6 +27,8 @@ import {
 } from '../../lib/householdProfileOptions.js';
 import { joinFullName, splitFullName } from '../../lib/householdNames.js';
 import {
+  fetchHouseholdBarangays,
+  fetchHouseholdPuroks,
   useHouseholds,
   usePaginatedMasterlist,
   createHousehold,
@@ -317,19 +319,18 @@ function StubIssuancePanel({ household, households, onClose }) {
 /* ──────────────────────────────────────────────
    Household Filter Sheet (bottom-sheet panel)
    ────────────────────────────────────────────── */
-function HHFilterSheet({ filterStatus, filterRoom, centerName, centersList = [], onApply, onClose }) {
+function HHFilterSheet({ filterStatus, filterPurok, purokOptions = [], onApply, onClose }) {
   /* Local draft state — only committed when user taps "Show results" */
   const [draftStatus, setDraftStatus] = useState(filterStatus);
-  const [draftRoom, setDraftRoom] = useState(filterRoom);
-  const [showRoomPicker, setShowRoomPicker] = useState(false);
+  const [draftPurok, setDraftPurok] = useState(filterPurok);
 
   const handleReset = () => {
     setDraftStatus('All');
-    setDraftRoom('All Rooms');
+    setDraftPurok('All Puroks');
   };
 
   const handleApply = () => {
-    onApply(draftStatus, draftRoom);
+    onApply(draftStatus, draftPurok);
     onClose();
   };
 
@@ -368,18 +369,21 @@ function HHFilterSheet({ filterStatus, filterRoom, centerName, centersList = [],
           </div>
         </div>
 
-        {/* Room Picker Field (Click to open Room Selection pop-up) */}
+        {/* Purok Filter */}
         <div className="vin-hh-filter-section">
-          <div className="vin-hh-filter-section-label">Room</div>
-          <div
-            className="vin-hh-filter-select-wrap vin-hh-filter-tap-field"
-            onClick={() => setShowRoomPicker(true)}
-            role="button"
-            tabIndex={0}
-          >
-            <div className="vin-hh-filter-select-display-txt">
-              {draftRoom}
-            </div>
+          <label className="vin-hh-filter-section-label" htmlFor="mobile-household-purok-filter">Purok</label>
+          <div className="vin-hh-filter-select-wrap">
+            <select
+              id="mobile-household-purok-filter"
+              className="vin-hh-filter-select"
+              value={draftPurok}
+              onChange={(event) => setDraftPurok(event.target.value)}
+            >
+              <option value="All Puroks">All Puroks</option>
+              {purokOptions.map((purok) => (
+                <option key={purok} value={purok}>{purok}</option>
+              ))}
+            </select>
             <ChevronDown size={16} className="vin-hh-filter-select-icon" />
           </div>
         </div>
@@ -390,16 +394,6 @@ function HHFilterSheet({ filterStatus, filterRoom, centerName, centersList = [],
         </button>
       </div>
 
-      {/* Pop-up Panel for selecting Room */}
-      {showRoomPicker && (
-        <RoomSelectSheet
-          selected={draftRoom}
-          centerName={centerName}
-          centersList={centersList}
-          onSelect={(r) => setDraftRoom(r)}
-          onClose={() => setShowRoomPicker(false)}
-        />
-      )}
     </div>
   );
 }
@@ -680,7 +674,9 @@ export default function MobileHouseholds() {
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState('All');     // 'All' | 'Active' | 'Not Active'
-  const [filterRoom, setFilterRoom] = useState('All Rooms');
+  const [filterPurok, setFilterPurok] = useState('All Puroks');
+  const [purokFilterCenterId, setPurokFilterCenterId] = useState('');
+  const [purokOptions, setPurokOptions] = useState([]);
   const [showFilterSheet, setShowFilterSheet] = useState(false);
   const [openFilter, setOpenFilter] = useState(null);
   const [selectedHousehold, setSelectedHousehold] = useState(null);
@@ -703,6 +699,7 @@ export default function MobileHouseholds() {
 
   const queryCenterId = assignedCenterObj?.id || assignedCenterId || '';
   const currentCenter = centers.find((center) => center.id === queryCenterId) || assignedCenterObj || null;
+
   useEffect(() => {
     const channel = supabase
       .channel('mobile-household-assignment-sync')
@@ -780,7 +777,57 @@ export default function MobileHouseholds() {
         : []
       : null
   ), [queryCenterId, assignmentsLoadedCenterId, centerAssignments]);
-  const isSearchingGlobally = Boolean(debouncedSearch.trim());
+
+  useEffect(() => {
+    let active = true;
+    const loadPurokOptions = async () => {
+      try {
+        const barangays = assignedLocations
+          ? [...new Set(assignedLocations.map((location) => location.barangay).filter(Boolean))]
+          : await fetchHouseholdBarangays();
+        const puroksByBarangay = await Promise.all(
+          barangays.map(async (barangay) => ({
+            barangay,
+            puroks: (await fetchHouseholdPuroks(barangay))
+              .filter((purok) => String(purok).trim().toLowerCase() !== 'unassigned'),
+          }))
+        );
+        const isAllPuroks = (value) => /^all(?:\s+assigned)?\s+puroks?$/i.test(String(value || '').trim());
+        const options = puroksByBarangay.flatMap(({ barangay, puroks }) => {
+          if (!assignedLocations) return puroks;
+          const assignedForBarangay = assignedLocations.filter(
+            (location) => String(location.barangay).toLowerCase() === String(barangay).toLowerCase()
+          );
+          if (assignedForBarangay.some((location) => isAllPuroks(location.purok))) return puroks;
+          const allowed = new Set(assignedForBarangay.map((location) => String(location.purok).toLowerCase()));
+          return puroks.filter((purok) => allowed.has(String(purok).toLowerCase()));
+        });
+        const uniqueOptions = [...new Map(
+          options.map((purok) => [String(purok).toLowerCase(), purok])
+        ).values()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+        if (active) {
+          setPurokOptions(uniqueOptions);
+        }
+      } catch (error) {
+        if (active) {
+          console.error('Could not load household purok filter options:', error);
+          setPurokOptions([]);
+        }
+      }
+    };
+
+    loadPurokOptions();
+    return () => {
+      active = false;
+    };
+  }, [assignedLocations]);
+
+  const optionsScopeReady = !queryCenterId || assignmentsLoadedCenterId === queryCenterId;
+  const availablePurokOptions = optionsScopeReady ? purokOptions : [];
+  const activePurokFilter = purokFilterCenterId === queryCenterId &&
+    filterPurok !== 'All Puroks' && availablePurokOptions.includes(filterPurok)
+    ? filterPurok
+    : 'All Puroks';
 
   const {
     data: masterlistHouseholds,
@@ -793,13 +840,13 @@ export default function MobileHouseholds() {
     pageSize,
     search: debouncedSearch,
     assignedLocations,
-    roomId: filterRoom === 'All Rooms' ? '' : filterRoom,
+    purok: activePurokFilter === 'All Puroks' ? '' : activePurokFilter,
     evacueeStatus: filterStatus === 'All' ? '' : filterStatus,
     centersList: centers,
-    enabled: !queryCenterId || isSearchingGlobally ||
+    enabled: !queryCenterId ||
       (!assignmentsLoading && assignmentsLoadedCenterId === queryCenterId),
   });
-  const masterlistLoading = listLoading || (assignmentsLoading && !isSearchingGlobally);
+  const masterlistLoading = listLoading || assignmentsLoading;
 
   const displayedSelectedHousehold = useMemo(() => {
     if (!selectedHousehold || !queryCenterId) return selectedHousehold;
@@ -965,7 +1012,7 @@ export default function MobileHouseholds() {
 
   const activeFilters =
     (filterStatus !== 'All' ? 1 : 0) +
-    (filterRoom !== 'All Rooms' ? 1 : 0);
+    (activePurokFilter !== 'All Puroks' ? 1 : 0);
 
   const handleSelectHousehold = async (item) => {
     setSelectedHousehold(item);
@@ -1401,7 +1448,7 @@ export default function MobileHouseholds() {
           </button>
         </div>
       )}
-      {assignmentsError && !isSearchingGlobally && (
+      {assignmentsError && (
         <div role="alert" style={{ color: '#b91c1c', marginBottom: 12 }}>
           Could not load this station's barangay and purok assignments: {assignmentsError}
           <button type="button" onClick={() => setAssignmentReload((value) => value + 1)} style={{ marginLeft: 8 }}>
@@ -1460,17 +1507,17 @@ export default function MobileHouseholds() {
           )}
         </button>
 
-        {filterRoom !== 'All Rooms' && (
+        {activePurokFilter !== 'All Puroks' && (
           <button
             type="button"
             className="vin-hh-active-chip"
             onClick={() => {
-              setFilterRoom('All Rooms');
+              setFilterPurok('All Puroks');
               setCurrentPage(1);
             }}
-            title="Remove room filter"
+            title="Remove purok filter"
           >
-            <span>{filterRoom.toLowerCase().startsWith('room') ? filterRoom : `Room ${filterRoom}`}</span>
+            <span>{activePurokFilter.toLowerCase().startsWith('purok') ? activePurokFilter : `Purok ${activePurokFilter}`}</span>
             <X size={13} className="vin-hh-chip-close" />
           </button>
         )}
@@ -1654,12 +1701,12 @@ export default function MobileHouseholds() {
       {showFilterSheet && (
         <HHFilterSheet
           filterStatus={filterStatus}
-          filterRoom={filterRoom}
-          centerName={assignedCenter}
-          centersList={centers}
-          onApply={(newStatus, newRoom) => {
+          filterPurok={activePurokFilter}
+          purokOptions={availablePurokOptions}
+          onApply={(newStatus, newPurok) => {
             setFilterStatus(newStatus);
-            setFilterRoom(newRoom);
+            setFilterPurok(newPurok);
+            setPurokFilterCenterId(queryCenterId);
             setCurrentPage(1);
           }}
           onClose={() => setShowFilterSheet(false)}
