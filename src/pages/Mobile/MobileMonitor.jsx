@@ -35,7 +35,7 @@ export default function MobileMonitor() {
     )?.id || null;
   const { households, refresh: refreshHouseholds } = useHouseholds(centers, { centerId: activeCenterId });
   const { activeEvent } = useActiveEvent();
-  const { placements } = useEventRoomPlacements(activeEvent?.id, { centerId: activeCenterId });
+  const { placements } = useEventRoomPlacements(activeEvent?.id);
   const { logs, refresh: refreshLogs } = useMonitoringLogs(centers, activeCenterId);
   const centerLogs = useMemo(
     () => activeCenterId ? logs.filter((log) => log.centerId === activeCenterId) : logs,
@@ -405,33 +405,54 @@ export default function MobileMonitor() {
       (h.householdCode && h.householdCode.toLowerCase() === trimmed.toLowerCase())
     );
 
-    // 2. If not found in current memory chunk, search database directly across all 10k+ records
+    // 2. If not found in the selected center's memory, search households across all centers.
+    let lookupError = null;
     if (!found) {
       try {
-        const dbMatches = await searchHouseholdsFromDatabase(trimmed, centers, 10, activeCenterId);
+        const dbMatches = await searchHouseholdsFromDatabase(trimmed, centers, 10);
         if (dbMatches && dbMatches.length > 0) {
           found = dbMatches.find((h) =>
             (h.stubCode && h.stubCode.toLowerCase() === trimmed.toLowerCase()) ||
             String(h.id) === trimmed ||
             (h.householdCode && h.householdCode.toLowerCase() === trimmed.toLowerCase())
-          ) || dbMatches[0];
+          ) || null;
         }
       } catch (err) {
-        console.warn('Error querying database for scanned QR:', err);
+        lookupError = err;
+        console.error('Error querying all centers for scanned QR:', err);
       }
     }
 
     if (!found) {
       setReliefScanModal({
-        status: 'not-found',
+        status: lookupError ? 'lookup-error' : 'not-found',
         code: trimmed,
-        errorMsg: `No registered household matches QR code or ID: "${trimmed}"`,
+        errorMsg: lookupError
+          ? `Could not search households across all centers: ${lookupError.message || 'Please try again when the database is available.'}`
+          : `No registered household matches QR code or ID: "${trimmed}"`,
       });
       return;
     }
 
     const isDecamped = found.evacueeStatus === 'Decamped';
-    const isUnassigned = !found.center || found.center === 'Unassigned' || found.room === 'Unassigned';
+    const hasDirectCenterRoom = Boolean(
+      found.centerId &&
+      found.roomId &&
+      found.center &&
+      found.center !== 'Unassigned Center' &&
+      found.center.trim().toLowerCase() !== 'unassigned center' &&
+      found.room &&
+      found.room !== 'Unassigned' &&
+      found.room.trim().toLowerCase() !== 'unassigned'
+    );
+    const activeEventPlacement = placements.find((placement) =>
+      placement.household_id === found.id &&
+      placement.status === 'Evacuated' &&
+      placement.center_id &&
+      placement.room_id &&
+      String(placement.room_id).trim().toLowerCase() !== 'unassigned'
+    );
+    const isUnassigned = !hasDirectCenterRoom && !activeEventPlacement;
 
     if (isDecamped || isUnassigned) {
       setReliefScanModal({
@@ -439,7 +460,7 @@ export default function MobileMonitor() {
         status: 'not-active',
         errorMsg: isDecamped
           ? `Cannot issue relief pack: ${found.name}'s family has officially Decamped (Checked out) from the evacuation center.`
-          : `Cannot issue relief pack: ${found.name}'s family (${found.householdCode || 'Code Pending'}) is currently registered in the municipal masterlist but not checked in to an active evacuation room.`,
+          : `Cannot issue relief pack: ${found.name}'s family (${found.householdCode || 'Code Pending'}) is not currently included in monitoring at an active evacuation center.`,
       });
       return;
     }
@@ -494,7 +515,7 @@ export default function MobileMonitor() {
       history: [],
       nextWave: 1,
     });
-  }, [activeCenterId, centerHouseholds, centers]);
+  }, [centerHouseholds, centers, placements]);
 
   /* ── Mark All Members Accounted For (Quick floor round helper) ── */
   const handleMarkAllAccounted = () => {
@@ -1274,7 +1295,7 @@ export default function MobileMonitor() {
         <Suspense fallback={null}>
           <QrScannerModal
             title="Scan Relief Goods Stub"
-            hint="Point camera at evacuee stub QR code to verify relief pack eligibility"
+            hint="Scan a household stub from any center. The household must be in current monitoring to receive relief."
             onScan={handleReliefScan}
             onClose={() => setShowScanner(false)}
           />
@@ -1581,7 +1602,7 @@ export default function MobileMonitor() {
               </div>
             )}
 
-            {reliefScanModal.status === 'not-found' && (
+            {(reliefScanModal.status === 'not-found' || reliefScanModal.status === 'lookup-error') && (
               <div style={{ textAlign: 'center', padding: '12px 6px' }}>
                 <div style={{
                   width: 52,
@@ -1598,7 +1619,7 @@ export default function MobileMonitor() {
                   <XCircle size={28} />
                 </div>
                 <h3 style={{ fontSize: '1.05rem', fontWeight: 800, color: '#991b1b', marginBottom: 4 }}>
-                  Stub Not Found
+                  {reliefScanModal.status === 'lookup-error' ? 'Center Search Failed' : 'Stub Not Found'}
                 </h3>
                 <p style={{ fontSize: '0.85rem', color: '#475569', marginBottom: 16 }}>
                   {reliefScanModal.errorMsg}
