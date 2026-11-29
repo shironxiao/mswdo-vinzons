@@ -635,7 +635,7 @@ export default function MobileMonitor() {
               setCurrentPage(1);
             }}
           >
-            <span>Relief: {filterRelief}</span>
+            <span>Relief: {filterRelief === 'Issued' ? 'Received' : 'Not Received'}</span>
             <X size={13} className="vin-hh-chip-close" />
           </button>
         )}
@@ -671,10 +671,10 @@ export default function MobileMonitor() {
           <XCircle size={14} color="#b91c1c" /> Absent
         </span>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 8 }}>
-          <img src={checkIcon} alt="" style={{ width: 14, height: 14 }} /> Relief Issued
+          <img src={checkIcon} alt="" style={{ width: 14, height: 14 }} /> Relief Received
         </span>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-          <img src={removeIcon} alt="" style={{ width: 14, height: 14 }} /> Not Issued
+          <img src={removeIcon} alt="" style={{ width: 14, height: 14 }} /> Not Received
         </span>
       </div>
 
@@ -754,7 +754,7 @@ export default function MobileMonitor() {
                                   alt=""
                                   className="vin-badge-img-icon"
                                 />
-                                <span>{item.stubIssued ? 'Relief Issued' : 'No Relief'}</span>
+                                <span>{item.stubIssued ? 'Relief Received' : 'Not Received'}</span>
                               </span>
                               <span className="vin-mon-table-time">{item.timestamp}</span>
                             </div>
@@ -868,7 +868,7 @@ export default function MobileMonitor() {
                   gap: 6
                 }}>
                   {activeFamily.stubIssued ? <CheckCircle2 size={15} /> : <Ticket size={15} />}
-                  <span>Relief Pack: {activeFamily.stubIssued ? 'Issued' : 'Not Issued'}</span>
+                  <span>Relief Pack: {activeFamily.stubIssued ? 'Received' : 'Not Received'}</span>
                 </div>
                 <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 2 }}>
                   Stub: <strong>{activeFamily.stubCode || 'N/A'}</strong>
@@ -1838,8 +1838,8 @@ function MonFilterSheet({ filterStatus, filterRelief, filterRoom, centerName, re
           <div className="vin-hh-filter-pills-row">
             {[
               { id: 'All', label: 'All' },
-              { id: 'Issued', label: 'Relief Issued' },
-              { id: 'Not Issued', label: 'Not Issued' },
+              { id: 'Issued', label: 'Relief Received' },
+              { id: 'Not Issued', label: 'Not Received' },
             ].map((opt) => (
               <button
                 key={opt.id}

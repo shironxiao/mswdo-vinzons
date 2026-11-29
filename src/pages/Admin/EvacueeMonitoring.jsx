@@ -129,6 +129,7 @@ export default function EvacueeMonitoring() {
         return {
           id: latestLog.id || `LOG-${h.id}`,
           code,
+          reliefReceived: Boolean(h.stubIssued),
           center: latestLog.center || h.center || 'Unassigned Center',
           room: latestLog.room || h.room || 'Unassigned',
           householdHead: latestLog.headName || h.name,
@@ -160,6 +161,7 @@ export default function EvacueeMonitoring() {
       return {
         id: `HH-MON-${h.id || index + 1}`,
         code,
+        reliefReceived: Boolean(h.stubIssued),
         center: h.center || 'Unassigned Center',
         room: h.room || 'Unassigned',
         householdHead: h.name,
@@ -401,6 +403,7 @@ export default function EvacueeMonitoring() {
               <th>ROOM / AREA</th>
               <th>FAMILY HEAD</th>
               <th>PEOPLE PRESENT</th>
+              <th>RELIEF RECEIVED</th>
               <th>CHECKED BY</th>
               <th>TIME STAMP</th>
               <th>STATUS</th>
@@ -410,7 +413,7 @@ export default function EvacueeMonitoring() {
           <tbody>
             {paginatedMonitoring.length === 0 ? (
               <tr>
-                <td colSpan={8} style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>
+                <td colSpan={9} style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>
                   No monitoring records match the current filter criteria.
                 </td>
               </tr>
@@ -432,6 +435,9 @@ export default function EvacueeMonitoring() {
                   </td>
                   <td style={{ fontWeight: 700, color: '#6b21a8' }}>
                     {item.checked} present
+                  </td>
+                  <td style={{ fontWeight: 700, color: item.reliefReceived ? '#15803d' : '#64748b' }}>
+                    {item.reliefReceived ? 'Received' : 'Not Received'}
                   </td>
                   <td style={{ color: '#334155' }}>
                     {item.checkedBy}
