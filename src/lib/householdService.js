@@ -11,6 +11,10 @@ const householdSyncChannel = typeof BroadcastChannel === 'undefined'
   ? null
   : new BroadcastChannel('vinzons-households');
 
+function isAssignedToRoom(centerId, roomId) {
+  return Boolean(centerId && roomId);
+}
+
 function notifyHouseholdChanges() {
   householdRowsCache.clear();
   roomPlacementsCache.clear();
@@ -54,6 +58,13 @@ export function normalizeHousehold(row, centersList = []) {
   }
 
   const roomName = row.room?.room_name || 'Unassigned';
+  const centerId = row.center_id || row.center?.id || null;
+  const roomId = row.room_id || row.room?.id || null;
+  const evacueeStatus = row.evacuee_status === 'Decamped'
+    ? 'Decamped'
+    : isAssignedToRoom(centerId, roomId)
+      ? 'Active'
+      : 'Not Active';
   const members = Array.isArray(row.members)
     ? row.members.map((m) => {
         const memberProfile = Array.isArray(m.profile) ? m.profile[0] : m.profile;
@@ -104,12 +115,12 @@ export function normalizeHousehold(row, centersList = []) {
     headOccupation: row.head_occupation || '',
     barangay: row.barangay || 'Unassigned',
     purok: row.purok || 'Unassigned',
-    evacueeStatus: row.evacuee_status || (row.center_id ? 'Active' : 'Decamped'),
+    evacueeStatus,
     vulnerabilities: Array.isArray(row.vulnerabilities) ? row.vulnerabilities : [],
     center: centerName,
-    centerId: row.center_id || row.center?.id || null,
+    centerId,
     room: roomName,
-    roomId: row.room_id || row.room?.id || null,
+    roomId,
     familyCount,
     members,
     monthlyIncome: profile?.monthly_income ?? 0,
@@ -370,9 +381,12 @@ export async function fetchPaginatedHouseholds({
     query = query.eq('room_id', roomId);
   }
   if (evacueeStatus === 'Active') {
-    query = query.eq('evacuee_status', 'Active');
+    query = query
+      .eq('evacuee_status', 'Active')
+      .not('center_id', 'is', null)
+      .not('room_id', 'is', null);
   } else if (evacueeStatus === 'Not Active') {
-    query = query.neq('evacuee_status', 'Active');
+    query = query.or('evacuee_status.neq.Active,room_id.is.null,center_id.is.null');
   }
   if (stubStatus === 'Issued') {
     query = query.eq('stub_issued', true);
@@ -503,9 +517,9 @@ export async function searchOfflineHouseholds(query = '', { centerId = '', assig
       list = list.filter((h) => h.roomId === roomId || h.room === roomId);
     }
     if (evacueeStatus === 'Active') {
-      list = list.filter((h) => h.evacueeStatus === 'Active');
+      list = list.filter((h) => h.evacueeStatus === 'Active' && h.centerId && h.roomId);
     } else if (evacueeStatus === 'Not Active') {
-      list = list.filter((h) => h.evacueeStatus !== 'Active');
+      list = list.filter((h) => h.evacueeStatus !== 'Active' || !h.centerId || !h.roomId);
     }
     if (stubStatus === 'Issued') {
       list = list.filter((h) => h.stubIssued);
@@ -1163,6 +1177,10 @@ export async function createHousehold(formData, centersList = [], eventId = null
 
   const stubCode = formData.stubCode || `STB-${String(Date.now()).slice(-6)}`;
   const householdCode = formData.householdCode || `HH-${String(Date.now()).slice(-4)}`;
+  const hasRoomName = Boolean(
+    formData.room &&
+    String(formData.room).trim().toLowerCase() !== 'unassigned'
+  );
 
   // Handle Offline Mode directly
   if (!isOnline()) {
@@ -1177,8 +1195,8 @@ export async function createHousehold(formData, centersList = [], eventId = null
       occupation: formData.headOccupation || null,
       barangay: formData.barangay || 'Unassigned',
       purok: formData.purok || 'Unassigned',
-      evacueeStatus: centerId ? 'Active' : 'Decamped',
-      status: centerId ? 'Evacuated' : 'Decamped',
+      evacueeStatus: centerId && hasRoomName ? 'Active' : 'Not Active',
+      status: centerId && hasRoomName ? 'Evacuated' : 'Not Active',
       vulnerabilities: Array.isArray(formData.vulnerabilities) ? formData.vulnerabilities : [],
       centerId,
       roomId: null,
@@ -1212,7 +1230,7 @@ export async function createHousehold(formData, centersList = [], eventId = null
   try {
     // 2. Resolve room_id
     let roomId = null;
-    if (centerId && formData.room && formData.room !== 'Unassigned') {
+    if (centerId && hasRoomName) {
       const { data: roomData, error: roomLookupError } = await supabase
         .from('rooms')
         .select('id')
@@ -1247,7 +1265,7 @@ export async function createHousehold(formData, centersList = [], eventId = null
         head_occupation: formData.headOccupation || null,
         barangay: formData.barangay || 'Unassigned',
         purok: formData.purok || 'Unassigned',
-        evacuee_status: centerId ? 'Active' : 'Decamped',
+        evacuee_status: isAssignedToRoom(centerId, roomId) ? 'Active' : 'Not Active',
         vulnerabilities: Array.isArray(formData.vulnerabilities) ? formData.vulnerabilities : [],
         center_id: centerId,
         room_id: roomId,
@@ -1303,8 +1321,8 @@ export async function createHousehold(formData, centersList = [], eventId = null
       }
     }
 
-    // 5. Optionally record initial room_placement & relief stub if assigned to a center
-    if (centerId) {
+    // 5. Record a room placement only when the household has an assigned room.
+    if (centerId && roomId) {
       const activeEventId = eventId && eventId !== 'default-active-event' ? eventId : null;
       const { error: placementError } = await supabase.from('room_placements').insert({
         household_id: insertedH.id,
@@ -1317,7 +1335,10 @@ export async function createHousehold(formData, centersList = [], eventId = null
       if (placementError) {
         console.error('Household saved, but its evacuation placement could not be recorded:', placementError);
       }
+    }
 
+    if (centerId) {
+      const activeEventId = eventId && eventId !== 'default-active-event' ? eventId : null;
       const { error: stubError } = await supabase.from('relief_goods_stubs').insert({
         household_id: insertedH.id,
         event_id: activeEventId,
@@ -1345,7 +1366,7 @@ export async function createHousehold(formData, centersList = [], eventId = null
         centerId: insertedH.center_id,
         roomId: insertedH.room_id,
         evacueeStatus: insertedH.evacuee_status,
-        status: insertedH.evacuee_status === 'Active' ? 'Evacuated' : 'Decamped',
+        status: insertedH.evacuee_status === 'Active' ? 'Evacuated' : 'Not Active',
         vulnerabilities: insertedH.vulnerabilities || [],
         stubIssued: Boolean(insertedH.stub_issued),
         stubCode: insertedH.stub_code,
@@ -1370,8 +1391,8 @@ export async function createHousehold(formData, centersList = [], eventId = null
       occupation: formData.headOccupation || null,
       barangay: formData.barangay || 'Unassigned',
       purok: formData.purok || 'Unassigned',
-      evacueeStatus: centerId ? 'Active' : 'Decamped',
-      status: centerId ? 'Evacuated' : 'Decamped',
+      evacueeStatus: centerId && hasRoomName ? 'Active' : 'Not Active',
+      status: centerId && hasRoomName ? 'Evacuated' : 'Not Active',
       vulnerabilities: Array.isArray(formData.vulnerabilities) ? formData.vulnerabilities : [],
       centerId,
       roomId: null,
@@ -1453,6 +1474,10 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
     centerId = found ? found.id : null;
   }
 
+  const hasRoomField = Object.prototype.hasOwnProperty.call(formData, 'room');
+  const roomName = String(formData.room || '').trim();
+  const hasRoomName = Boolean(roomName && roomName.toLowerCase() !== 'unassigned');
+  const explicitlyUnassigned = hasRoomField && !hasRoomName;
   const now = new Date().toISOString();
 
   // Always update local Dexie cache immediately so UI reflects edits offline & online
@@ -1461,10 +1486,10 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
     const existing = (await db.households.get(id)) || {};
     const detailEntry = await db.household_details.get(id);
     const base = detailEntry?.data || existing;
-    let localRoomId = formData.roomId || base.roomId || null;
-    if (!localRoomId && !preservePlacement && centerId && formData.room && formData.room !== 'Unassigned') {
+    let localRoomId = formData.roomId || (explicitlyUnassigned ? null : base.roomId) || null;
+    if (!localRoomId && !preservePlacement && centerId && hasRoomName) {
       const localRooms = await db.rooms.where('centerId').equals(centerId).toArray();
-      localRoomId = localRooms.find((room) => room.name === formData.room)?.id || localRoomId;
+      localRoomId = localRooms.find((room) => room.name === roomName)?.id || localRoomId;
     }
     const updatedLocal = {
       ...base,
@@ -1482,10 +1507,14 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
       ...(!preservePlacement ? {
         centerId: centerId || null,
         center: formData.center || base.center || 'Unassigned Center',
-        room: formData.room || base.room || 'Unassigned',
+        room: explicitlyUnassigned ? 'Unassigned' : (formData.room || base.room || 'Unassigned'),
         roomId: localRoomId,
-        evacueeStatus: centerId ? 'Active' : (base.evacueeStatus || 'Decamped'),
-        status: centerId ? 'Evacuated' : (base.status || 'Decamped'),
+        evacueeStatus: isAssignedToRoom(centerId, localRoomId)
+          ? 'Active'
+          : 'Not Active',
+        status: isAssignedToRoom(centerId, localRoomId)
+          ? 'Evacuated'
+          : 'Not Active',
       } : {}),
       updatedAt: now,
     };
@@ -1509,13 +1538,13 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
   }
 
   try {
-    let roomId = formData.roomId || null;
-    if (!roomId && !preservePlacement && centerId && formData.room && formData.room !== 'Unassigned') {
+    let roomId = explicitlyUnassigned ? null : formData.roomId || null;
+    if (!roomId && !preservePlacement && centerId && hasRoomName) {
       const { data: roomData, error: roomLookupError } = await supabase
         .from('rooms')
         .select('id')
         .eq('center_id', centerId)
-        .eq('room_name', formData.room)
+        .eq('room_name', roomName)
         .maybeSingle();
       if (roomLookupError) throw roomLookupError;
 
@@ -1524,11 +1553,11 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
       } else {
         const { data: newRoom, error: createRoomError } = await supabase
           .from('rooms')
-          .insert({ center_id: centerId, room_name: formData.room, capacity_individuals: 30 })
+          .insert({ center_id: centerId, room_name: roomName, capacity_individuals: 30 })
           .select('id')
           .single();
         if (createRoomError) throw createRoomError;
-        if (!newRoom) throw new Error(`Could not create room "${formData.room}".`);
+        if (!newRoom) throw new Error(`Could not create room "${roomName}".`);
         roomId = newRoom.id;
       }
     }
@@ -1546,7 +1575,7 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
     if (!preservePlacement) {
       payload.center_id = centerId || null;
       payload.room_id = roomId;
-      payload.evacuee_status = centerId ? 'Active' : 'Decamped';
+      payload.evacuee_status = isAssignedToRoom(centerId, roomId) ? 'Active' : 'Not Active';
     }
 
     const { error: hError } = await supabase.from('households').update(payload).eq('id', id);

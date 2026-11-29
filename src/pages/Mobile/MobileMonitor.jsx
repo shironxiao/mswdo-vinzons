@@ -143,8 +143,9 @@ export default function MobileMonitor() {
         (p) =>
           p.household_id === h.id &&
           p.status === 'Evacuated' &&
+          p.center_id &&
           p.room_id &&
-          p.room_id !== 'Unassigned'
+          String(p.room_id).trim().toLowerCase() !== 'unassigned'
       );
 
       return hasDirectRoom || Boolean(activePlacement);
@@ -162,8 +163,9 @@ export default function MobileMonitor() {
         (p) =>
           p.household_id === h.id &&
           p.status === 'Evacuated' &&
+          p.center_id &&
           p.room_id &&
-          p.room_id !== 'Unassigned'
+          String(p.room_id).trim().toLowerCase() !== 'unassigned'
       );
 
       let effectiveRoom = h.room;
@@ -244,7 +246,7 @@ export default function MobileMonitor() {
         stubIssued: !!h.stubIssued,
         stubIssuedAt: h.stubIssuedAt,
         vulnerabilities: h.vulnerabilities || [],
-        evacueeStatus: h.evacueeStatus || 'Active',
+        evacueeStatus: h.evacueeStatus === 'Decamped' ? 'Decamped' : 'Active',
       };
     });
   }, [centerHouseholds, centerPlacements, centers, centerLogs, attendanceOverrides]);

@@ -178,7 +178,13 @@ function StubIssuancePanel({ household, households, onClose }) {
               <div style={{ fontSize: '.78rem', color: '#64748b' }}>Household Head</div>
             </div>
             {(() => {
-              const isActive = household.evacueeStatus === 'Active' || (!household.evacueeStatus && household.room && household.room !== 'Unassigned');
+              const isActive = household.evacueeStatus === 'Active' || (
+                !household.evacueeStatus &&
+                household.center &&
+                household.center !== 'Unassigned Center' &&
+                household.room &&
+                household.room.trim().toLowerCase() !== 'unassigned'
+              );
               return (
                 <span className={isActive ? 'vin-hh-badge-issued' : 'vin-hh-badge-notissued'} style={{ marginLeft: 'auto' }}>
                   <img
@@ -1190,6 +1196,11 @@ export default function MobileHouseholds() {
         headOccupation: activeForm.headOccupation,
         center: activeForm.center,
         room: activeForm.room,
+        evacueeStatus: activeForm.center &&
+          activeForm.room &&
+          String(activeForm.room).trim().toLowerCase() !== 'unassigned'
+          ? 'Active'
+          : 'Not Active',
         vulnerabilities: activeForm.vulnerabilities || [],
         familyCount: 1 + activeForm.members.length,
         members: activeForm.members,
@@ -1547,7 +1558,13 @@ export default function MobileHouseholds() {
                           </div>
                           <div className="vin-mob-head-badges">
                             {(() => {
-                              const isActive = item.evacueeStatus === 'Active' || (!item.evacueeStatus && item.room && item.room !== 'Unassigned');
+                              const isActive = item.evacueeStatus === 'Active' || (
+                                !item.evacueeStatus &&
+                                item.center &&
+                                item.center !== 'Unassigned Center' &&
+                                item.room &&
+                                item.room.trim().toLowerCase() !== 'unassigned'
+                              );
                               return (
                                 <span className={isActive ? 'vin-hh-badge-issued' : 'vin-hh-badge-notissued'}>
                                   <img

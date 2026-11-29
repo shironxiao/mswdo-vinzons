@@ -75,7 +75,7 @@ export async function flushPendingMutations() {
             head_occupation: payload.headOccupation || null,
             barangay: payload.barangay || 'Unassigned',
             purok: payload.purok || 'Unassigned',
-            evacuee_status: payload.centerId ? 'Active' : 'Decamped',
+            evacuee_status: payload.centerId && roomId ? 'Active' : 'Not Active',
             vulnerabilities: Array.isArray(payload.vulnerabilities) ? payload.vulnerabilities : [],
             center_id: payload.centerId || null,
             room_id: roomId,
@@ -297,7 +297,7 @@ export async function flushPendingMutations() {
         if (!preservePlacement) {
           updatePayload.center_id = centerId;
           updatePayload.room_id = roomId;
-          updatePayload.evacuee_status = centerId ? 'Active' : 'Decamped';
+          updatePayload.evacuee_status = centerId && roomId ? 'Active' : 'Not Active';
         }
 
         const { error: updErr } = await supabase
