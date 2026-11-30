@@ -2,7 +2,7 @@
 import {
   CheckCircle2, Clock, Building, ChevronLeft, ChevronRight,
   ChevronsLeft, ChevronsRight,
-  AlertTriangle, Users, XCircle, X, Eye
+  AlertTriangle, Users, XCircle, X, Eye, Printer
 } from 'lucide-react';
 import './AdminFeatures.css';
 import './AdminHousehold.css';
@@ -13,6 +13,7 @@ import {
 import { useEventRoomPlacements, useHouseholds } from '../../lib/householdService.js';
 import { useMonitoringLogs } from '../../lib/monitoringService.js';
 import { AdminFilterModal, AdminFilterBar } from '../../components/AdminFilterModal.jsx';
+import { PrintMonitorLogModal } from '../../components/PrintMonitorLogModal.jsx';
 import { EventContext } from '../../context/eventContext.js';
 import AdminSearchInput from '../../components/AdminSearchInput.jsx';
 
@@ -53,6 +54,7 @@ export default function EvacueeMonitoring() {
   const [filterStatus, setFilterStatus] = useState('All Status');
   const [search, setSearch] = useState('');
   const [showFilterModal, setShowFilterModal] = useState(false);
+  const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const [selectedRecord, setSelectedRecord] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
@@ -132,8 +134,11 @@ export default function EvacueeMonitoring() {
           reliefReceived: Boolean(h.stubIssued),
           center: latestLog.center || h.center || 'Unassigned Center',
           room: latestLog.room || h.room || 'Unassigned',
+          barangay: h.barangay || 'Unassigned',
+          purok: h.purok || 'Unassigned',
           householdHead: latestLog.headName || h.name,
           householdCode: latestLog.householdCode || h.code || `HH-${String(index + 1).padStart(3, '0')}`,
+          stubCode: h.stubCode || h.householdCode || latestLog.householdCode || h.code || `HH-${String(index + 1).padStart(3, '0')}`,
           checked: `${latestLog.presentCount}/${latestLog.totalMembers}`,
           presentCount: latestLog.presentCount,
           totalCount: latestLog.totalMembers,
@@ -164,8 +169,11 @@ export default function EvacueeMonitoring() {
         reliefReceived: Boolean(h.stubIssued),
         center: h.center || 'Unassigned Center',
         room: h.room || 'Unassigned',
+        barangay: h.barangay || 'Unassigned',
+        purok: h.purok || 'Unassigned',
         householdHead: h.name,
         householdCode: h.code || `HH-${String(index + 1).padStart(3, '0')}`,
+        stubCode: h.stubCode || h.householdCode || h.code || `HH-${String(index + 1).padStart(3, '0')}`,
         checked: `${totalCount}/${totalCount}`,
         presentCount: totalCount,
         totalCount,
@@ -393,7 +401,32 @@ export default function EvacueeMonitoring() {
                 },
               },
             ]}
-          />
+          >
+            <button
+              type="button"
+              className="vin-admin-print-all-btn"
+              onClick={() => setIsPrintModalOpen(true)}
+              title="Print evacuee monitor log"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                background: 'linear-gradient(135deg, #7c3aed 0%, #6b21a8 100%)',
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: '10px',
+                padding: '8px 16px',
+                fontSize: '0.85rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+                boxShadow: '0 2px 6px rgba(107, 33, 168, 0.25)',
+              }}
+            >
+              <Printer size={16} />
+              <span>Print Monitor Log</span>
+            </button>
+          </AdminFilterBar>
         </div>
 
         <table className="vin-feature-table">
@@ -727,6 +760,16 @@ export default function EvacueeMonitoring() {
           setCurrentPage(1);
         }}
         onClose={() => setShowFilterModal(false)}
+      />
+
+      {/* ── Print Monitor Log Modal ── */}
+      <PrintMonitorLogModal
+        isOpen={isPrintModalOpen}
+        onClose={() => setIsPrintModalOpen(false)}
+        selectedEvent={selectedEvent}
+        centers={centers}
+        monitoringRecords={monitoringRecords}
+        initialCenter={filterCenter !== 'All Centers' ? filterCenter : ''}
       />
     </div>
   );
