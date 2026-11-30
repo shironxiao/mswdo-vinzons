@@ -4,7 +4,6 @@
 import { useContext, useEffect, useState } from 'react';
 import { EventContext } from '../context/eventContext.js';
 import { Check, AlertCircle, X, CalendarDays, History, ChevronDown, Search } from 'lucide-react';
-import { ChoiceSelectSheet } from './CenterSelectSheet.jsx';
 
 const DISASTER_TYPES = [
   'Typhoon',
@@ -32,21 +31,17 @@ export default function EventSelector() {
   const [newEventType, setNewEventType] = useState('Typhoon');
   const [customEventType, setCustomEventType] = useState('');
   const [showHistory, setShowHistory] = useState(false);
-  const [showEventTypePicker, setShowEventTypePicker] = useState(false);
   const [historySearch, setHistorySearch] = useState('');
   const [actionError, setActionError] = useState('');
   useEffect(() => {
     if (!showMenu) return undefined;
     const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
-        if (showEventTypePicker) setShowEventTypePicker(false);
-        else if (showHistory) setShowHistory(false);
-        else setShowMenu(false);
-      }
+      if (event.key === 'Escape' && showHistory) setShowHistory(false);
+      else if (event.key === 'Escape') setShowMenu(false);
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showMenu, showHistory, showEventTypePicker]);
+  }, [showMenu, showHistory]);
 
   const hasActiveEvent = allEvents.some(
     (event) => event.status === 'Active' && event.id !== 'default-active-event'
@@ -199,42 +194,55 @@ export default function EventSelector() {
               )}
 
               <div className="event-create-section">
-                <div className="event-modal-section-heading">
-                  <span>Start a new operation</span>
+                <div className="event-create-heading">
+                  <div>
+                    <h3>Start a new operation</h3>
+                    <p>Create an operation to begin recording evacuation activity.</p>
+                  </div>
                 </div>
+                <label className="event-field-label" htmlFor="new-event-name">Operation name</label>
                 <input
+                  id="new-event-name"
                   type="text"
-                  placeholder="Enter operation name"
+                  placeholder="e.g. Typhoon Uwan"
                   value={newEventName}
                   onChange={(e) => setNewEventName(e.target.value)}
-                  aria-label="New event name"
                   maxLength={150}
                 />
-                <button
-                  type="button"
-                  className="event-type-picker-trigger"
-                  onClick={() => setShowEventTypePicker(true)}
-                  aria-label="Disaster type"
-                  aria-haspopup="dialog"
-                  aria-expanded={showEventTypePicker}
-                >
-                  <span>{newEventType}</span>
-                  <ChevronDown size={18} />
-                </button>
+                <label className="event-field-label" htmlFor="new-event-type">Disaster type</label>
+                <div className="event-type-select-wrap">
+                  <select
+                    id="new-event-type"
+                    className="event-type-select"
+                    value={newEventType}
+                    onChange={(event) => setNewEventType(event.target.value)}
+                  >
+                    {DISASTER_TYPES.map((type) => (
+                      <option key={type} value={type}>{type}</option>
+                    ))}
+                  </select>
+                  <ChevronDown size={18} aria-hidden="true" />
+                </div>
                 {newEventType === 'Other' && (
-                  <input
-                    type="text"
-                    placeholder="Specify disaster type"
-                    value={customEventType}
-                    onChange={(e) => setCustomEventType(e.target.value)}
-                    aria-label="Specify disaster type"
-                    maxLength={50}
-                    required
-                  />
+                  <>
+                    <label className="event-field-label" htmlFor="custom-event-type">
+                      Specify disaster type
+                    </label>
+                    <input
+                      id="custom-event-type"
+                      type="text"
+                      placeholder="Enter disaster type"
+                      value={customEventType}
+                      onChange={(e) => setCustomEventType(e.target.value)}
+                      maxLength={50}
+                      required
+                    />
+                  </>
                 )}
                 <button
                   type="button"
                   className="event-primary-action"
+                  aria-describedby={hasActiveEvent ? 'event-action-hint' : undefined}
                   onClick={handleStartNew}
                   disabled={
                     !newEventName.trim() ||
@@ -245,7 +253,9 @@ export default function EventSelector() {
                   Start New Evacuation Operation
                 </button>
                 {hasActiveEvent && (
-                  <small className="event-action-hint">Conclude the active operation before starting another.</small>
+                  <small className="event-action-hint" id="event-action-hint">
+                    Conclude the active operation before starting another.
+                  </small>
                 )}
               </div>
 
@@ -356,16 +366,6 @@ export default function EventSelector() {
             </div>
           </section>
         </div>
-      )}
-      {showEventTypePicker && showMenu && (
-        <ChoiceSelectSheet
-          selected={newEventType}
-          options={DISASTER_TYPES}
-          title="Select disaster type"
-          onSelect={setNewEventType}
-          onClose={() => setShowEventTypePicker(false)}
-          allowEmpty={false}
-        />
       )}
     </div>
   );
