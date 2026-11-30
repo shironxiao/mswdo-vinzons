@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react';
 import {
   Search, Building, MapPin, Plus, X, ChevronRight,
   ChevronLeft, SlidersHorizontal, ChevronDown,
+  DoorOpen, Check,
 } from 'lucide-react';
 import './MobileCommon.css';
 import './MobileSubpages.css';
@@ -10,6 +11,8 @@ import { createEvacuationCenter } from '../../lib/evacuationCenters';
 import { useMobileCenter } from '../../context/MobileCenterContext.jsx';
 import { useHouseholds } from '../../lib/householdService.js';
 import { CenterSelectSheet, RoomSelectSheet } from '../../components/CenterSelectSheet';
+import { createRoom, updateRoomCapacity } from '../../lib/roomService.js';
+import { supabase } from '../../lib/supabase.js';
 
 /* ──────────────────────────────────────────────
    Helpers
@@ -44,32 +47,178 @@ function centerStatusLabel(center) {
 }
 
 /* ──────────────────────────────────────────────
-   Room Detail Sheet
+   Room Detail Sheet with Add Room & Edit Capacity
    ────────────────────────────────────────────── */
-function RoomsSheet({ center, onClose }) {
-  const totalOcc = center.rooms.reduce((a, r) => a + r.occupied, 0);
+function RoomsSheet({ center, centersList, onClose, onRefresh }) {
+  const { assignedCenter, assignedCenterId, assignedCenterObj, setAssignedCenter } = useMobileCenter();
+  const isCurrentStation =
+    (center.id && (center.id === assignedCenterObj?.id || center.id === assignedCenterId)) ||
+    center.name === assignedCenter ||
+    center.fullName === assignedCenter;
+
+  const [showAddRoom, setShowAddRoom] = useState(false);
+  const [newRoomName, setNewRoomName] = useState('');
+  const [newRoomCapacity, setNewRoomCapacity] = useState('30');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [roomError, setRoomError] = useState('');
+  const [roomSuccess, setRoomSuccess] = useState('');
+
+  // Editing existing room capacity
+  const [editingRoom, setEditingRoom] = useState(null);
+  const [editCapacity, setEditCapacity] = useState('');
+  const [isUpdatingCap, setIsUpdatingCap] = useState(false);
+
+  const totalOcc = (center.rooms || []).reduce((a, r) => a + r.occupied, 0);
+  const totalCap = (center.rooms || []).reduce((a, r) => a + (Number(r.capacity) || 0), 0);
+
+  const handleOpenAdd = () => {
+    const nextNum = (center.rooms || []).length + 1;
+    setNewRoomName(`Room ${nextNum}`);
+    setNewRoomCapacity('30');
+    setRoomError('');
+    setRoomSuccess('');
+    setShowAddRoom(true);
+  };
+
+  const handleSaveRoom = async (e) => {
+    e.preventDefault();
+    if (!newRoomName.trim()) {
+      setRoomError('Please enter a room name.');
+      return;
+    }
+    const cap = parseInt(newRoomCapacity, 10);
+    if (isNaN(cap) || cap < 1) {
+      setRoomError('Capacity must be at least 1 person.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    setRoomError('');
+    setRoomSuccess('');
+
+    try {
+      await createRoom(
+        {
+          centerId: center.id,
+          center: center.fullName || center.name,
+          roomName: newRoomName.trim(),
+          capacity: cap,
+        },
+        centersList
+      );
+
+      // Update center counts if center has id
+      if (center.id) {
+        try {
+          const currentRooms = center.rooms?.length || 0;
+          const currentCap = center.rooms?.reduce((sum, r) => sum + (Number(r.capacity) || 0), 0) || 0;
+          await supabase
+            .from('evacuation_centers')
+            .update({
+              total_rooms: currentRooms + 1,
+              capacity: currentCap + cap,
+            })
+            .eq('id', center.id);
+        } catch (updateErr) {
+          console.warn('Could not update center totals:', updateErr);
+        }
+      }
+
+      setRoomSuccess(`Added "${newRoomName.trim()}" (Capacity: ${cap} persons)!`);
+      setShowAddRoom(false);
+      setNewRoomName('');
+      setNewRoomCapacity('30');
+
+      if (onRefresh) {
+        await onRefresh();
+      }
+
+      setTimeout(() => setRoomSuccess(''), 4000);
+    } catch (err) {
+      console.error('Error creating room:', err);
+      setRoomError(err.message || 'Failed to add room. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleOpenEditRoom = (room) => {
+    setEditingRoom(room);
+    setEditCapacity(String(room.capacity || 25));
+    setRoomError('');
+  };
+
+  const handleUpdateRoomCapacity = async (e) => {
+    e.preventDefault();
+    if (!editingRoom) return;
+
+    const cap = parseInt(editCapacity, 10);
+    if (isNaN(cap) || cap < 1) {
+      setRoomError('Capacity must be at least 1 person.');
+      return;
+    }
+
+    setIsUpdatingCap(true);
+    setRoomError('');
+
+    try {
+      if (editingRoom.dbId) {
+        await updateRoomCapacity(editingRoom.dbId, cap);
+      } else {
+        await supabase
+          .from('rooms')
+          .update({ capacity_individuals: cap })
+          .match({ center_id: center.id, room_name: editingRoom.id });
+      }
+
+      setRoomSuccess(`Updated capacity for ${editingRoom.name || editingRoom.id} to ${cap}!`);
+      setEditingRoom(null);
+
+      if (onRefresh) {
+        await onRefresh();
+      }
+
+      setTimeout(() => setRoomSuccess(''), 4000);
+    } catch (err) {
+      console.error('Failed to update capacity:', err);
+      setRoomError(err.message || 'Failed to update capacity.');
+    } finally {
+      setIsUpdatingCap(false);
+    }
+  };
 
   return (
     <div className="vin-mob-sheet-overlay" onClick={onClose}>
       <div className="vin-mob-sheet-content" onClick={(e) => e.stopPropagation()}>
         <div className="vin-mob-sheet-header">
           <div>
-            <h2 className="vin-mob-sheet-title">{center.fullName}</h2>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <h2 className="vin-mob-sheet-title">{center.fullName}</h2>
+              {isCurrentStation && (
+                <span className="vin-ctr-station-star-tag" style={{ marginLeft: 0 }}>
+                  Active Station
+                </span>
+              )}
+            </div>
             <span style={{ fontSize: '.78rem', color: '#64748b' }}>
               <MapPin size={12} style={{ display: 'inline', marginRight: 3 }} />
               {center.location}
             </span>
           </div>
-          <button type="button" className="vin-mob-sheet-close" onClick={onClose}>
+          <button type="button" className="vin-mob-sheet-close" onClick={onClose} aria-label="Close">
             <X size={18} />
           </button>
         </div>
 
-        {/* Summary row */}
-        <div className="vin-ctr-summary-row">
+        {/* Summary row with Evacuees, Capacity, Rooms, Status */}
+        <div className="vin-ctr-summary-row" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
           <div className="vin-ctr-summary-item">
             <span className="vin-mob-field-label">EVACUEES</span>
             <div>{totalOcc}</div>
+          </div>
+          <div className="vin-ctr-summary-item">
+            <span className="vin-mob-field-label">CAPACITY</span>
+            <div>{totalCap}</div>
           </div>
           <div className="vin-ctr-summary-item">
             <span className="vin-mob-field-label">ROOMS</span>
@@ -81,6 +230,111 @@ function RoomsSheet({ center, onClose }) {
           </div>
         </div>
 
+        {/* Success Feedback Alert */}
+        {roomSuccess && (
+          <div style={{
+            padding: '10px 14px',
+            borderRadius: 10,
+            background: '#f0fdf4',
+            border: '1px solid #bbf7d0',
+            color: '#166534',
+            fontSize: '0.84rem',
+            fontWeight: 700,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            marginBottom: 10,
+          }}>
+            <Check size={16} />
+            <span>{roomSuccess}</span>
+          </div>
+        )}
+
+        {/* Rooms Header with Add Room Button (Only for Selected Center) */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 0 8px' }}>
+          <span className="vin-mob-input-label" style={{ margin: 0 }}>
+            ROOMS ({center.rooms.length})
+          </span>
+          {isCurrentStation ? (
+            <button
+              type="button"
+              className="vin-ctr-add-room-btn"
+              onClick={handleOpenAdd}
+            >
+              <Plus size={15} />
+              <span>Add Room</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="vin-ctr-select-station-quick-btn"
+              onClick={() => setAssignedCenter(center.fullName || center.name, center.id)}
+              title="Select this center as your station to add rooms"
+            >
+              <span>Select as Station to Add Room</span>
+            </button>
+          )}
+        </div>
+
+        {/* Add Room Collapsible Form */}
+        {showAddRoom && (
+          <form onSubmit={handleSaveRoom} className="vin-ctr-add-room-card">
+            <div className="vin-ctr-add-room-title">
+              <DoorOpen size={16} color="#7c3aed" />
+              <span>Add New Room with Capacity</span>
+            </div>
+            <div className="vin-ctr-add-room-grid">
+              <div className="vin-mob-input-group">
+                <label className="vin-mob-input-label">ROOM NAME</label>
+                <input
+                  type="text"
+                  className="vin-mob-select"
+                  placeholder="e.g. Room 6, Clinic, Grade 1"
+                  value={newRoomName}
+                  onChange={(e) => setNewRoomName(e.target.value)}
+                  required
+                  autoFocus
+                />
+              </div>
+              <div className="vin-mob-input-group">
+                <label className="vin-mob-input-label">CAPACITY (PERSONS)</label>
+                <input
+                  type="number"
+                  min="1"
+                  className="vin-mob-select"
+                  placeholder="30"
+                  value={newRoomCapacity}
+                  onChange={(e) => setNewRoomCapacity(e.target.value)}
+                  required
+                />
+              </div>
+            </div>
+            {roomError && (
+              <div style={{ color: '#b91c1c', fontSize: '0.8rem', fontWeight: 600 }}>
+                {roomError}
+              </div>
+            )}
+            <div className="vin-ctr-add-room-actions">
+              <button
+                type="button"
+                className="vin-ctr-add-room-cancel"
+                onClick={() => setShowAddRoom(false)}
+                disabled={isSubmitting}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="vin-ctr-add-room-save"
+                disabled={isSubmitting}
+              >
+                <Plus size={14} />
+                <span>{isSubmitting ? 'Saving...' : 'Save Room'}</span>
+              </button>
+            </div>
+          </form>
+        )}
+
         {/* Legend */}
         <div className="vin-ctr-legend" style={{ padding: '0 0 10px' }}>
           <span className="vin-ctr-dot green" /> Occupied
@@ -89,16 +343,101 @@ function RoomsSheet({ center, onClose }) {
         </div>
 
         {/* Room grid */}
-        <span className="vin-mob-input-label">ROOMS</span>
-        <div className="vin-ctr-room-grid" style={{ marginTop: 8 }}>
+        <div className="vin-ctr-room-grid">
           {center.rooms.map((room) => (
-            <div key={room.id} className={`vin-ctr-room-tile ${roomColorClass(room)}`}>
-              <div className="vin-ctr-room-id">{room.id}</div>
-              <div className="vin-ctr-room-occ">{room.occupied}</div>
+            <div
+              key={room.id}
+              className={`vin-ctr-room-tile ${roomColorClass(room)}`}
+              onClick={() => {
+                if (isCurrentStation) {
+                  handleOpenEditRoom(room);
+                }
+              }}
+              title={isCurrentStation ? 'Tap to view or adjust capacity' : undefined}
+              style={{ cursor: isCurrentStation ? 'pointer' : 'default' }}
+            >
+              <div className="vin-ctr-room-id">{room.name || room.id}</div>
+              <div className="vin-ctr-room-occ">{room.occupied} / {room.capacity}</div>
+              <div className="vin-ctr-room-cap-hint">Cap: {room.capacity}</div>
               <div className="vin-ctr-room-label">{roomLabel(room)}</div>
             </div>
           ))}
         </div>
+        {isCurrentStation ? (
+          <div style={{ fontSize: '0.74rem', color: '#64748b', textAlign: 'center', marginTop: 10 }}>
+            Tip: Tap any room to adjust its capacity
+          </div>
+        ) : (
+          <div style={{ fontSize: '0.74rem', color: '#94a3b8', textAlign: 'center', marginTop: 10 }}>
+            Select this center as your active station to add or edit rooms.
+          </div>
+        )}
+
+        {/* Edit Room Capacity Modal */}
+        {editingRoom && (
+          <div className="vin-mob-sheet-overlay" style={{ zIndex: 90 }} onClick={() => setEditingRoom(null)}>
+            <div className="vin-mob-sheet-content" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
+              <div className="vin-mob-sheet-header">
+                <h3 className="vin-mob-sheet-title" style={{ fontSize: '1.15rem' }}>
+                  Edit Room Capacity
+                </h3>
+                <button type="button" className="vin-mob-sheet-close" onClick={() => setEditingRoom(null)}>
+                  <X size={18} />
+                </button>
+              </div>
+
+              <form onSubmit={handleUpdateRoomCapacity} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 8, fontSize: '0.88rem' }}>
+                  <strong>Room:</strong> {editingRoom.name || editingRoom.id}
+                  <br />
+                  <strong>Currently Occupied:</strong> {editingRoom.occupied} persons
+                </div>
+
+                <div className="vin-mob-input-group">
+                  <label className="vin-mob-input-label">CAPACITY (PERSONS)</label>
+                  <input
+                    type="number"
+                    min={Math.max(1, editingRoom.occupied)}
+                    className="vin-mob-select"
+                    value={editCapacity}
+                    onChange={(e) => setEditCapacity(e.target.value)}
+                    required
+                    autoFocus
+                  />
+                  <span style={{ fontSize: '0.74rem', color: '#64748b', marginTop: 2 }}>
+                    Set maximum individual capacity for this room
+                  </span>
+                </div>
+
+                {roomError && (
+                  <div style={{ color: '#b91c1c', fontSize: '0.8rem', fontWeight: 600 }}>
+                    {roomError}
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', gap: 10, marginTop: 6 }}>
+                  <button
+                    type="button"
+                    className="vin-ctr-add-room-cancel"
+                    style={{ flex: 1, padding: '12px' }}
+                    onClick={() => setEditingRoom(null)}
+                    disabled={isUpdatingCap}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="vin-ctr-add-room-save"
+                    style={{ flex: 1, padding: '12px', justifyContent: 'center' }}
+                    disabled={isUpdatingCap}
+                  >
+                    {isUpdatingCap ? 'Saving...' : 'Update Capacity'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -262,7 +601,11 @@ export default function MobileCenters() {
   const [showFilterSheet, setShowFilterSheet] = useState(false);
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [centerCreateError, setCenterCreateError] = useState('');
-  const [selectedCenter, setSelectedCenter] = useState(null);
+  const [selectedCenterId, setSelectedCenterId] = useState(null);
+  const selectedCenter = useMemo(
+    () => centers.find((c) => c.id === selectedCenterId) || null,
+    [centers, selectedCenterId]
+  );
   const [newCenter, setNewCenter] = useState({ name: '', location: '', rooms: '5', capacity: '100' });
 
   /* ── Filter & Search with Dynamic Alphabetical Ordering ── */
@@ -434,7 +777,7 @@ export default function MobileCenters() {
                   return (
                     <tr
                       key={item.id}
-                      onClick={() => setSelectedCenter(item)}
+                      onClick={() => setSelectedCenterId(item.id)}
                       className="vin-mob-table-row"
                     >
                       <td>
@@ -474,10 +817,10 @@ export default function MobileCenters() {
                           style={{ marginRight: 6 }}
                           onClick={(e) => {
                             e.stopPropagation();
-                            setSelectedCenter(item);
+                            setSelectedCenterId(item.id);
                           }}
                         >
-                          Rooms
+                          View
                         </button>
                         <button
                           type="button"
@@ -537,7 +880,12 @@ export default function MobileCenters() {
 
       {/* ── ROOM DETAIL SHEET ── */}
       {selectedCenter && (
-        <RoomsSheet center={selectedCenter} onClose={() => setSelectedCenter(null)} />
+        <RoomsSheet
+          center={selectedCenter}
+          centersList={dbCenters}
+          onClose={() => setSelectedCenterId(null)}
+          onRefresh={refreshCenters}
+        />
       )}
 
       {showFilterSheet && (

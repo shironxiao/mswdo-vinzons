@@ -286,17 +286,137 @@
   align-items: center;
   gap: 4px;
   cursor: pointer;
-  transition: transform .1s;
+  transition: transform .1s, box-shadow .15s ease;
 }
 .vin-ctr-room-tile:active { transform: scale(0.95); }
 
 .vin-ctr-room-id    { font-weight: 800; font-size: 0.92rem; }
 .vin-ctr-room-occ   { font-size: 0.78rem; font-weight: 600; }
+.vin-ctr-room-cap-hint { font-size: 0.7rem; color: #64748b; font-weight: 600; }
 .vin-ctr-room-label { font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
 
 .room-green { background: #dcfce7; border: 1.5px solid #86efac; color: #166534; }
 .room-red   { background: #fee2e2; border: 1.5px solid #fca5a5; color: #991b1b; }
 .room-gray  { background: #f1f5f9; border: 1.5px solid #94a3b8; color: #475569; }
+
+/* ── Room Sheet Add & Edit Controls ── */
+.vin-ctr-add-room-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #7c3aed;
+  color: #ffffff;
+  border: none;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.1s ease;
+}
+.vin-ctr-add-room-btn:hover {
+  background: #6d28d9;
+}
+.vin-ctr-add-room-btn:active {
+  transform: scale(0.97);
+}
+
+.vin-ctr-select-station-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #f5f3ff;
+  color: #7c3aed;
+  border: 1.5px solid #ddd6fe;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.vin-ctr-select-station-quick-btn:hover {
+  background: #ede9fe;
+  border-color: #c4b5fd;
+}
+
+.vin-ctr-add-room-card {
+  background: #f8fafc;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: fadeIn 0.2s ease;
+}
+
+.vin-ctr-add-room-title {
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: #0f172a;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vin-ctr-add-room-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+@media (max-width: 380px) {
+  .vin-ctr-add-room-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.vin-ctr-add-room-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.vin-ctr-add-room-cancel {
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  color: #475569;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.vin-ctr-add-room-cancel:hover {
+  background: #f1f5f9;
+}
+
+.vin-ctr-add-room-save {
+  padding: 8px 16px;
+  border-radius: 8px;
+  background: #7c3aed;
+  border: none;
+  color: #ffffff;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.15s ease;
+}
+.vin-ctr-add-room-save:hover {
+  background: #6d28d9;
+}
+.vin-ctr-add-room-save:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
 
 /* ── Summary row in room sheet ── */
 .vin-ctr-summary-row {
