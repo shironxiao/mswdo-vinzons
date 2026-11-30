@@ -287,8 +287,47 @@
   gap: 4px;
   cursor: pointer;
   transition: transform .1s, box-shadow .15s ease;
+  position: relative;
 }
 .vin-ctr-room-tile:active { transform: scale(0.95); }
+
+.vin-ctr-room-tile-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.vin-ctr-room-del-btn {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  border-radius: 6px;
+  color: #64748b;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: all 0.15s ease;
+  z-index: 2;
+}
+
+.vin-ctr-room-del-btn:hover:not(:disabled) {
+  color: #dc2626;
+  background: #fee2e2;
+  border-color: #fca5a5;
+}
+
+.vin-ctr-room-del-btn:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
 
 .vin-ctr-room-id    { font-weight: 800; font-size: 0.92rem; }
 .vin-ctr-room-occ   { font-size: 0.78rem; font-weight: 600; }

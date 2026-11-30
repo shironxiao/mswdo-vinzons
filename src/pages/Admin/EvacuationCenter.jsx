@@ -13,7 +13,7 @@ import {
 } from '../../lib/evacuationCenters.js';
 import { AdminFilterModal, AdminFilterBar } from '../../components/AdminFilterModal.jsx';
 import { useEventRoomPlacements, useHouseholds } from '../../lib/householdService.js';
-import { createRoom, updateRoomCapacity, useRooms } from '../../lib/roomService.js';
+import { createRoom, updateRoomCapacity, deleteRoom, useRooms } from '../../lib/roomService.js';
 import { EventContext } from '../../context/eventContext.js';
 import AdminSearchInput from '../../components/AdminSearchInput.jsx';
 
@@ -653,6 +653,7 @@ function CenterDetailsModal({ center, databaseRooms, centersList, onClose, onSav
 
   const [batchCount, setBatchCount] = useState('1');
   const [batchCap, setBatchCap] = useState('30');
+  const [deletingRoomId, setDeletingRoomId] = useState(null); // roomId string being confirmed
 
   const roomCountNum = Math.max(1, Number(form.total_rooms) || 1);
   const currentRoomIds = Array.from({ length: roomCountNum }, (_, i) => `Room ${i + 1}`);
@@ -701,6 +702,58 @@ function CenterDetailsModal({ center, databaseRooms, centersList, onClose, onSav
       ...prev,
       [roomId]: value,
     }));
+  };
+
+  // Remove a room row from the edit form; if it exists in DB, delete it too
+  const handleDeleteRoom = async (roomId, index) => {
+    if (roomCountNum <= 1) return; // keep at least 1 room
+
+    // Check if this room exists in the database
+    const databaseRoom = databaseRooms.find((item) => (
+      item.centerId === center.id &&
+      (item.roomName === roomId || item.roomName === roomNames[roomId])
+    ));
+
+    const roomOcc = center.rooms?.[index]?.occupied || 0;
+    if (roomOcc > 0) {
+      setErrorMsg(`Cannot delete "${roomNames[roomId] || roomId}" — it still has ${roomOcc} evacuee(s). Please transfer them first.`);
+      return;
+    }
+
+    setIsSaving(true);
+    setErrorMsg('');
+    try {
+      if (databaseRoom) {
+        await deleteRoom(databaseRoom.id, {
+          centerId: center.id,
+          roomCapacity: databaseRoom.capacity,
+        });
+      }
+
+      // Remove from local form state — rebuild room IDs, names, capacities
+      const newTotal = roomCountNum - 1;
+      const newNames = {};
+      const newCaps = {};
+      let newIdx = 1;
+      for (let i = 0; i < roomCountNum; i++) {
+        if (i === index) continue;
+        const oldId = `Room ${i + 1}`;
+        const newId = `Room ${newIdx}`;
+        newNames[newId] = roomNames[oldId] || oldId;
+        newCaps[newId] = roomCapacities[oldId] || String(getRoomCapacity(oldId, i));
+        newIdx++;
+      }
+      setRoomNames(newNames);
+      setRoomCapacities(newCaps);
+      setForm((prev) => ({ ...prev, total_rooms: String(newTotal) }));
+      if (onSaveSuccess) await onSaveSuccess();
+    } catch (err) {
+      console.error('Failed to delete room:', err);
+      setErrorMsg('Failed to delete room. Please try again.');
+    } finally {
+      setIsSaving(false);
+      setDeletingRoomId(null);
+    }
   };
 
   const handleSave = async (e) => {
@@ -1006,6 +1059,7 @@ function CenterDetailsModal({ center, databaseRooms, centersList, onClose, onSav
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   {currentRoomIds.map((roomId, idx) => {
                     const currentOcc = center.rooms?.[idx]?.occupied || 0;
+                    const isConfirmingDelete = deletingRoomId === roomId;
                     return (
                       <div key={roomId} className="vin-room-rename-row">
                         <div className="vin-room-badge-col">
@@ -1033,6 +1087,40 @@ function CenterDetailsModal({ center, databaseRooms, centersList, onClose, onSav
                         <div className="vin-room-occ-col">
                           {currentOcc} occupied
                         </div>
+                        {/* Delete button */}
+                        {roomCountNum > 1 && (
+                          isConfirmingDelete ? (
+                            <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                              <button
+                                type="button"
+                                className="vin-room-del-confirm-btn"
+                                onClick={() => handleDeleteRoom(roomId, idx)}
+                                disabled={isSaving}
+                                title="Confirm delete"
+                              >
+                                Yes
+                              </button>
+                              <button
+                                type="button"
+                                className="vin-room-del-cancel-btn"
+                                onClick={() => setDeletingRoomId(null)}
+                                disabled={isSaving}
+                              >
+                                No
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              className="vin-room-del-btn"
+                              onClick={() => setDeletingRoomId(roomId)}
+                              disabled={isSaving || currentOcc > 0}
+                              title={currentOcc > 0 ? `Cannot delete — ${currentOcc} evacuee(s) inside` : `Delete ${roomNames[roomId] || roomId}`}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          )
+                        )}
                       </div>
                     );
                   })}

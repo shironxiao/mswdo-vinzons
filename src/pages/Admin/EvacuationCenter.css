@@ -782,13 +782,65 @@
 
 .vin-room-rename-row {
   display: grid;
-  grid-template-columns: 110px minmax(0, 1fr) 120px 78px;
+  grid-template-columns: 100px minmax(0, 1fr) 110px 75px auto;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   padding: 18px 12px 8px;
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 10px;
+}
+
+.vin-room-del-btn {
+  background: transparent;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  color: #94a3b8;
+  cursor: pointer;
+  padding: 6px 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+}
+.vin-room-del-btn:hover:not(:disabled) {
+  color: #ef4444;
+  border-color: #fca5a5;
+  background: #fee2e2;
+}
+.vin-room-del-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.vin-room-del-confirm-btn {
+  background: #ef4444;
+  border: none;
+  border-radius: 6px;
+  color: #ffffff;
+  cursor: pointer;
+  padding: 5px 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  transition: background 0.15s;
+}
+.vin-room-del-confirm-btn:hover {
+  background: #dc2626;
+}
+
+.vin-room-del-cancel-btn {
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  color: #475569;
+  cursor: pointer;
+  padding: 5px 8px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  transition: background 0.15s;
+}
+.vin-room-del-cancel-btn:hover {
+  background: #e2e8f0;
 }
 
 .vin-room-badge-col {
