@@ -483,7 +483,7 @@ export default function MobileCenters() {
                           type="button"
                           className={`vin-mob-row-btn ${isCurrentStation ? 'active' : ''}`}
                           style={{
-                            background: isCurrentStation ? '#7c3aed' : '#ede9fe',
+                            background: isCurrentStation ? '#16a34a' : '#ede9fe',
                             color: isCurrentStation ? '#ffffff' : '#6b21a8',
                             border: 'none',
                           }}
