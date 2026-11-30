@@ -929,3 +929,269 @@
     text-align: left;
   }
 }
+
+/* ── Enhanced Room Builder in Add Center Modal ── */
+.vin-modal-content-wide {
+  max-width: 580px;
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.vin-calc-summary-card {
+  background: linear-gradient(135deg, #faf5ff 0%, #f3e8ff 100%);
+  border: 1.5px solid #d8b4fe;
+  border-radius: 12px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.vin-calc-summary-left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vin-calc-summary-title {
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #7c3aed;
+}
+
+.vin-calc-summary-formula {
+  font-size: 0.85rem;
+  color: #581c87;
+  font-weight: 600;
+}
+
+.vin-calc-summary-total {
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: #581c87;
+  text-align: right;
+}
+
+.vin-calc-summary-sub {
+  font-size: 0.72rem;
+  color: #7c3aed;
+  font-weight: 600;
+}
+
+.vin-room-toggle-btn {
+  background: transparent;
+  border: none;
+  color: #7c3aed;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 4px 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.vin-room-toggle-btn:hover {
+  text-decoration: underline;
+}
+
+.vin-add-rooms-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  margin-top: 8px;
+  margin-bottom: 14px;
+}
+
+.vin-add-room-item-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+
+.vin-add-room-item-badge {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #64748b;
+  min-width: 65px;
+}
+
+.vin-add-room-item-name {
+  flex: 1;
+  padding: 6px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 0.82rem;
+  color: #0f172a;
+}
+.vin-add-room-item-name:focus {
+  border-color: #7c3aed;
+  outline: none;
+}
+
+.vin-add-room-item-cap-box {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.78rem;
+  color: #475569;
+  font-weight: 600;
+}
+
+.vin-add-room-item-cap {
+  width: 65px;
+  padding: 6px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 0.82rem;
+  color: #0f172a;
+  text-align: center;
+}
+.vin-add-room-item-cap:focus {
+  border-color: #7c3aed;
+  outline: none;
+}
+
+.vin-add-room-item-del {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.vin-add-room-item-del:hover {
+  color: #ef4444;
+  background: #fee2e2;
+}
+
+.vin-batch-add-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: #faf5ff;
+  border: 1px solid #e9d5ff;
+  border-radius: 10px;
+  padding: 8px 14px;
+  margin-bottom: 14px;
+}
+
+.vin-batch-add-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.vin-batch-add-label {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #6b21a8;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.vin-batch-add-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: #475569;
+  font-weight: 600;
+}
+
+.vin-batch-add-field label {
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.vin-batch-add-input {
+  width: 52px;
+  height: 32px;
+  padding: 0 6px;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #1e293b;
+  text-align: center;
+  background: #ffffff;
+  outline: none;
+  transition: all 0.15s ease;
+  box-sizing: border-box;
+}
+
+.vin-batch-add-input:focus {
+  border-color: #7c3aed;
+  box-shadow: 0 0 0 2px rgba(124, 58, 237, 0.15);
+}
+
+.vin-batch-add-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: #7c3aed;
+  color: #ffffff;
+  border: none;
+  border-radius: 6px;
+  height: 32px;
+  padding: 0 14px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+  box-shadow: 0 1px 3px rgba(124, 58, 237, 0.2);
+}
+
+.vin-batch-add-btn:hover:not(:disabled) {
+  background: #6d28d9;
+}
+
+.vin-batch-add-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.vin-batch-add-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@media (max-width: 600px) {
+  .vin-batch-add-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px;
+  }
+  .vin-batch-add-left {
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .vin-batch-add-btn {
+    width: 100%;
+  }
+}

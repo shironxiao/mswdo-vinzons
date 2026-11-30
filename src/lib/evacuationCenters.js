@@ -80,20 +80,20 @@ export function normalizeCenters(rows = []) {
 
     const rooms = hasDatabaseRooms
       ? r.rooms.map((room) => {
-          const defaultName = room.room_name || 'Room';
-          const customName = centerCustomRooms[defaultName] || defaultName;
-          const capacity = Number(room.capacity_individuals) || avgCap || 25;
-          return {
-            id: defaultName,
-            dbId: room.id,
-            name: customName,
-            capacity,
-            occupied: 0,
-            description: customName !== defaultName
-              ? `${customName} (Cap. ${capacity})`
-              : `Capacity: ${capacity} persons`,
-          };
-        })
+        const defaultName = room.room_name || 'Room';
+        const customName = centerCustomRooms[defaultName] || defaultName;
+        const capacity = Number(room.capacity_individuals) || avgCap || 25;
+        return {
+          id: defaultName,
+          dbId: room.id,
+          name: customName,
+          capacity,
+          occupied: 0,
+          description: customName !== defaultName
+            ? `${customName} (Cap. ${capacity})`
+            : `Capacity: ${capacity} persons`,
+        };
+      })
       : [];
 
     return {
@@ -142,9 +142,19 @@ export async function fetchEvacuationCenters() {
   }
 }
 
-export async function createEvacuationCenter({ name, location, total_rooms, capacity }) {
-  const roomCount = Math.max(1, Number(total_rooms) || 1);
-  const centerCapacity = Number(capacity) || roomCount * 25;
+export async function createEvacuationCenter({ name, location, total_rooms, capacity, rooms }) {
+  const roomList = Array.isArray(rooms) && rooms.length > 0
+    ? rooms.map((r, index) => ({
+        room_name: (r.name || r.room_name || `Room ${index + 1}`).trim(),
+        capacity_individuals: Math.max(1, Number(r.capacity || r.capacity_individuals) || 25),
+      }))
+    : null;
+
+  const roomCount = roomList ? roomList.length : Math.max(1, Number(total_rooms) || 1);
+  const centerCapacity = roomList
+    ? roomList.reduce((sum, r) => sum + r.capacity_individuals, 0)
+    : (Number(capacity) || roomCount * 25);
+
   const { data: center, error: centerError } = await supabase
     .from('evacuation_centers')
     .insert({
@@ -158,12 +168,19 @@ export async function createEvacuationCenter({ name, location, total_rooms, capa
 
   if (centerError) throw centerError;
 
-  const roomCapacity = Math.max(1, Math.floor(centerCapacity / roomCount));
-  const roomRows = Array.from({ length: roomCount }, (_, index) => ({
-    center_id: center.id,
-    room_name: `Room ${index + 1}`,
-    capacity_individuals: roomCapacity,
-  }));
+  const defaultRoomCapacity = Math.max(1, Math.floor(centerCapacity / roomCount));
+  const roomRows = roomList
+    ? roomList.map((r) => ({
+        center_id: center.id,
+        room_name: r.room_name,
+        capacity_individuals: r.capacity_individuals,
+      }))
+    : Array.from({ length: roomCount }, (_, index) => ({
+        center_id: center.id,
+        room_name: `Room ${index + 1}`,
+        capacity_individuals: defaultRoomCapacity,
+      }));
+
   const { error: roomsError } = await supabase.from('rooms').insert(roomRows);
 
   if (roomsError) {
