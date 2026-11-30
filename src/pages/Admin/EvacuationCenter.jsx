@@ -2,6 +2,7 @@ import { useState, useMemo, useContext } from 'react';
 import {
   MapPin, Plus, X, ChevronLeft, ChevronRight,
   Building, Edit3, DoorOpen, CheckCircle2, Save, Info,
+  Trash2, ChevronDown, ChevronUp,
 } from 'lucide-react';
 import './EvacuationCenter.css';
 import './AdminFeatures.css';
@@ -12,7 +13,7 @@ import {
 } from '../../lib/evacuationCenters.js';
 import { AdminFilterModal, AdminFilterBar } from '../../components/AdminFilterModal.jsx';
 import { useEventRoomPlacements, useHouseholds } from '../../lib/householdService.js';
-import { createRoom, updateRoomCapacity, useRooms } from '../../lib/roomService.js';
+import { createRoom, updateRoomCapacity, deleteRoom, useRooms } from '../../lib/roomService.js';
 import { EventContext } from '../../context/eventContext.js';
 import AdminSearchInput from '../../components/AdminSearchInput.jsx';
 
@@ -34,9 +35,15 @@ export default function EvacuationCenter() {
   const [formData, setFormData] = useState({
     name: '',
     location: '',
-    total_rooms: '2',
-    capacity: '50',
   });
+  const [roomCountInput, setRoomCountInput] = useState('3');
+  const [capacityPerRoomInput, setCapacityPerRoomInput] = useState('30');
+  const [roomsList, setRoomsList] = useState([
+    { id: '1', name: 'Room 1', capacity: 30 },
+    { id: '2', name: 'Room 2', capacity: 30 },
+    { id: '3', name: 'Room 3', capacity: 30 },
+  ]);
+  const [showRoomCustomize, setShowRoomCustomize] = useState(false);
 
   const getCode = (name = '') => {
     return name
@@ -128,19 +135,106 @@ export default function EvacuationCenter() {
     setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
+  const handleRoomCountChange = (val) => {
+    setRoomCountInput(val);
+    const count = parseInt(val, 10);
+    if (!isNaN(count) && count >= 1 && count <= 100) {
+      const cap = parseInt(capacityPerRoomInput, 10) || 30;
+      setRoomsList((prev) => {
+        const next = [];
+        for (let i = 1; i <= count; i++) {
+          const existing = prev[i - 1];
+          next.push({
+            id: String(i),
+            name: existing?.name || `Room ${i}`,
+            capacity: existing?.capacity || cap,
+          });
+        }
+        return next;
+      });
+    }
+  };
+
+  const handleCapacityPerRoomChange = (val) => {
+    setCapacityPerRoomInput(val);
+    const cap = parseInt(val, 10);
+    if (!isNaN(cap) && cap >= 1) {
+      setRoomsList((prev) =>
+        prev.map((r) => ({
+          ...r,
+          capacity: cap,
+        }))
+      );
+    }
+  };
+
+  const handleRoomNameChange = (index, newName) => {
+    setRoomsList((prev) =>
+      prev.map((r, i) => (i === index ? { ...r, name: newName } : r))
+    );
+  };
+
+  const handleIndividualCapacityChange = (index, newCap) => {
+    const val = parseInt(newCap, 10);
+    setRoomsList((prev) =>
+      prev.map((r, i) => (i === index ? { ...r, capacity: isNaN(val) ? '' : val } : r))
+    );
+  };
+
+  const handleAddOneRoom = () => {
+    const nextNum = roomsList.length + 1;
+    const cap = parseInt(capacityPerRoomInput, 10) || 30;
+    const nextList = [
+      ...roomsList,
+      { id: String(nextNum), name: `Room ${nextNum}`, capacity: cap },
+    ];
+    setRoomsList(nextList);
+    setRoomCountInput(String(nextList.length));
+  };
+
+  const handleRemoveRoom = (index) => {
+    if (roomsList.length <= 1) return;
+    const nextList = roomsList.filter((_, i) => i !== index);
+    setRoomsList(nextList);
+    setRoomCountInput(String(nextList.length));
+  };
+
+  const totalCalculatedCapacity = roomsList.reduce(
+    (sum, r) => sum + (Number(r.capacity) || 0),
+    0
+  );
+
   const handleAddCenter = async (e) => {
     e.preventDefault();
     if (!formData.name.trim()) return;
 
+    for (const r of roomsList) {
+      const c = Number(r.capacity);
+      if (!Number.isInteger(c) || c < 1) {
+        setCenterCreateError(`Please enter a valid capacity for all rooms.`);
+        return;
+      }
+    }
+
     setCenterCreateError('');
     try {
       await createEvacuationCenter({
-        ...formData,
-        total_rooms: formData.total_rooms,
-        capacity: formData.capacity,
+        name: formData.name.trim(),
+        location: formData.location.trim(),
+        total_rooms: roomsList.length,
+        capacity: totalCalculatedCapacity,
+        rooms: roomsList,
       });
       await refetch();
-      setFormData({ name: '', location: '', total_rooms: '2', capacity: '50' });
+      setFormData({ name: '', location: '' });
+      setRoomCountInput('3');
+      setCapacityPerRoomInput('30');
+      setRoomsList([
+        { id: '1', name: 'Room 1', capacity: 30 },
+        { id: '2', name: 'Room 2', capacity: 30 },
+        { id: '3', name: 'Room 3', capacity: 30 },
+      ]);
+      setShowRoomCustomize(false);
       setIsModalOpen(false);
       setCurrentPage(1);
     } catch (err) {
@@ -312,9 +406,14 @@ export default function EvacuationCenter() {
       {/* Add Center Modal (Direct Supabase Sync) */}
       {isModalOpen && (
         <div className="vin-modal-overlay" onClick={() => setIsModalOpen(false)}>
-          <div className="vin-modal-content" onClick={(e) => e.stopPropagation()}>
+          <div className="vin-modal-content vin-modal-content-wide" onClick={(e) => e.stopPropagation()}>
             <div className="vin-modal-header">
-              <h2 className="vin-modal-title">Add Evacuation Center</h2>
+              <div>
+                <h2 className="vin-modal-title">Add Evacuation Center</h2>
+                <span style={{ fontSize: '0.8rem', color: '#64748b' }}>
+                  Easily configure facility details, room count &amp; capacities
+                </span>
+              </div>
               <button
                 type="button"
                 className="vin-modal-close"
@@ -351,32 +450,116 @@ export default function EvacuationCenter() {
                 />
               </div>
 
+              {/* Number of Rooms and Capacity per Room */}
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                 <div className="vin-form-group">
                   <label className="vin-form-label">Number of Rooms</label>
                   <input
                     type="number"
                     min="1"
-                    name="total_rooms"
-                    placeholder="2"
+                    max="100"
+                    placeholder="3"
                     className="vin-form-input"
-                    value={formData.total_rooms}
-                    onChange={handleInputChange}
+                    value={roomCountInput}
+                    onChange={(e) => handleRoomCountChange(e.target.value)}
+                    required
                   />
                 </div>
                 <div className="vin-form-group">
-                  <label className="vin-form-label">Total Capacity (Persons)</label>
+                  <label className="vin-form-label">Capacity per Room (Persons)</label>
                   <input
                     type="number"
                     min="1"
-                    name="capacity"
-                    placeholder="50"
+                    placeholder="30"
                     className="vin-form-input"
-                    value={formData.capacity}
-                    onChange={handleInputChange}
+                    value={capacityPerRoomInput}
+                    onChange={(e) => handleCapacityPerRoomChange(e.target.value)}
+                    required
                   />
                 </div>
               </div>
+
+              {/* Live Calculation Summary Card */}
+              <div className="vin-calc-summary-card">
+                <div className="vin-calc-summary-left">
+                  <span className="vin-calc-summary-title">Total Center Capacity</span>
+                  <span className="vin-calc-summary-formula">
+                    {roomsList.length} room{roomsList.length !== 1 ? 's' : ''} &times; ~{Math.round(totalCalculatedCapacity / Math.max(1, roomsList.length))} capacity
+                  </span>
+                </div>
+                <div>
+                  <div className="vin-calc-summary-total">
+                    {totalCalculatedCapacity} <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>persons</span>
+                  </div>
+                  <div className="vin-calc-summary-sub">Automatic calculation</div>
+                </div>
+              </div>
+
+              {/* Toggle to customize room names / individual capacities */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                <button
+                  type="button"
+                  className="vin-room-toggle-btn"
+                  onClick={() => setShowRoomCustomize(!showRoomCustomize)}
+                >
+                  <DoorOpen size={15} />
+                  <span>{showRoomCustomize ? 'Hide Room Customization' : 'Customize Room Names & Capacities'}</span>
+                  {showRoomCustomize ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                </button>
+                {showRoomCustomize && (
+                  <button
+                    type="button"
+                    className="vin-room-toggle-btn"
+                    onClick={handleAddOneRoom}
+                    style={{ color: '#7c3aed' }}
+                  >
+                    <Plus size={14} />
+                    <span>Add Room</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Collapsible Individual Room List */}
+              {showRoomCustomize && (
+                <div className="vin-add-rooms-list">
+                  {roomsList.map((room, idx) => (
+                    <div key={idx} className="vin-add-room-item-row">
+                      <div className="vin-add-room-item-badge">
+                        <DoorOpen size={13} color="#7c3aed" />
+                        <span>Room {idx + 1}</span>
+                      </div>
+                      <input
+                        type="text"
+                        className="vin-add-room-item-name"
+                        placeholder={`Room ${idx + 1}`}
+                        value={room.name}
+                        onChange={(e) => handleRoomNameChange(idx, e.target.value)}
+                      />
+                      <div className="vin-add-room-item-cap-box">
+                        <span>Cap:</span>
+                        <input
+                          type="number"
+                          min="1"
+                          className="vin-add-room-item-cap"
+                          value={room.capacity}
+                          onChange={(e) => handleIndividualCapacityChange(idx, e.target.value)}
+                          required
+                        />
+                      </div>
+                      {roomsList.length > 1 && (
+                        <button
+                          type="button"
+                          className="vin-add-room-item-del"
+                          onClick={() => handleRemoveRoom(idx)}
+                          title="Remove this room"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
 
               {centerCreateError && (
                 <p role="alert" style={{ color: '#b91c1c', fontSize: '.85rem' }}>
@@ -393,7 +576,7 @@ export default function EvacuationCenter() {
                   Cancel
                 </button>
                 <button type="submit" className="vin-btn-submit">
-                  Save to Database
+                  Save Evacuation Center
                 </button>
               </div>
             </form>
@@ -468,6 +651,10 @@ function CenterDetailsModal({ center, databaseRooms, centersList, onClose, onSav
     return map;
   });
 
+  const [batchCount, setBatchCount] = useState('1');
+  const [batchCap, setBatchCap] = useState('30');
+  const [deletingRoomId, setDeletingRoomId] = useState(null); // roomId string being confirmed
+
   const roomCountNum = Math.max(1, Number(form.total_rooms) || 1);
   const currentRoomIds = Array.from({ length: roomCountNum }, (_, i) => `Room ${i + 1}`);
 
@@ -482,6 +669,27 @@ function CenterDetailsModal({ center, databaseRooms, centersList, onClose, onSav
   const availableSlots = Math.max(0, totalCap - totalOcc);
   const occPct = totalCap > 0 ? Math.min(100, Math.round((totalOcc / totalCap) * 100)) : 0;
 
+  const handleBatchAddRooms = () => {
+    const count = parseInt(batchCount, 10);
+    const cap = parseInt(batchCap, 10);
+    if (isNaN(count) || count < 1 || isNaN(cap) || cap < 1) return;
+
+    let nextNumber = roomCountNum;
+    const newNames = { ...roomNames };
+    const newCaps = { ...roomCapacities };
+
+    for (let i = 0; i < count; i++) {
+      nextNumber += 1;
+      const roomId = `Room ${nextNumber}`;
+      newNames[roomId] = roomId;
+      newCaps[roomId] = String(cap);
+    }
+
+    setForm((prev) => ({ ...prev, total_rooms: String(nextNumber) }));
+    setRoomNames(newNames);
+    setRoomCapacities(newCaps);
+  };
+
   const handleRoomNameChange = (roomId, newName) => {
     setRoomNames((prev) => ({
       ...prev,
@@ -494,6 +702,58 @@ function CenterDetailsModal({ center, databaseRooms, centersList, onClose, onSav
       ...prev,
       [roomId]: value,
     }));
+  };
+
+  // Remove a room row from the edit form; if it exists in DB, delete it too
+  const handleDeleteRoom = async (roomId, index) => {
+    if (roomCountNum <= 1) return; // keep at least 1 room
+
+    // Check if this room exists in the database
+    const databaseRoom = databaseRooms.find((item) => (
+      item.centerId === center.id &&
+      (item.roomName === roomId || item.roomName === roomNames[roomId])
+    ));
+
+    const roomOcc = center.rooms?.[index]?.occupied || 0;
+    if (roomOcc > 0) {
+      setErrorMsg(`Cannot delete "${roomNames[roomId] || roomId}" — it still has ${roomOcc} evacuee(s). Please transfer them first.`);
+      return;
+    }
+
+    setIsSaving(true);
+    setErrorMsg('');
+    try {
+      if (databaseRoom) {
+        await deleteRoom(databaseRoom.id, {
+          centerId: center.id,
+          roomCapacity: databaseRoom.capacity,
+        });
+      }
+
+      // Remove from local form state — rebuild room IDs, names, capacities
+      const newTotal = roomCountNum - 1;
+      const newNames = {};
+      const newCaps = {};
+      let newIdx = 1;
+      for (let i = 0; i < roomCountNum; i++) {
+        if (i === index) continue;
+        const oldId = `Room ${i + 1}`;
+        const newId = `Room ${newIdx}`;
+        newNames[newId] = roomNames[oldId] || oldId;
+        newCaps[newId] = roomCapacities[oldId] || String(getRoomCapacity(oldId, i));
+        newIdx++;
+      }
+      setRoomNames(newNames);
+      setRoomCapacities(newCaps);
+      setForm((prev) => ({ ...prev, total_rooms: String(newTotal) }));
+      if (onSaveSuccess) await onSaveSuccess();
+    } catch (err) {
+      console.error('Failed to delete room:', err);
+      setErrorMsg('Failed to delete room. Please try again.');
+    } finally {
+      setIsSaving(false);
+      setDeletingRoomId(null);
+    }
   };
 
   const handleSave = async (e) => {
@@ -752,26 +1012,54 @@ function CenterDetailsModal({ center, databaseRooms, centersList, onClose, onSav
                       Set each room&apos;s designation and maximum number of persons. Total capacity is calculated from these values.
                     </p>
                   </div>
+                </div>
+
+                {/* Quick Add Rooms Toolbar */}
+                <div className="vin-batch-add-bar">
+                  <div className="vin-batch-add-left">
+                    <div className="vin-batch-add-label">
+                      <DoorOpen size={15} color="#7c3aed" />
+                      <span>Quick Add:</span>
+                    </div>
+                    <div className="vin-batch-add-field">
+                      <label htmlFor="vin-batch-rooms">Rooms:</label>
+                      <input
+                        id="vin-batch-rooms"
+                        type="number"
+                        min="1"
+                        max="50"
+                        className="vin-batch-add-input"
+                        value={batchCount}
+                        onChange={(e) => setBatchCount(e.target.value)}
+                      />
+                    </div>
+                    <div className="vin-batch-add-field">
+                      <label htmlFor="vin-batch-cap">Capacity:</label>
+                      <input
+                        id="vin-batch-cap"
+                        type="number"
+                        min="1"
+                        className="vin-batch-add-input"
+                        value={batchCap}
+                        onChange={(e) => setBatchCap(e.target.value)}
+                      />
+                    </div>
+                  </div>
                   <button
                     type="button"
-                    className="vin-add-room-btn"
-                    onClick={() => {
-                      const nextRoomNumber = roomCountNum + 1;
-                      const roomId = `Room ${nextRoomNumber}`;
-                      setForm((prev) => ({ ...prev, total_rooms: String(nextRoomNumber) }));
-                      setRoomNames((prev) => ({ ...prev, [roomId]: roomId }));
-                      setRoomCapacities((prev) => ({ ...prev, [roomId]: '25' }));
-                    }}
+                    className="vin-batch-add-btn"
+                    onClick={handleBatchAddRooms}
                     disabled={isSaving}
                   >
-                    <Plus size={16} />
-                    <span>Add Room</span>
+                    <Plus size={14} />
+                    <span>Add {batchCount || 1} Room{batchCount === '1' ? '' : 's'}</span>
                   </button>
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   {currentRoomIds.map((roomId, idx) => {
                     const currentOcc = center.rooms?.[idx]?.occupied || 0;
+                    const isConfirmingDelete = deletingRoomId === roomId;
                     return (
                       <div key={roomId} className="vin-room-rename-row">
                         <div className="vin-room-badge-col">
@@ -799,6 +1087,40 @@ function CenterDetailsModal({ center, databaseRooms, centersList, onClose, onSav
                         <div className="vin-room-occ-col">
                           {currentOcc} occupied
                         </div>
+                        {/* Delete button */}
+                        {roomCountNum > 1 && (
+                          isConfirmingDelete ? (
+                            <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                              <button
+                                type="button"
+                                className="vin-room-del-confirm-btn"
+                                onClick={() => handleDeleteRoom(roomId, idx)}
+                                disabled={isSaving}
+                                title="Confirm delete"
+                              >
+                                Yes
+                              </button>
+                              <button
+                                type="button"
+                                className="vin-room-del-cancel-btn"
+                                onClick={() => setDeletingRoomId(null)}
+                                disabled={isSaving}
+                              >
+                                No
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              className="vin-room-del-btn"
+                              onClick={() => setDeletingRoomId(roomId)}
+                              disabled={isSaving || currentOcc > 0}
+                              title={currentOcc > 0 ? `Cannot delete — ${currentOcc} evacuee(s) inside` : `Delete ${roomNames[roomId] || roomId}`}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          )
+                        )}
                       </div>
                     );
                   })}

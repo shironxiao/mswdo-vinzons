@@ -196,3 +196,34 @@ export async function updateRoomCapacity(roomId, capacity) {
 
   if (error) throw error;
 }
+
+/**
+ * Delete a room from Supabase by its database row ID.
+ * Also updates the parent center's total_rooms and capacity.
+ */
+export async function deleteRoom(roomId, { centerId, roomCapacity } = {}) {
+  const { error } = await supabase.from('rooms').delete().eq('id', roomId);
+  if (error) throw error;
+
+  // Best-effort: decrement center totals
+  if (centerId) {
+    try {
+      const { data: center } = await supabase
+        .from('evacuation_centers')
+        .select('total_rooms, capacity')
+        .eq('id', centerId)
+        .single();
+      if (center) {
+        await supabase
+          .from('evacuation_centers')
+          .update({
+            total_rooms: Math.max(0, (center.total_rooms || 1) - 1),
+            capacity: Math.max(0, (center.capacity || 0) - (Number(roomCapacity) || 0)),
+          })
+          .eq('id', centerId);
+      }
+    } catch (updateErr) {
+      console.warn('Could not update center totals after room deletion:', updateErr);
+    }
+  }
+}

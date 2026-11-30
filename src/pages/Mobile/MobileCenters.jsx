@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react';
 import {
   Search, Building, MapPin, Plus, X, ChevronRight,
   ChevronLeft, SlidersHorizontal, ChevronDown,
-  DoorOpen, Check,
+  DoorOpen, Check, Trash2, AlertTriangle,
 } from 'lucide-react';
 import './MobileCommon.css';
 import './MobileSubpages.css';
@@ -11,7 +11,7 @@ import { createEvacuationCenter } from '../../lib/evacuationCenters';
 import { useMobileCenter } from '../../context/MobileCenterContext.jsx';
 import { useHouseholds } from '../../lib/householdService.js';
 import { CenterSelectSheet, RoomSelectSheet } from '../../components/CenterSelectSheet';
-import { createRoom, updateRoomCapacity } from '../../lib/roomService.js';
+import { createRoom, updateRoomCapacity, deleteRoom } from '../../lib/roomService.js';
 import { supabase } from '../../lib/supabase.js';
 
 /* ──────────────────────────────────────────────
@@ -67,6 +67,10 @@ function RoomsSheet({ center, centersList, onClose, onRefresh }) {
   const [editingRoom, setEditingRoom] = useState(null);
   const [editCapacity, setEditCapacity] = useState('');
   const [isUpdatingCap, setIsUpdatingCap] = useState(false);
+
+  // Deleting a room
+  const [deletingRoom, setDeletingRoom] = useState(null); // room object pending confirmation
+  const [isDeletingRoom, setIsDeletingRoom] = useState(false);
 
   const totalOcc = (center.rooms || []).reduce((a, r) => a + r.occupied, 0);
   const totalCap = (center.rooms || []).reduce((a, r) => a + (Number(r.capacity) || 0), 0);
@@ -184,6 +188,55 @@ function RoomsSheet({ center, centersList, onClose, onRefresh }) {
       setRoomError(err.message || 'Failed to update capacity.');
     } finally {
       setIsUpdatingCap(false);
+    }
+  };
+
+  const handleDeleteRoom = async () => {
+    if (!deletingRoom) return;
+    if ((deletingRoom.occupied || 0) > 0) {
+      setRoomError(`Cannot delete — ${deletingRoom.occupied} evacuee(s) are inside this room. Transfer them first.`);
+      setDeletingRoom(null);
+      return;
+    }
+
+    setIsDeletingRoom(true);
+    setRoomError('');
+    try {
+      const dbId = deletingRoom.dbId;
+      if (dbId) {
+        await deleteRoom(dbId, {
+          centerId: center.id,
+          roomCapacity: deletingRoom.capacity,
+        });
+      } else {
+        // Fall back: delete by center_id + room_name
+        await supabase
+          .from('rooms')
+          .delete()
+          .match({ center_id: center.id, room_name: deletingRoom.id });
+        // Best-effort update center totals
+        if (center.id) {
+          const currentRooms = center.rooms?.length || 1;
+          const currentCap = center.rooms?.reduce((sum, r) => sum + (Number(r.capacity) || 0), 0) || 0;
+          await supabase
+            .from('evacuation_centers')
+            .update({
+              total_rooms: Math.max(0, currentRooms - 1),
+              capacity: Math.max(0, currentCap - (Number(deletingRoom.capacity) || 0)),
+            })
+            .eq('id', center.id);
+        }
+      }
+
+      setRoomSuccess(`Deleted "${deletingRoom.name || deletingRoom.id}" successfully.`);
+      setDeletingRoom(null);
+      if (onRefresh) await onRefresh();
+      setTimeout(() => setRoomSuccess(''), 4000);
+    } catch (err) {
+      console.error('Error deleting room:', err);
+      setRoomError(err.message || 'Failed to delete room. Please try again.');
+    } finally {
+      setIsDeletingRoom(false);
     }
   };
 
@@ -348,28 +401,93 @@ function RoomsSheet({ center, centersList, onClose, onRefresh }) {
             <div
               key={room.id}
               className={`vin-ctr-room-tile ${roomColorClass(room)}`}
-              onClick={() => {
-                if (isCurrentStation) {
-                  handleOpenEditRoom(room);
-                }
-              }}
-              title={isCurrentStation ? 'Tap to view or adjust capacity' : undefined}
-              style={{ cursor: isCurrentStation ? 'pointer' : 'default' }}
+              style={{ cursor: isCurrentStation ? 'pointer' : 'default', position: 'relative' }}
             >
-              <div className="vin-ctr-room-id">{room.name || room.id}</div>
-              <div className="vin-ctr-room-occ">{room.occupied} / {room.capacity}</div>
-              <div className="vin-ctr-room-cap-hint">Cap: {room.capacity}</div>
-              <div className="vin-ctr-room-label">{roomLabel(room)}</div>
+              {/* Delete button — top-right corner, only for active station */}
+              {isCurrentStation && center.rooms.length > 1 && (
+                <button
+                  type="button"
+                  className="vin-ctr-room-del-btn"
+                  onClick={(e) => { e.stopPropagation(); setDeletingRoom(room); }}
+                  title={room.occupied > 0 ? 'Has occupants — transfer first' : `Delete ${room.name || room.id}`}
+                  disabled={room.occupied > 0}
+                >
+                  <Trash2 size={11} />
+                </button>
+              )}
+              <div
+                className="vin-ctr-room-tile-inner"
+                onClick={() => { if (isCurrentStation) handleOpenEditRoom(room); }}
+                title={isCurrentStation ? 'Tap to adjust capacity' : undefined}
+              >
+                <div className="vin-ctr-room-id">{room.name || room.id}</div>
+                <div className="vin-ctr-room-occ">{room.occupied} / {room.capacity}</div>
+                <div className="vin-ctr-room-cap-hint">Cap: {room.capacity}</div>
+                <div className="vin-ctr-room-label">{roomLabel(room)}</div>
+              </div>
             </div>
           ))}
         </div>
         {isCurrentStation ? (
           <div style={{ fontSize: '0.74rem', color: '#64748b', textAlign: 'center', marginTop: 10 }}>
-            Tip: Tap any room to adjust its capacity
+            Tip: Tap any room to adjust capacity · tap 🗑 to delete
           </div>
         ) : (
           <div style={{ fontSize: '0.74rem', color: '#94a3b8', textAlign: 'center', marginTop: 10 }}>
             Select this center as your active station to add or edit rooms.
+          </div>
+        )}
+
+        {/* Delete Room Confirmation Dialog */}
+        {deletingRoom && (
+          <div className="vin-mob-sheet-overlay" style={{ zIndex: 100 }} onClick={() => setDeletingRoom(null)}>
+            <div className="vin-mob-sheet-content" style={{ maxWidth: 380 }} onClick={(e) => e.stopPropagation()}>
+              <div className="vin-mob-sheet-header">
+                <h3 className="vin-mob-sheet-title" style={{ fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <AlertTriangle size={18} color="#dc2626" />
+                  Delete Room?
+                </h3>
+                <button type="button" className="vin-mob-sheet-close" onClick={() => setDeletingRoom(null)}>
+                  <X size={18} />
+                </button>
+              </div>
+              <div style={{ padding: '0 0 16px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 10, padding: '12px 14px', fontSize: '0.88rem', color: '#7f1d1d', lineHeight: 1.5 }}>
+                  <strong>{deletingRoom.name || deletingRoom.id}</strong> will be permanently removed from this evacuation center.
+                  {deletingRoom.occupied > 0 && (
+                    <div style={{ marginTop: 6, fontWeight: 700 }}>
+                      ⚠ This room has {deletingRoom.occupied} evacuee(s). Please transfer them first.
+                    </div>
+                  )}
+                </div>
+                {roomError && (
+                  <div style={{ color: '#b91c1c', fontSize: '0.82rem', fontWeight: 600 }}>{roomError}</div>
+                )}
+                <div style={{ display: 'flex', gap: 10 }}>
+                  <button
+                    type="button"
+                    className="vin-ctr-add-room-cancel"
+                    style={{ flex: 1, padding: '12px' }}
+                    onClick={() => { setDeletingRoom(null); setRoomError(''); }}
+                    disabled={isDeletingRoom}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    style={{
+                      flex: 1, padding: '12px', background: deletingRoom.occupied > 0 ? '#94a3b8' : '#dc2626',
+                      color: '#fff', border: 'none', borderRadius: 10, fontWeight: 700,
+                      fontSize: '0.9rem', cursor: deletingRoom.occupied > 0 ? 'not-allowed' : 'pointer',
+                    }}
+                    onClick={handleDeleteRoom}
+                    disabled={isDeletingRoom || deletingRoom.occupied > 0}
+                  >
+                    {isDeletingRoom ? 'Deleting...' : 'Delete Room'}
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         )}
 
