@@ -1,8 +1,8 @@
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react';
 import {
   Search, X, Clock, CheckCircle2, XCircle, ChevronDown,
   ChevronLeft, ChevronRight, SlidersHorizontal, AlertTriangle, Building,
-  QrCode, Ticket, PackageCheck, User,
+  QrCode, Ticket, PackageCheck, User, Package, Calendar, History,
 } from 'lucide-react';
 import './MobileCommon.css';
 import './MobileSubpages.css';
@@ -11,29 +11,57 @@ import './MobileMonitor.css';
 import checkIcon from '../../assets/check.png';
 import removeIcon from '../../assets/remove.png';
 import {
-  useEvacuationCenters,
   isCenterMatch,
 } from '../../lib/evacuationCenters';
-import { useHouseholds, issueHouseholdStub } from '../../lib/householdService.js';
+import {
+  useHouseholds,
+  useEventRoomPlacements,
+  issueHouseholdStub,
+  searchHouseholdsFromDatabase,
+  getHouseholdReliefHistory,
+} from '../../lib/householdService.js';
 import { useActiveEvent } from '../../lib/evacuationEventService.js';
+import { useMobileCenter } from '../../context/MobileCenterContext.jsx';
 import { useMonitoringLogs, recordMonitoringLog } from '../../lib/monitoringService.js';
-import { CenterSelectSheet, RoomSelectSheet } from '../../components/CenterSelectSheet';
-import QrScannerModal from '../../components/QrScannerModal';
+import { RoomSelectSheet } from '../../components/CenterSelectSheet';
+
+const QrScannerModal = lazy(() => import('../../components/QrScannerModal'));
 
 export default function MobileMonitor() {
-  const { centers } = useEvacuationCenters();
-  const { households, refresh: refreshHouseholds } = useHouseholds(centers);
+  const { centers, assignedCenter, assignedCenterId, assignedCenterObj } = useMobileCenter();
+  const activeCenterId = assignedCenterObj?.id || assignedCenterId ||
+    centers.find((center) =>
+      center.displayName === assignedCenter || center.name === assignedCenter
+    )?.id || null;
+  const { households, refresh: refreshHouseholds } = useHouseholds(centers, { centerId: activeCenterId });
   const { activeEvent } = useActiveEvent();
-  const { logs, refresh: refreshLogs } = useMonitoringLogs(centers);
+  const { placements } = useEventRoomPlacements(activeEvent?.id);
+  const { logs, refresh: refreshLogs } = useMonitoringLogs(centers, activeCenterId);
+  const centerLogs = useMemo(
+    () => activeCenterId ? logs.filter((log) => log.centerId === activeCenterId) : logs,
+    [logs, activeCenterId]
+  );
+  const centerHouseholds = useMemo(
+    () => activeCenterId ? households.filter((household) => household.centerId === activeCenterId) : households,
+    [households, activeCenterId]
+  );
+  const centerPlacements = useMemo(
+    () => activeCenterId ? placements.filter((placement) => placement.center_id === activeCenterId) : placements,
+    [placements, activeCenterId]
+  );
+
   const [attendanceOverrides, setAttendanceOverrides] = useState({});
   const [search, setSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState('All');     // 'All' | 'Present' | 'For Follow-up' | 'Absent' | 'Transferred'
   const [filterRelief, setFilterRelief] = useState('All');     // 'All' | 'Issued' | 'Not Issued'
-  const [filterCenter, setFilterCenter] = useState('All Centers');
   const [filterRoom, setFilterRoom] = useState('All Rooms');
+
   const [showFilterSheet, setShowFilterSheet] = useState(false);
   const [activeFamily, setActiveFamily] = useState(null);
   const [historyFamily, setHistoryFamily] = useState(null);
+  const [historyTab, setHistoryTab] = useState('attendance'); // 'attendance' | 'relief'
+  const [familyReliefHistory, setFamilyReliefHistory] = useState([]);
+  const [loadingReliefHistory, setLoadingReliefHistory] = useState(false);
   const [attendance, setAttendance] = useState({});
   const [checkInTimes, setCheckInTimes] = useState({});
   const [showScanner, setShowScanner] = useState(false);
@@ -44,17 +72,130 @@ export default function MobileMonitor() {
     householdStatus: 'Present',
     remarks: '',
   });
+  // Load relief assistance history whenever the family log modal is opened
+  useEffect(() => {
+    if (historyFamily) {
+      const famId = historyFamily.householdId || historyFamily.id;
+      setLoadingReliefHistory(true);
+      getHouseholdReliefHistory(famId)
+        .then((res) => setFamilyReliefHistory(res || []))
+        .catch((err) => {
+          console.warn('Error loading relief history for family:', err);
+          setFamilyReliefHistory([]);
+        })
+        .finally(() => setLoadingReliefHistory(false));
+    } else {
+      setFamilyReliefHistory([]);
+      setHistoryTab('attendance');
+    }
+  }, [historyFamily]);
+
+  const formatDateTime = (dateStr) => {
+    if (!dateStr) return 'N/A';
+    try {
+      return new Date(dateStr).toLocaleString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+      });
+    } catch (_) {
+      return String(dateStr);
+    }
+  };
+
+  const formatTimeOnly = (dateStr) => {
+    if (!dateStr) return '';
+    try {
+      return new Date(dateStr).toLocaleTimeString('en-US', {
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+      });
+    } catch (_) {
+      return '';
+    }
+  };
 
   // Dynamic monitor records derived from live Supabase households & monitoring logs
+  // Only households assigned to an evacuation center room are included in the room monitor
   const records = useMemo(() => {
-    return households.map((h, idx) => {
-      const allNames = [h.name, ...(h.members || []).map((m) => m.name || m)];
-      const total = allNames.length;
+    // 1. Filter: exclude unassigned households and decamped evacuees
+    const assignedHouseholds = centerHouseholds.filter((h) => {
+      if (h.evacueeStatus === 'Decamped') return false;
+
+      // Check if room is directly assigned on the household
+      const hasDirectRoom = Boolean(
+        h.roomId &&
+        h.room &&
+        h.room !== 'Unassigned' &&
+        h.room.trim().toLowerCase() !== 'unassigned' &&
+        h.centerId &&
+        h.center &&
+        h.center !== 'Unassigned Center' &&
+        h.center.trim().toLowerCase() !== 'unassigned center'
+      );
+
+      // Check active room placement from room_placements table
+      const activePlacement = centerPlacements.find(
+        (p) =>
+          p.household_id === h.id &&
+          p.status === 'Evacuated' &&
+          p.center_id &&
+          p.room_id &&
+          String(p.room_id).trim().toLowerCase() !== 'unassigned'
+      );
+
+      return hasDirectRoom || Boolean(activePlacement);
+    });
+
+    return assignedHouseholds.map((h, idx) => {
+      const headName = (h.name || '').trim();
+      const rawMemberList = (h.members || []).map((m) => (typeof m === 'string' ? m : m.name || '')).filter(Boolean);
+      const membersHasHead = rawMemberList.some((m) => m.toLowerCase() === headName.toLowerCase());
+      const allNames = membersHasHead ? rawMemberList : (headName ? [headName, ...rawMemberList] : rawMemberList);
+      const total = allNames.length || 1;
+
+      // Check if room/center can be resolved or augmented from active placement
+      const activePlacement = centerPlacements.find(
+        (p) =>
+          p.household_id === h.id &&
+          p.status === 'Evacuated' &&
+          p.center_id &&
+          p.room_id &&
+          String(p.room_id).trim().toLowerCase() !== 'unassigned'
+      );
+
+      let effectiveRoom = h.room;
+      let effectiveRoomId = h.roomId;
+      let effectiveCenter = h.center;
+      let effectiveCenterId = h.centerId;
+
+      if ((!effectiveRoom || effectiveRoom === 'Unassigned' || !effectiveRoomId) && activePlacement) {
+        effectiveRoomId = activePlacement.room_id;
+        effectiveCenterId = activePlacement.center_id || effectiveCenterId;
+        const centerObj = centers.find((c) => c.id === effectiveCenterId);
+        const roomObj = centerObj?.rooms?.find(
+          (r) => r.id === effectiveRoomId || r.roomId === effectiveRoomId
+        );
+        effectiveRoom =
+          roomObj?.name ||
+          roomObj?.roomName ||
+          activePlacement.room?.room_name ||
+          (typeof effectiveRoomId === 'string' && !effectiveRoomId.includes('-')
+            ? `Room ${effectiveRoomId}`
+            : 'Room 1');
+        if (centerObj) {
+          effectiveCenter = centerObj.displayName || centerObj.name || effectiveCenter;
+        }
+      }
 
       // Find most recent monitoring log for this household
-      const latestLog = logs.find((l) => l.householdId === h.id);
+      const latestLog = centerLogs.find((l) => l.householdId === h.id);
 
-      let status = h.evacueeStatus === 'Decamped' ? 'Decamped' : 'Present';
+      let status = 'Present';
       let ratio = `${total}/${total}`;
       let dateFormatted = h.createdAt
         ? new Date(h.createdAt).toLocaleString('en-US', {
@@ -91,11 +232,11 @@ export default function MobileMonitor() {
       return {
         id: h.id || idx + 1,
         householdId: h.id,
-        centerId: h.centerId,
-        roomId: h.roomId,
+        centerId: effectiveCenterId,
+        roomId: effectiveRoomId,
         name: h.name,
-        center: h.center || 'Unassigned Center',
-        room: h.room || 'Unassigned',
+        center: effectiveCenter || 'Unassigned Center',
+        room: effectiveRoom,
         ratio,
         timestamp: dateFormatted,
         status,
@@ -105,15 +246,14 @@ export default function MobileMonitor() {
         stubIssued: !!h.stubIssued,
         stubIssuedAt: h.stubIssuedAt,
         vulnerabilities: h.vulnerabilities || [],
-        evacueeStatus: h.evacueeStatus || 'Active',
+        evacueeStatus: h.evacueeStatus === 'Decamped' ? 'Decamped' : 'Active',
       };
     });
-  }, [households, logs, attendanceOverrides]);
+  }, [centerHouseholds, centerPlacements, centers, centerLogs, attendanceOverrides]);
 
   const activeFilters =
     (filterStatus !== 'All' ? 1 : 0) +
     (filterRelief !== 'All' ? 1 : 0) +
-    (filterCenter !== 'All Centers' ? 1 : 0) +
     (filterRoom !== 'All Rooms' ? 1 : 0);
 
   const filtered = records.filter((r) => {
@@ -131,7 +271,7 @@ export default function MobileMonitor() {
       filterRelief === 'All' ||
       (filterRelief === 'Issued' && r.stubIssued) ||
       (filterRelief === 'Not Issued' && !r.stubIssued);
-    const matchCenter = isCenterMatch(r.center, filterCenter, centers);
+    const matchCenter = isCenterMatch(r.center, assignedCenter || 'All Centers', centers);
     const matchRoom =
       filterRoom === 'All Rooms' ||
       r.room === filterRoom ||
@@ -149,10 +289,10 @@ export default function MobileMonitor() {
 
   /* Selected family's historical monitoring logs */
   const historyFamilyLogs = useMemo(() => {
-    if (!historyFamily || !logs) return [];
+    if (!historyFamily) return [];
     const famId = historyFamily.householdId || historyFamily.id;
-    return logs.filter((l) => l.householdId === famId);
-  }, [historyFamily, logs]);
+    return centerLogs.filter((l) => l.householdId === famId);
+  }, [historyFamily, centerLogs]);
 
   const openMonitoringSheet = (family) => {
     setActiveFamily(family);
@@ -160,7 +300,7 @@ export default function MobileMonitor() {
     const currentTimeStr = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
 
     // Look up previous log for this family if any
-    const prevLog = logs.find((l) => l.householdId === (family.householdId || family.id));
+    const prevLog = centerLogs.find((l) => l.householdId === (family.householdId || family.id));
     const initAttendance = {};
     const initTimes = {};
 
@@ -253,28 +393,66 @@ export default function MobileMonitor() {
   };
 
   /* ── Relief Distribution QR Scan Handler ── */
-  const handleReliefScan = useCallback((code) => {
+  const handleReliefScan = useCallback(async (code) => {
     setShowScanner(false);
     const trimmed = (code || '').trim();
     if (!trimmed) return;
 
-    const found = households.find((h) =>
+    // 1. Check loaded households in memory
+    let found = centerHouseholds.find((h) =>
       (h.stubCode && h.stubCode.toLowerCase() === trimmed.toLowerCase()) ||
       String(h.id) === trimmed ||
       (h.householdCode && h.householdCode.toLowerCase() === trimmed.toLowerCase())
     );
 
+    // 2. If not found in the selected center's memory, search households across all centers.
+    let lookupError = null;
+    if (!found) {
+      try {
+        const dbMatches = await searchHouseholdsFromDatabase(trimmed, centers, 10);
+        if (dbMatches && dbMatches.length > 0) {
+          found = dbMatches.find((h) =>
+            (h.stubCode && h.stubCode.toLowerCase() === trimmed.toLowerCase()) ||
+            String(h.id) === trimmed ||
+            (h.householdCode && h.householdCode.toLowerCase() === trimmed.toLowerCase())
+          ) || null;
+        }
+      } catch (err) {
+        lookupError = err;
+        console.error('Error querying all centers for scanned QR:', err);
+      }
+    }
+
     if (!found) {
       setReliefScanModal({
-        status: 'not-found',
+        status: lookupError ? 'lookup-error' : 'not-found',
         code: trimmed,
-        errorMsg: `No registered household matches QR code: "${trimmed}"`,
+        errorMsg: lookupError
+          ? `Could not search households across all centers: ${lookupError.message || 'Please try again when the database is available.'}`
+          : `No registered household matches QR code or ID: "${trimmed}"`,
       });
       return;
     }
 
     const isDecamped = found.evacueeStatus === 'Decamped';
-    const isUnassigned = !found.center || found.center === 'Unassigned' || found.room === 'Unassigned';
+    const hasDirectCenterRoom = Boolean(
+      found.centerId &&
+      found.roomId &&
+      found.center &&
+      found.center !== 'Unassigned Center' &&
+      found.center.trim().toLowerCase() !== 'unassigned center' &&
+      found.room &&
+      found.room !== 'Unassigned' &&
+      found.room.trim().toLowerCase() !== 'unassigned'
+    );
+    const activeEventPlacement = placements.find((placement) =>
+      placement.household_id === found.id &&
+      placement.status === 'Evacuated' &&
+      placement.center_id &&
+      placement.room_id &&
+      String(placement.room_id).trim().toLowerCase() !== 'unassigned'
+    );
+    const isUnassigned = !hasDirectCenterRoom && !activeEventPlacement;
 
     if (isDecamped || isUnassigned) {
       setReliefScanModal({
@@ -282,15 +460,51 @@ export default function MobileMonitor() {
         status: 'not-active',
         errorMsg: isDecamped
           ? `Cannot issue relief pack: ${found.name}'s family has officially Decamped (Checked out) from the evacuation center.`
-          : `Cannot issue relief pack: ${found.name}'s family is not currently checked in to any evacuation room.`,
+          : `Cannot issue relief pack: ${found.name}'s family (${found.householdCode || 'Code Pending'}) is not currently included in monitoring at an active evacuation center.`,
       });
       return;
     }
 
-    if (found.stubIssued) {
+    // 3. Fetch comprehensive relief distribution history for this household
+    let history = [];
+    try {
+      history = await getHouseholdReliefHistory(found.id);
+    } catch (err) {
+      console.warn('Could not fetch relief history for scanned household:', err);
+    }
+
+    const hasPriorRelief = history.length > 0 || Boolean(found.stubIssued);
+
+    if (hasPriorRelief) {
+      // Oldest record represents the first pack; newest record is history[0]
+      const oldestClaim = history.length > 0 ? history[history.length - 1] : {
+        stubIssuedAt: found.stubIssuedAt || new Date().toISOString(),
+        wave: 1,
+        waveLabel: 'Relief Pack Wave 1',
+        stubCode: found.stubCode || 'N/A',
+      };
+      const latestClaim = history.length > 0 ? history[0] : oldestClaim;
+
+      const isToday = (dateStr) => {
+        if (!dateStr) return false;
+        const d = new Date(dateStr);
+        const now = new Date();
+        return d.getFullYear() === now.getFullYear() &&
+               d.getMonth() === now.getMonth() &&
+               d.getDate() === now.getDate();
+      };
+
+      const claimedToday = isToday(latestClaim.stubIssuedAt);
+
       setReliefScanModal({
         household: found,
-        status: 'already-issued',
+        status: 'history-warning',
+        history,
+        firstClaim: oldestClaim,
+        latestClaim,
+        claimedToday,
+        totalPacks: Math.max(1, history.length),
+        nextWave: Math.max(1, history.length) + 1,
       });
       return;
     }
@@ -298,8 +512,10 @@ export default function MobileMonitor() {
     setReliefScanModal({
       household: found,
       status: 'eligible',
+      history: [],
+      nextWave: 1,
     });
-  }, [households]);
+  }, [centerHouseholds, centers, placements]);
 
   /* ── Mark All Members Accounted For (Quick floor round helper) ── */
   const handleMarkAllAccounted = () => {
@@ -317,15 +533,18 @@ export default function MobileMonitor() {
     setMonitorForm((prev) => ({ ...prev, householdStatus: 'Present' }));
   };
 
-  /* ── Confirm Relief Pack Distribution ── */
-  const handleConfirmIssueRelief = async (hhId) => {
+  /* ── Confirm Relief Pack Distribution (Supports Multi-Wave Rounds) ── */
+  const handleConfirmIssueRelief = async (hhId, waveNumber = 1) => {
     try {
-      await issueHouseholdStub(
-        hhId,
-        activeEvent?.status === 'Active' && activeEvent.id !== 'default-active-event'
-          ? activeEvent.id
-          : null
-      );
+      const activeEventId = activeEvent?.status === 'Active' && activeEvent.id !== 'default-active-event'
+        ? activeEvent.id
+        : null;
+
+      await issueHouseholdStub(hhId, activeEventId, {
+        issuedBy: 'MSWDO Staff',
+        waveNumber,
+      });
+
       if (refreshHouseholds) refreshHouseholds();
       
       // Also update activeFamily if currently open
@@ -333,8 +552,18 @@ export default function MobileMonitor() {
         setActiveFamily((prev) => prev ? { ...prev, stubIssued: true } : null);
       }
 
-      setReliefScanModal((prev) => prev ? { ...prev, status: 'issued-success' } : null);
-      setToastMsg(`✓ Relief pack marked as ISSUED successfully!`);
+      // If view-log history is open for this family, refresh it as well
+      if (historyFamily && (historyFamily.householdId === hhId || historyFamily.id === hhId)) {
+        getHouseholdReliefHistory(hhId).then((res) => setFamilyReliefHistory(res || []));
+      }
+
+      setReliefScanModal((prev) => prev ? {
+        ...prev,
+        status: 'issued-success',
+        issuedWave: waveNumber,
+      } : null);
+
+      setToastMsg(`✓ Relief pack marked as ISSUED successfully! (Wave ${waveNumber})`);
       setTimeout(() => setToastMsg(''), 4000);
     } catch (err) {
       console.warn('Error issuing relief stub:', err);
@@ -427,20 +656,7 @@ export default function MobileMonitor() {
               setCurrentPage(1);
             }}
           >
-            <span>Relief: {filterRelief}</span>
-            <X size={13} className="vin-hh-chip-close" />
-          </button>
-        )}
-        {filterCenter !== 'All Centers' && (
-          <button
-            type="button"
-            className="vin-hh-active-chip"
-            onClick={() => {
-              setFilterCenter('All Centers');
-              setCurrentPage(1);
-            }}
-          >
-            <span>{filterCenter.split(' ').slice(0, 2).join(' ')}</span>
+            <span>Relief: {filterRelief === 'Issued' ? 'Received' : 'Not Received'}</span>
             <X size={13} className="vin-hh-chip-close" />
           </button>
         )}
@@ -476,10 +692,10 @@ export default function MobileMonitor() {
           <XCircle size={14} color="#b91c1c" /> Absent
         </span>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 8 }}>
-          <img src={checkIcon} alt="" style={{ width: 14, height: 14 }} /> Relief Issued
+          <img src={checkIcon} alt="" style={{ width: 14, height: 14 }} /> Relief Received
         </span>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-          <img src={removeIcon} alt="" style={{ width: 14, height: 14 }} /> Not Issued
+          <img src={removeIcon} alt="" style={{ width: 14, height: 14 }} /> Not Received
         </span>
       </div>
 
@@ -497,7 +713,9 @@ export default function MobileMonitor() {
               {paginatedRecords.length === 0 ? (
                 <tr>
                   <td colSpan={2} className="vin-mob-table-empty">
-                    No families match the current filter.
+                    {records.length === 0
+                      ? 'No evacuees have been assigned to an evacuation room yet.'
+                      : 'No families match the current filter.'}
                   </td>
                 </tr>
               ) : (
@@ -539,7 +757,11 @@ export default function MobileMonitor() {
                           <div className="vin-mob-head-details">
                             <div className="vin-mob-head-name">{item.name}</div>
                             <div className="vin-mob-head-sub">
-                              <span>Room {item.room}</span>
+                              <span>
+                                {item.room?.toLowerCase().startsWith('room')
+                                  ? item.room
+                                  : `Room ${item.room}`}
+                              </span>
                               <span className="vin-mob-sub-dot">•</span>
                               <span>{item.center.split(' ').slice(0, 2).join(' ')}</span>
                             </div>
@@ -553,7 +775,7 @@ export default function MobileMonitor() {
                                   alt=""
                                   className="vin-badge-img-icon"
                                 />
-                                <span>{item.stubIssued ? 'Relief Issued' : 'No Relief'}</span>
+                                <span>{item.stubIssued ? 'Relief Received' : 'Not Received'}</span>
                               </span>
                               <span className="vin-mon-table-time">{item.timestamp}</span>
                             </div>
@@ -667,7 +889,7 @@ export default function MobileMonitor() {
                   gap: 6
                 }}>
                   {activeFamily.stubIssued ? <CheckCircle2 size={15} /> : <Ticket size={15} />}
-                  <span>Relief Pack: {activeFamily.stubIssued ? 'Issued' : 'Not Issued'}</span>
+                  <span>Relief Pack: {activeFamily.stubIssued ? 'Received' : 'Not Received'}</span>
                 </div>
                 <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 2 }}>
                   Stub: <strong>{activeFamily.stubCode || 'N/A'}</strong>
@@ -795,13 +1017,13 @@ export default function MobileMonitor() {
         </div>
       )}
 
-      {/* FAMILY MONITORING HISTORY */}
+      {/* FAMILY ACTIVITY HISTORY & RELIEF LOG */}
       {historyFamily && (
         <div className="vin-mob-sheet-overlay" onClick={() => setHistoryFamily(null)}>
-          <div className="vin-mob-sheet-content" onClick={(e) => e.stopPropagation()}>
+          <div className="vin-mob-sheet-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
             <div className="vin-mob-sheet-header">
               <div>
-                <h2 className="vin-mob-sheet-title">Monitoring History</h2>
+                <h2 className="vin-mob-sheet-title">Family Activity History</h2>
                 <span style={{ fontSize: '.78rem', color: '#64748b' }}>
                   {historyFamily.center} • {historyFamily.room}
                 </span>
@@ -813,79 +1035,235 @@ export default function MobileMonitor() {
 
             <div>
               <div className="vin-mob-input-label">FAMILY HEAD</div>
-              <h3 style={{ margin: '2px 0 0', fontSize: '1.05rem', fontWeight: 800 }}>
+              <h3 style={{ margin: '2px 0 0', fontSize: '1.05rem', fontWeight: 800, color: '#0f172a' }}>
                 {historyFamily.name}
               </h3>
-              <span style={{ fontSize: '.75rem', color: '#64748b' }}>
-                {historyFamilyLogs.length} round{historyFamilyLogs.length !== 1 ? 's' : ''} logged
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4, fontSize: '.78rem', color: '#64748b' }}>
+                <span>Stub: <strong>{historyFamily.stubCode || 'N/A'}</strong></span>
+              </div>
             </div>
 
-            {historyFamilyLogs.length > 0 ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {historyFamilyLogs.map((logItem) => (
-                  <button
-                    key={logItem.id}
-                    type="button"
-                    onClick={() => setSelectedLogDetails(logItem)}
-                    style={{
-                      padding: '10px 12px',
-                      backgroundColor: '#ffffff',
-                      borderRadius: 10,
-                      border: '1.5px solid #e2e8f0',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 4,
-                      textAlign: 'left',
-                    }}
-                  >
-                    <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontWeight: 700, fontSize: '.84rem', color: '#0f172a' }}>
-                        {logItem.createdAt
-                          ? new Date(logItem.createdAt).toLocaleString('en-US', {
-                              month: 'short',
-                              day: 'numeric',
-                              hour: 'numeric',
-                              minute: '2-digit',
-                              hour12: true,
-                            })
-                          : 'Recorded'}
-                      </span>
-                      <span
+            {/* Segmented Tab Controls: Attendance Logs vs Relief Goods History */}
+            <div style={{ display: 'flex', gap: 6, margin: '14px 0 10px', background: '#f1f5f9', padding: 4, borderRadius: 10 }}>
+              <button
+                type="button"
+                onClick={() => setHistoryTab('attendance')}
+                style={{
+                  flex: 1,
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  fontSize: '0.8rem',
+                  fontWeight: 700,
+                  border: 'none',
+                  cursor: 'pointer',
+                  background: historyTab === 'attendance' ? '#ffffff' : 'transparent',
+                  color: historyTab === 'attendance' ? '#7c3aed' : '#64748b',
+                  boxShadow: historyTab === 'attendance' ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                <Clock size={14} /> Attendance ({historyFamilyLogs.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setHistoryTab('relief')}
+                style={{
+                  flex: 1,
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  fontSize: '0.8rem',
+                  fontWeight: 700,
+                  border: 'none',
+                  cursor: 'pointer',
+                  background: historyTab === 'relief' ? '#ffffff' : 'transparent',
+                  color: historyTab === 'relief' ? '#7c3aed' : '#64748b',
+                  boxShadow: historyTab === 'relief' ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                <PackageCheck size={14} /> Relief History ({familyReliefHistory.length})
+              </button>
+            </div>
+
+            {/* TAB 1: Attendance History */}
+            {historyTab === 'attendance' && (
+              <div>
+                {historyFamilyLogs.length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {historyFamilyLogs.map((logItem) => (
+                      <button
+                        key={logItem.id}
+                        type="button"
+                        onClick={() => setSelectedLogDetails(logItem)}
                         style={{
-                          fontSize: '0.75rem',
-                          fontWeight: 700,
-                          padding: '2px 8px',
-                          borderRadius: 6,
-                          background:
-                            logItem.householdStatus === 'Present'
-                              ? '#f3e8ff'
-                              : logItem.householdStatus === 'Decamped'
-                              ? '#f1f5f9'
-                              : '#fef3c7',
-                          color:
-                            logItem.householdStatus === 'Present'
-                              ? '#6b21a8'
-                              : logItem.householdStatus === 'Decamped'
-                              ? '#475569'
-                              : '#92400e',
+                          padding: '10px 12px',
+                          backgroundColor: '#ffffff',
+                          borderRadius: 10,
+                          border: '1.5px solid #e2e8f0',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 4,
+                          textAlign: 'left',
                         }}
                       >
-                        {logItem.householdStatus}
-                      </span>
-                    </span>
-                    <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '.78rem', color: '#64748b' }}>
-                      <span>{logItem.presentCount}/{logItem.totalMembers} present • Tap to view details</span>
-                      <ChevronRight size={14} />
-                    </span>
-                  </button>
-                ))}
+                        <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span style={{ fontWeight: 700, fontSize: '.84rem', color: '#0f172a' }}>
+                            {logItem.createdAt
+                              ? new Date(logItem.createdAt).toLocaleString('en-US', {
+                                  month: 'short',
+                                  day: 'numeric',
+                                  hour: 'numeric',
+                                  minute: '2-digit',
+                                  hour12: true,
+                                })
+                              : 'Recorded'}
+                          </span>
+                          <span
+                            style={{
+                              fontSize: '0.75rem',
+                              fontWeight: 700,
+                              padding: '2px 8px',
+                              borderRadius: 6,
+                              background:
+                                logItem.householdStatus === 'Present'
+                                  ? '#f3e8ff'
+                                  : logItem.householdStatus === 'Decamped'
+                                  ? '#f1f5f9'
+                                  : '#fef3c7',
+                              color:
+                                logItem.householdStatus === 'Present'
+                                  ? '#6b21a8'
+                                  : logItem.householdStatus === 'Decamped'
+                                  ? '#475569'
+                                  : '#92400e',
+                            }}
+                          >
+                            {logItem.householdStatus}
+                          </span>
+                        </span>
+                        <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '.78rem', color: '#64748b' }}>
+                          <span>{logItem.presentCount}/{logItem.totalMembers} present • Tap to view details</span>
+                          <ChevronRight size={14} />
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ padding: 14, backgroundColor: '#f8faf9', borderRadius: 12, border: '1px solid #eef2f0', display: 'flex', alignItems: 'center', gap: 8, color: '#64748b', fontSize: '.85rem' }}>
+                    <Clock size={16} />
+                    <span>No monitoring records yet for this household.</span>
+                  </div>
+                )}
               </div>
-            ) : (
-              <div style={{ padding: 14, backgroundColor: '#f8faf9', borderRadius: 12, border: '1px solid #eef2f0', display: 'flex', alignItems: 'center', gap: 8, color: '#64748b', fontSize: '.85rem' }}>
-                <Clock size={16} />
-                <span>No monitoring records yet for this household.</span>
+            )}
+
+            {/* TAB 2: Relief Goods Distribution History */}
+            {historyTab === 'relief' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {loadingReliefHistory ? (
+                  <div style={{ textAlign: 'center', padding: '24px 0', color: '#64748b', fontSize: '0.85rem' }}>
+                    Loading relief distribution history…
+                  </div>
+                ) : familyReliefHistory.length === 0 ? (
+                  <div style={{ padding: 16, backgroundColor: '#f8fafc', borderRadius: 12, border: '1px dashed #cbd5e1', textAlign: 'center' }}>
+                    <Package size={28} color="#94a3b8" style={{ margin: '0 auto 6px' }} />
+                    <div style={{ fontWeight: 700, fontSize: '0.9rem', color: '#334155' }}>
+                      No Relief Packs Issued Yet
+                    </div>
+                    <p style={{ margin: '4px 0 12px', fontSize: '0.78rem', color: '#64748b' }}>
+                      This family has not received relief assistance for this event yet.
+                    </p>
+                    <button
+                      type="button"
+                      className="vin-mob-sheet-submit-btn"
+                      onClick={() => handleConfirmIssueRelief(historyFamily.householdId || historyFamily.id, 1)}
+                      style={{ padding: '10px 14px', fontSize: '0.84rem' }}
+                    >
+                      <PackageCheck size={16} /> Issue Wave 1 Relief Pack
+                    </button>
+                  </div>
+                ) : (
+                  <div>
+                    {/* Summary Counter */}
+                    <div style={{
+                      padding: '10px 12px',
+                      background: '#f5f3ff',
+                      borderRadius: 10,
+                      border: '1px solid #ddd6fe',
+                      marginBottom: 10,
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center'
+                    }}>
+                      <div>
+                        <div style={{ fontSize: '0.72rem', color: '#6d28d9', fontWeight: 700, textTransform: 'uppercase' }}>
+                          TOTAL AID RECEIVED
+                        </div>
+                        <div style={{ fontWeight: 800, fontSize: '0.95rem', color: '#5b21b6' }}>
+                          {familyReliefHistory.length} Relief Pack{familyReliefHistory.length !== 1 ? 's' : ''} Claimed
+                        </div>
+                      </div>
+                      <div style={{ textAlign: 'right', fontSize: '0.75rem', color: '#6b21a8' }}>
+                        First: {formatDateTime(familyReliefHistory[familyReliefHistory.length - 1]?.stubIssuedAt).split(',')[0]}
+                      </div>
+                    </div>
+
+                    {/* Timeline List */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 240, overflowY: 'auto' }}>
+                      {familyReliefHistory.map((item, idx) => (
+                        <div
+                          key={item.id || idx}
+                          style={{
+                            padding: '10px 12px',
+                            backgroundColor: '#ffffff',
+                            borderRadius: 10,
+                            border: '1px solid #e2e8f0',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 4,
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <span style={{ fontWeight: 800, fontSize: '0.85rem', color: '#0f172a', display: 'flex', alignItems: 'center', gap: 6 }}>
+                              <PackageCheck size={15} color="#16a34a" />
+                              {item.waveLabel || `Wave ${familyReliefHistory.length - idx}`}
+                            </span>
+                            <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#16a34a', background: '#f0fdf4', padding: '2px 8px', borderRadius: 6, border: '1px solid #bbf7d0' }}>
+                              Claimed
+                            </span>
+                          </div>
+                          <div style={{ fontSize: '0.78rem', color: '#475569', display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <Clock size={13} color="#64748b" />
+                            <span>{formatDateTime(item.stubIssuedAt)}</span>
+                          </div>
+                          <div style={{ fontSize: '0.74rem', color: '#64748b', display: 'flex', justifyContent: 'space-between' }}>
+                            <span>Stub: <strong>{item.stubCode}</strong></span>
+                            <span>{item.centerName} • {item.roomName}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Quick Button to Issue Next Wave Pack */}
+                    <button
+                      type="button"
+                      className="vin-mob-sheet-submit-btn"
+                      onClick={() => handleConfirmIssueRelief(historyFamily.householdId || historyFamily.id, familyReliefHistory.length + 1)}
+                      style={{ marginTop: 12, padding: '11px 14px', fontSize: '0.86rem' }}
+                    >
+                      <PackageCheck size={16} /> Issue Wave {familyReliefHistory.length + 1} Relief Pack
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -897,15 +1275,14 @@ export default function MobileMonitor() {
         <MonFilterSheet
           filterStatus={filterStatus}
           filterRelief={filterRelief}
-          filterCenter={filterCenter}
           filterRoom={filterRoom}
+          centerName={assignedCenter}
           records={records}
           search={search}
           centersList={centers}
-          onApply={(status, relief, center, room) => {
+          onApply={(status, relief, room) => {
             setFilterStatus(status);
             setFilterRelief(relief);
-            setFilterCenter(center);
             setFilterRoom(room);
             setCurrentPage(1);
           }}
@@ -915,12 +1292,14 @@ export default function MobileMonitor() {
 
       {/* ── QR SCANNER MODAL ── */}
       {showScanner && (
-        <QrScannerModal
-          title="Scan Relief Goods Stub"
-          hint="Point camera at evacuee stub QR code to verify relief pack eligibility"
-          onScan={handleReliefScan}
-          onClose={() => setShowScanner(false)}
-        />
+        <Suspense fallback={null}>
+          <QrScannerModal
+            title="Scan Relief Goods Stub"
+            hint="Scan a household stub from any center. The household must be in current monitoring to receive relief."
+            onScan={handleReliefScan}
+            onClose={() => setShowScanner(false)}
+          />
+        </Suspense>
       )}
 
       {/* ── RELIEF DISTRIBUTION VERIFICATION MODAL ── */}
@@ -958,8 +1337,10 @@ export default function MobileMonitor() {
                   <div className="vin-mob-profile-top">
                     <div className="vin-mob-avatar-circle" style={{ width: 44, height: 44 }}><User size={20} /></div>
                     <div>
-                      <div style={{ fontWeight: 800, fontSize: '1.05rem', color: '#0f172a' }}>{reliefScanModal.household.name}</div>
-                      <div style={{ fontSize: '.8rem', color: '#64748b' }}>Stub: {reliefScanModal.household.stubCode}</div>
+                      <div style={{ fontWeight: 800, fontSize: '1.05rem', color: '#0f172a' }}>{reliefScanModal.household?.name || 'Household'}</div>
+                      <div style={{ fontSize: '.8rem', color: '#64748b' }}>
+                        Code: <strong>{reliefScanModal.household?.stubCode || reliefScanModal.household?.householdCode || 'Pending'}</strong>
+                      </div>
                     </div>
                   </div>
                   <div className="vin-hh-stub-meta">
@@ -1015,7 +1396,7 @@ export default function MobileMonitor() {
                   Relief Pack Issued!
                 </h3>
                 <p style={{ fontSize: '0.86rem', color: '#64748b', marginBottom: 16 }}>
-                  Stub {reliefScanModal.household.stubCode} for <strong>{reliefScanModal.household.name}</strong> has been verified and recorded.
+                  {reliefScanModal.issuedWave ? `Relief Pack Wave ${reliefScanModal.issuedWave}` : 'Relief pack'} for <strong>{reliefScanModal.household?.name || 'Household'}</strong> has been verified and permanently recorded in the disaster relief history log.
                 </p>
                 <button
                   type="button"
@@ -1028,39 +1409,160 @@ export default function MobileMonitor() {
               </div>
             )}
 
-            {reliefScanModal.status === 'already-issued' && (
-              <div style={{ textAlign: 'center', padding: '12px 6px' }}>
+            {reliefScanModal.status === 'history-warning' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {/* Alert Box */}
                 <div style={{
-                  width: 52,
-                  height: 52,
-                  borderRadius: '50%',
-                  background: '#fef3c7',
-                  border: '2px solid #fde68a',
-                  color: '#b45309',
+                  padding: '12px 14px',
+                  borderRadius: 12,
+                  background: reliefScanModal.claimedToday ? '#fef2f2' : '#f5f3ff',
+                  border: `1.5px solid ${reliefScanModal.claimedToday ? '#fecaca' : '#ddd6fe'}`,
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 10,
+                }}>
+                  {reliefScanModal.claimedToday ? (
+                    <AlertTriangle size={22} color="#dc2626" style={{ flexShrink: 0, marginTop: 2 }} />
+                  ) : (
+                    <PackageCheck size={22} color="#7c3aed" style={{ flexShrink: 0, marginTop: 2 }} />
+                  )}
+                  <div>
+                    <div style={{
+                      fontWeight: 800,
+                      fontSize: '0.92rem',
+                      color: reliefScanModal.claimedToday ? '#991b1b' : '#5b21b6',
+                    }}>
+                      {reliefScanModal.claimedToday
+                        ? '⚠️ Already Claimed Today!'
+                        : `Previous Relief Received (${reliefScanModal.totalPacks} Pack${reliefScanModal.totalPacks !== 1 ? 's' : ''})`}
+                    </div>
+                    <p style={{
+                      margin: '4px 0 0',
+                      fontSize: '0.82rem',
+                      color: reliefScanModal.claimedToday ? '#b91c1c' : '#6b21a8',
+                      lineHeight: 1.4,
+                    }}>
+                      {reliefScanModal.claimedToday
+                        ? `This household already claimed a relief pack today at ${formatTimeOnly(reliefScanModal.latestClaim?.stubIssuedAt)}. Please verify before distributing another pack.`
+                        : `This household received previous disaster relief packs. You can verify history and issue subsequent waves below.`}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Household Overview */}
+                <div className="vin-hh-stub-card" style={{ margin: 0 }}>
+                  <div className="vin-mob-profile-top">
+                    <div className="vin-mob-avatar-circle" style={{ width: 44, height: 44 }}><User size={20} /></div>
+                    <div>
+                      <div style={{ fontWeight: 800, fontSize: '1.05rem', color: '#0f172a' }}>{reliefScanModal.household?.name || 'Household'}</div>
+                      <div style={{ fontSize: '.8rem', color: '#64748b' }}>
+                        Code: <strong>{reliefScanModal.household?.stubCode || reliefScanModal.household?.householdCode || 'Pending'}</strong>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="vin-hh-stub-meta">
+                    <div><span className="vin-mob-field-label">ROOM</span><div>{reliefScanModal.household?.room}</div></div>
+                    <div><span className="vin-mob-field-label">MEMBERS</span><div>{reliefScanModal.household?.familyCount} persons</div></div>
+                    <div><span className="vin-mob-field-label">CENTER</span><div style={{ fontSize: '.8rem' }}>{reliefScanModal.household?.center}</div></div>
+                    <div><span className="vin-mob-field-label">TOTAL PACKS</span><div><strong>{reliefScanModal.totalPacks} claimed</strong></div></div>
+                  </div>
+                </div>
+
+                {/* First Pack Date & Time Highlight (Informs user exactly when first pack was received) */}
+                <div style={{
+                  padding: '10px 14px',
+                  background: '#f8fafc',
+                  borderRadius: 10,
+                  border: '1.5px solid #e2e8f0',
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'center',
-                  margin: '0 auto 10px'
+                  justifyContent: 'space-between',
                 }}>
-                  <AlertTriangle size={28} />
+                  <div>
+                    <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                      FIRST RELIEF PACK RECEIVED
+                    </div>
+                    <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#0f172a', marginTop: 2 }}>
+                      {formatDateTime(reliefScanModal.firstClaim?.stubIssuedAt)}
+                    </div>
+                  </div>
+                  <span style={{
+                    fontSize: '0.75rem',
+                    fontWeight: 700,
+                    padding: '3px 8px',
+                    borderRadius: 6,
+                    background: '#ede9fe',
+                    color: '#6d28d9',
+                  }}>
+                    {reliefScanModal.firstClaim?.waveLabel || 'Wave 1'}
+                  </span>
                 </div>
-                <h3 style={{ fontSize: '1.05rem', fontWeight: 800, color: '#92400e', marginBottom: 4 }}>
-                  Already Claimed
-                </h3>
-                <p style={{ fontSize: '0.86rem', color: '#475569', marginBottom: 12 }}>
-                  This family (<strong>{reliefScanModal.household.name}</strong> • {reliefScanModal.household.room}) has already claimed their relief pack for this distribution cycle.
-                </p>
-                <div style={{ padding: 10, background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0', fontSize: '0.8rem', color: '#64748b', marginBottom: 16 }}>
-                  Stub: <strong>{reliefScanModal.household.stubCode}</strong>
+
+                {/* Complete History Log Timeline */}
+                <div>
+                  <div style={{ fontSize: '0.75rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', marginBottom: 6, display: 'flex', justifyContent: 'space-between' }}>
+                    <span>DISTRIBUTION HISTORY LOG</span>
+                    <span style={{ color: '#7c3aed', fontWeight: 700 }}>{reliefScanModal.history.length} Record{reliefScanModal.history.length !== 1 ? 's' : ''}</span>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 150, overflowY: 'auto' }}>
+                    {reliefScanModal.history.map((hItem, idx) => (
+                      <div key={hItem.id || idx} style={{
+                        padding: '8px 10px',
+                        background: '#ffffff',
+                        borderRadius: 8,
+                        border: '1px solid #e2e8f0',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                      }}>
+                        <div>
+                          <div style={{ fontWeight: 700, fontSize: '0.82rem', color: '#0f172a' }}>
+                            {hItem.waveLabel || `Wave ${reliefScanModal.history.length - idx}`}
+                          </div>
+                          <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
+                            {formatDateTime(hItem.stubIssuedAt)} • Stub: {hItem.stubCode}
+                          </div>
+                        </div>
+                        <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#16a34a', background: '#f0fdf4', padding: '2px 6px', borderRadius: 4, border: '1px solid #bbf7d0' }}>
+                          Claimed
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  className="vin-btn-cancel"
-                  style={{ width: '100%', padding: '12px', borderRadius: 12, fontWeight: 700 }}
-                  onClick={() => setReliefScanModal(null)}
-                >
-                  Close
-                </button>
+
+                {/* Multi-Wave Issue or Close Action Buttons */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+                  <button
+                    type="button"
+                    className="vin-mob-sheet-submit-btn"
+                    onClick={() => handleConfirmIssueRelief(reliefScanModal.household.id, reliefScanModal.totalPacks + 1)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 8,
+                      background: reliefScanModal.claimedToday ? '#b45309' : '#7c3aed',
+                      padding: '13px',
+                      fontSize: '0.92rem',
+                      fontWeight: 800,
+                    }}
+                  >
+                    <PackageCheck size={18} />
+                    {reliefScanModal.claimedToday
+                      ? `Authorize & Issue Additional Pack (Wave ${reliefScanModal.totalPacks + 1})`
+                      : `Confirm & Issue Wave ${reliefScanModal.totalPacks + 1} Relief Pack`}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="vin-btn-cancel"
+                    style={{ width: '100%', padding: '12px', borderRadius: 12, fontWeight: 700 }}
+                    onClick={() => setReliefScanModal(null)}
+                  >
+                    Close {reliefScanModal.claimedToday ? '(Prevent Duplicate)' : ''}
+                  </button>
+                </div>
               </div>
             )}
 
@@ -1100,7 +1602,7 @@ export default function MobileMonitor() {
               </div>
             )}
 
-            {reliefScanModal.status === 'not-found' && (
+            {(reliefScanModal.status === 'not-found' || reliefScanModal.status === 'lookup-error') && (
               <div style={{ textAlign: 'center', padding: '12px 6px' }}>
                 <div style={{
                   width: 52,
@@ -1117,7 +1619,7 @@ export default function MobileMonitor() {
                   <XCircle size={28} />
                 </div>
                 <h3 style={{ fontSize: '1.05rem', fontWeight: 800, color: '#991b1b', marginBottom: 4 }}>
-                  Stub Not Found
+                  {reliefScanModal.status === 'lookup-error' ? 'Center Search Failed' : 'Stub Not Found'}
                 </h3>
                 <p style={{ fontSize: '0.85rem', color: '#475569', marginBottom: 16 }}>
                   {reliefScanModal.errorMsg}
@@ -1277,23 +1779,20 @@ export default function MobileMonitor() {
 /* ──────────────────────────────────────────────
    Monitor Filter Sheet (bottom sheet panel)
    ────────────────────────────────────────────── */
-function MonFilterSheet({ filterStatus, filterRelief, filterCenter, filterRoom, records, search, centersList = [], onApply, onClose }) {
+function MonFilterSheet({ filterStatus, filterRelief, filterRoom, centerName, records, search, centersList = [], onApply, onClose }) {
   const [draftStatus, setDraftStatus] = useState(filterStatus);
   const [draftRelief, setDraftRelief] = useState(filterRelief);
-  const [draftCenter, setDraftCenter] = useState(filterCenter);
   const [draftRoom, setDraftRoom] = useState(filterRoom);
-  const [showCenterPicker, setShowCenterPicker] = useState(false);
   const [showRoomPicker, setShowRoomPicker] = useState(false);
 
   const handleReset = () => {
     setDraftStatus('All');
     setDraftRelief('All');
-    setDraftCenter('All Centers');
     setDraftRoom('All Rooms');
   };
 
   const handleApply = () => {
-    onApply(draftStatus, draftRelief, draftCenter, draftRoom);
+    onApply(draftStatus, draftRelief, draftRoom);
     onClose();
   };
 
@@ -1312,7 +1811,7 @@ function MonFilterSheet({ filterStatus, filterRelief, filterCenter, filterRoom, 
       draftRelief === 'All' ||
       (draftRelief === 'Issued' && r.stubIssued) ||
       (draftRelief === 'Not Issued' && !r.stubIssued);
-    const matchCenter = isCenterMatch(r.center, draftCenter, centersList);
+    const matchCenter = isCenterMatch(r.center, centerName || 'All Centers', centersList);
     const matchRoom = draftRoom === 'All Rooms' || r.room === draftRoom;
     return matchSearch && matchStatus && matchRelief && matchCenter && matchRoom;
   }).length;
@@ -1360,8 +1859,8 @@ function MonFilterSheet({ filterStatus, filterRelief, filterCenter, filterRoom, 
           <div className="vin-hh-filter-pills-row">
             {[
               { id: 'All', label: 'All' },
-              { id: 'Issued', label: 'Relief Issued' },
-              { id: 'Not Issued', label: 'Not Issued' },
+              { id: 'Issued', label: 'Relief Received' },
+              { id: 'Not Issued', label: 'Not Received' },
             ].map((opt) => (
               <button
                 key={opt.id}
@@ -1372,20 +1871,6 @@ function MonFilterSheet({ filterStatus, filterRelief, filterCenter, filterRoom, 
                 {opt.label}
               </button>
             ))}
-          </div>
-        </div>
-
-        {/* Center Picker */}
-        <div className="vin-hh-filter-section">
-          <div className="vin-hh-filter-section-label">Center</div>
-          <div
-            className="vin-hh-filter-select-wrap vin-hh-filter-tap-field"
-            onClick={() => setShowCenterPicker(true)}
-            role="button"
-            tabIndex={0}
-          >
-            <div className="vin-hh-filter-select-display-txt">{draftCenter}</div>
-            <ChevronDown size={16} className="vin-hh-filter-select-icon" />
           </div>
         </div>
 
@@ -1409,25 +1894,11 @@ function MonFilterSheet({ filterStatus, filterRelief, filterCenter, filterRoom, 
         </button>
       </div>
 
-      {/* Center Picker Bottom Sheet */}
-      {showCenterPicker && (
-        <CenterSelectSheet
-          selected={draftCenter}
-          centersList={centersList}
-          allCentersSub="Show records from all evacuation centers"
-          onSelect={(c) => {
-            setDraftCenter(c);
-            setDraftRoom('All Rooms');
-          }}
-          onClose={() => setShowCenterPicker(false)}
-        />
-      )}
-
       {/* Room Picker Bottom Sheet */}
       {showRoomPicker && (
         <RoomSelectSheet
           selected={draftRoom}
-          centerName={draftCenter}
+          centerName={centerName}
           centersList={centersList}
           allRoomsSub="Show records from all rooms"
           onSelect={(r) => setDraftRoom(r)}

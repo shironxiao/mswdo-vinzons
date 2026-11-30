@@ -240,8 +240,7 @@
 .vin-mob-sheet-overlay {
   position: fixed;
   inset: 0;
-  background-color: rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(2px);
+  background-color: rgba(0, 0, 0, 0.58);
   z-index: 70;
   display: flex;
   align-items: flex-end;
@@ -385,7 +384,7 @@
 }
 
 .vin-mob-att-btn.active-accounted {
-  background-color: #0f172a;
+  background-color: #7c3aed;
   color: #ffffff;
 }
 

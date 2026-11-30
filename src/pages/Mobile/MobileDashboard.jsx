@@ -1,19 +1,25 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Home,
   Building,
   Ticket,
   Activity,
   ChevronRight,
+  MapPin,
+  RefreshCw,
+  Layers,
+  Users,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { useEvacuationCenters } from '../../lib/evacuationCenters.js';
-import { useHouseholds } from '../../lib/householdService.js';
-import { useMonitoringLogs } from '../../lib/monitoringService.js';
+import { useMobileCenter } from '../../context/MobileCenterContext.jsx';
 import { supabase } from '../../lib/supabase.js';
+import { db, isOnline } from '../../lib/offlineDb.js';
 import './MobileCommon.css';
 
-const RECENT_ACTIVITY_LIMIT = 5;
+// Number of activities shown initially and per "See More" click
+const PAGE_SIZE = 5;
+// How many rows we pull per source per fetch
+const FETCH_BATCH = 30;
 
 function formatActivityTime(timestamp) {
   const elapsedMinutes = Math.floor((Date.now() - new Date(timestamp).getTime()) / 60000);
@@ -35,16 +41,174 @@ function getCenterAndRoom(row, centers) {
 
 export default function MobileDashboard() {
   const navigate = useNavigate();
-  const { centers } = useEvacuationCenters();
-  const { households } = useHouseholds(centers);
-  const { logs } = useMonitoringLogs(centers);
-  const [recentActivities, setRecentActivities] = useState([]);
-  const [activityLoading, setActivityLoading] = useState(true);
-  const [activityError, setActivityError] = useState(false);
+  const {
+    centers,
+    assignedCenter,
+    assignedCenterId,
+    assignedCenterObj,
+    hasSelectedCenter,
+    openCenterPicker,
+  } = useMobileCenter();
 
+  // If no center has been selected yet, route to the center selection panel
+  useEffect(() => {
+    if (!hasSelectedCenter) {
+      navigate('/mobile/select-center', { replace: true });
+    }
+  }, [hasSelectedCenter, navigate]);
+
+  const [activityState, setActivityState] = useState({
+    scopeKey: null,
+    activities: [],
+    loading: true,
+    error: false,
+  });
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const activityRequestSequence = useRef(0);
+
+  // Fast, lightweight counts queried directly via Supabase HEAD requests
+  const [metrics, setMetrics] = useState({
+    householdsCount: 0,
+    stubsCount: 0,
+    monitoringCount: 0,
+    loading: true,
+  });
+
+  const isAllCenters = assignedCenter === 'All Centers';
+  const activeCenterId = assignedCenterObj?.id || (isAllCenters ? null : assignedCenterId);
+  const activityScopeKey = activeCenterId || (isAllCenters ? 'all-centers' : `unresolved:${assignedCenter || 'none'}`);
+  const recentActivities = activityState.scopeKey === activityScopeKey ? activityState.activities : [];
+  const activityLoading = activityState.scopeKey === activityScopeKey ? activityState.loading : true;
+  const activityError = activityState.scopeKey === activityScopeKey ? activityState.error : false;
+
+  // Load lightweight exact HEAD counts scoped to the assigned center, with Dexie fallback
+  const loadScopedMetrics = useCallback(async () => {
+    // If offline, directly read from local Dexie database
+    if (!isOnline()) {
+      try {
+        const hhLocal = activeCenterId
+          ? await db.households.where('centerId').equals(activeCenterId).count()
+          : await db.households.count();
+        const stubsLocal = activeCenterId
+          ? await db.households.where('centerId').equals(activeCenterId).filter((household) => Boolean(household.stubIssued)).count()
+          : await db.households.filter((household) => Boolean(household.stubIssued)).count();
+        const monLocal = activeCenterId
+          ? await db.monitoring_logs.where('centerId').equals(activeCenterId).count()
+          : await db.monitoring_logs.count();
+        setMetrics({
+          householdsCount: hhLocal,
+          stubsCount: stubsLocal,
+          monitoringCount: monLocal,
+          loading: false,
+        });
+        return;
+      } catch (e) {
+        console.warn('Dexie offline metrics error:', e);
+      }
+    }
+
+    try {
+      let householdsQuery = supabase.from('households').select('*', { count: 'exact', head: true });
+      let stubsQuery = supabase.from('households').select('*', { count: 'exact', head: true }).eq('stub_issued', true);
+      let monQuery = supabase.from('monitoring_logs').select('*', { count: 'exact', head: true });
+
+      if (activeCenterId) {
+        householdsQuery = householdsQuery.eq('center_id', activeCenterId);
+        stubsQuery = stubsQuery.eq('center_id', activeCenterId);
+        monQuery = monQuery.eq('center_id', activeCenterId);
+      }
+
+      const [householdsRes, stubsRes, monRes] = await Promise.all([householdsQuery, stubsQuery, monQuery]);
+      const metricError = householdsRes.error || stubsRes.error || monRes.error;
+      if (metricError) throw metricError;
+
+      setMetrics({
+        householdsCount: householdsRes.count ?? 0,
+        stubsCount: stubsRes.count ?? 0,
+        monitoringCount: monRes.count ?? 0,
+        loading: false,
+      });
+    } catch (err) {
+      console.warn('Error loading dashboard scoped metrics, falling back to Dexie:', err);
+      try {
+        const hhLocal = activeCenterId
+          ? await db.households.where('centerId').equals(activeCenterId).count()
+          : await db.households.count();
+        const stubsLocal = activeCenterId
+          ? await db.households.where('centerId').equals(activeCenterId).filter((household) => Boolean(household.stubIssued)).count()
+          : await db.households.filter((household) => Boolean(household.stubIssued)).count();
+        const monLocal = activeCenterId
+          ? await db.monitoring_logs.where('centerId').equals(activeCenterId).count()
+          : await db.monitoring_logs.count();
+        setMetrics({
+          householdsCount: hhLocal,
+          stubsCount: stubsLocal,
+          monitoringCount: monLocal,
+          loading: false,
+        });
+      } catch {
+        setMetrics((prev) => ({ ...prev, loading: false }));
+      }
+    }
+  }, [activeCenterId]);
+
+  // Fetch recent activities filtered by assigned center
   const fetchRecentActivities = useCallback(async () => {
-    const [householdsResult, monitoringResult] = await Promise.all([
-      supabase
+    const requestId = ++activityRequestSequence.current;
+    setActivityState((previous) => ({
+      scopeKey: activityScopeKey,
+      activities: previous.scopeKey === activityScopeKey ? previous.activities : [],
+      loading: previous.scopeKey === activityScopeKey ? previous.loading : true,
+      error: false,
+    }));
+
+    if (!hasSelectedCenter || (!isAllCenters && !activeCenterId)) {
+      setActivityState({
+        scopeKey: activityScopeKey,
+        activities: [],
+        loading: false,
+        error: false,
+      });
+      return;
+    }
+
+    if (!isOnline()) {
+      try {
+        const localHHs = activeCenterId
+          ? await db.households.where('centerId').equals(activeCenterId).toArray()
+          : await db.households.toArray();
+        const localActivities = localHHs
+          .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0))
+          .slice(0, 15)
+          .map((h) => ({
+            id: `hh-${h.id}`,
+            path: '/mobile/households',
+            type: h.room && h.room !== 'Unassigned' ? 'Assigned to Center' : 'Household Registered',
+            title: `${h.headName || h.name || 'Household'} Family`,
+            sub: h.room && h.room !== 'Unassigned'
+              ? `${h.room} • ${h.center || 'Assigned Center'}`
+              : `${h.purok || ''}, ${h.barangay || ''}`,
+            timestamp: h.updatedAt || h.createdAt || new Date().toISOString(),
+            badge: h.stubIssued ? 'Stub Issued' : (h.room && h.room !== 'Unassigned' ? 'Assigned' : 'Registered'),
+            badgeVariant: h.room && h.room !== 'Unassigned' ? 'mint' : 'purple',
+            icon: Home,
+            iconColor: '#7c3aed',
+            iconBgClass: 'purple',
+          }));
+        if (requestId === activityRequestSequence.current) {
+          setActivityState({
+            scopeKey: activityScopeKey,
+            activities: localActivities,
+            loading: false,
+            error: false,
+          });
+        }
+        return;
+      } catch {}
+    }
+
+    try {
+      let hhQuery = supabase
         .from('households')
         .select(`
           id,
@@ -54,13 +218,15 @@ export default function MobileDashboard() {
           stub_issued,
           stub_issued_at,
           created_at,
+          updated_at,
           center:evacuation_centers!households_center_id_fkey ( id, name, location ),
           room:rooms ( id, room_name ),
           members:household_members ( id )
         `)
-        .order('created_at', { ascending: false })
-        .limit(RECENT_ACTIVITY_LIMIT),
-      supabase
+        .order('updated_at', { ascending: false })
+        .limit(FETCH_BATCH);
+
+      let monQuery = supabase
         .from('monitoring_logs')
         .select(`
           id,
@@ -74,147 +240,240 @@ export default function MobileDashboard() {
           room:rooms ( id, room_name )
         `)
         .order('created_at', { ascending: false })
-        .limit(RECENT_ACTIVITY_LIMIT),
-    ]);
+        .limit(FETCH_BATCH);
 
-    if (householdsResult.error) {
-      console.warn('Could not fetch household activity:', householdsResult.error.message);
-    }
-    if (monitoringResult.error) {
-      console.warn('Could not fetch monitoring activity:', monitoringResult.error.message);
-    }
-    if (householdsResult.error && monitoringResult.error) {
-      setActivityError(true);
-      setActivityLoading(false);
-      return;
-    }
+      let placeQuery = supabase
+        .from('room_placements')
+        .select(`
+          id,
+          household_id,
+          center_id,
+          room_id,
+          status,
+          check_in_at,
+          check_out_at,
+          household:households ( id, head_name ),
+          center:evacuation_centers ( id, name, location ),
+          room:rooms ( id, room_name )
+        `)
+        .order('check_in_at', { ascending: false })
+        .limit(FETCH_BATCH);
 
-    const activities = [];
-    (householdsResult.data || []).forEach((household) => {
-      const { center, room } = getCenterAndRoom(household, centers);
-      const title = household.head_name || 'Household';
-      const familyCount = (household.members?.length || 0) + 1;
+      // CRITICAL: Scope queries to active center to prevent memory crashes on mobile!
+      if (activeCenterId) {
+        hhQuery = hhQuery.eq('center_id', activeCenterId);
+        monQuery = monQuery.eq('center_id', activeCenterId);
+        placeQuery = placeQuery.eq('center_id', activeCenterId);
+      }
 
-      if (household.created_at) {
+      const [householdsResult, monitoringResult, placementsResult] = await Promise.all([
+        hhQuery,
+        monQuery,
+        placeQuery,
+      ]);
+
+      if (requestId !== activityRequestSequence.current) return;
+      const activityQueryError =
+        householdsResult.error || monitoringResult.error || placementsResult.error;
+      if (activityQueryError) throw activityQueryError;
+
+      const activities = [];
+      (householdsResult.data || []).forEach((household) => {
+        const { center, room } = getCenterAndRoom(household, centers);
+        const title = household.head_name || 'Household';
+        const members = household.members || [];
+        const familyCount = members.length > 0 ? members.length : 1;
+
+        if (household.created_at) {
+          activities.push({
+            id: `household-${household.id}`,
+            path: '/mobile/households',
+            type: 'Household Registered',
+            title: `${title} & Family`,
+            sub: `${room} • ${center}`,
+            timestamp: household.created_at,
+            badge: `${familyCount} Members`,
+            badgeVariant: 'green',
+            icon: Home,
+            iconColor: '#7c3aed',
+            iconBgClass: 'green',
+          });
+        }
+
+        if (household.stub_issued && household.stub_issued_at) {
+          activities.push({
+            id: `stub-${household.id}`,
+            path: '/mobile/households',
+            type: 'Relief Stub Issued',
+            title: `${title} • ${household.stub_code || 'Stub'}`,
+            sub: `${room} • ${center}`,
+            timestamp: household.stub_issued_at,
+            badge: 'Issued',
+            badgeVariant: 'green',
+            icon: Ticket,
+            iconColor: '#7c3aed',
+            iconBgClass: 'green',
+          });
+        }
+      });
+
+      (placementsResult.data || []).forEach((placement) => {
+        if (!placement.check_in_at) return;
+        const { center, room } = getCenterAndRoom(placement, centers);
+        const title = placement.household?.head_name || 'Household';
+        const isDecamped = placement.status === 'Decamped';
         activities.push({
-          id: `household-${household.id}`,
+          id: `placement-${placement.id}`,
           path: '/mobile/households',
-          type: 'Household Registered',
+          type: isDecamped ? 'Decamped from Center' : 'Assigned to Center',
           title: `${title} & Family`,
           sub: `${room} • ${center}`,
-          timestamp: household.created_at,
-          badge: `${familyCount} Members`,
-          badgeVariant: 'green',
-          icon: Home,
-          iconColor: '#7c3aed',
-          iconBgClass: 'green',
+          timestamp: isDecamped ? (placement.check_out_at || placement.check_in_at) : placement.check_in_at,
+          badge: isDecamped ? 'Decamped' : 'Assigned',
+          badgeVariant: isDecamped ? 'blue' : 'mint',
+          icon: MapPin,
+          iconColor: isDecamped ? '#0284c7' : '#6b21a8',
+          iconBgClass: isDecamped ? 'blue' : 'mint',
         });
-      }
-
-      if (household.stub_issued && household.stub_issued_at) {
-        activities.push({
-          id: `stub-${household.id}`,
-          path: '/mobile/households',
-          type: 'Relief Stub Issued',
-          title: `${title} • ${household.stub_code || 'Stub'}`,
-          sub: `${room} • ${center}`,
-          timestamp: household.stub_issued_at,
-          badge: 'Issued',
-          badgeVariant: 'amber',
-          icon: Ticket,
-          iconColor: '#b45309',
-          iconBgClass: 'amber',
-        });
-      }
-    });
-
-    (monitoringResult.data || []).forEach((log) => {
-      const { center, room } = getCenterAndRoom(log, centers);
-      const status = log.household_status || 'Recorded';
-      activities.push({
-        id: `monitoring-${log.id}`,
-        path: '/mobile/monitor',
-        type: 'Attendance Check',
-        title: `${log.household?.head_name || 'Household'} Family`,
-        sub: `${center} • ${log.present_count || 0}/${log.total_members || 0} Present • ${room}`,
-        timestamp: log.created_at,
-        badge: status,
-        badgeVariant: 'blue',
-        icon: Activity,
-        iconColor: '#0284c7',
-        iconBgClass: 'blue',
       });
-    });
 
-    activities.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-    setRecentActivities(activities.slice(0, RECENT_ACTIVITY_LIMIT));
-    setActivityError(false);
-    setActivityLoading(false);
-  }, [centers]);
+      (monitoringResult.data || []).forEach((log) => {
+        const { center, room } = getCenterAndRoom(log, centers);
+        const status = log.household_status || 'Recorded';
+        activities.push({
+          id: `monitoring-${log.id}`,
+          path: '/mobile/monitor',
+          type: 'Attendance Check',
+          title: `${log.household?.head_name || 'Household'} Family`,
+          sub: `${center} • ${log.present_count || 0}/${log.total_members || 0} Present • ${room}`,
+          timestamp: log.created_at,
+          badge: status,
+          badgeVariant: 'blue',
+          icon: Activity,
+          iconColor: '#0284c7',
+          iconBgClass: 'blue',
+        });
+      });
+
+      activities.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+      setActivityState({
+        scopeKey: activityScopeKey,
+        activities,
+        loading: false,
+        error: false,
+      });
+    } catch (err) {
+      if (requestId !== activityRequestSequence.current) return;
+      console.warn('Could not fetch recent activities from cloud, checking Dexie:', err);
+      try {
+        const localHHs = activeCenterId
+          ? await db.households.where('centerId').equals(activeCenterId).toArray()
+          : await db.households.toArray();
+        if (localHHs.length > 0) {
+          const localActivities = localHHs
+            .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0))
+            .slice(0, 10)
+            .map((h) => {
+              const isAssigned = Boolean(h.room && h.room !== 'Unassigned');
+              return {
+                id: `hh-${h.id}`,
+                path: '/mobile/households',
+                type: isAssigned ? 'Assigned to Center' : 'Household Registered',
+                title: `${h.headName || h.name || 'Household'} Family`,
+                sub: isAssigned
+                  ? `${h.room} • ${h.center || 'Assigned Center'}`
+                  : `${h.purok || ''}, ${h.barangay || ''}`,
+                timestamp: h.updatedAt || h.createdAt || new Date().toISOString(),
+                badge: h.stubIssued ? 'Stub Issued' : (isAssigned ? 'Assigned' : 'Registered'),
+                badgeVariant: isAssigned ? 'mint' : 'purple',
+                icon: Home,
+                iconColor: '#7c3aed',
+                iconBgClass: isAssigned ? 'mint' : 'purple',
+              };
+            });
+          setActivityState({
+            scopeKey: activityScopeKey,
+            activities: localActivities,
+            loading: false,
+            error: false,
+          });
+          return;
+        }
+      } catch {}
+
+      setActivityState((previous) => ({
+        scopeKey: activityScopeKey,
+        activities: previous.scopeKey === activityScopeKey ? previous.activities : [],
+        loading: false,
+        error: true,
+      }));
+    }
+  }, [activeCenterId, activityScopeKey, centers, hasSelectedCenter, isAllCenters]);
 
   useEffect(() => {
-    let isMounted = true;
     let refreshTimeout;
+    const initialFetch = window.setTimeout(() => {
+      fetchRecentActivities();
+      loadScopedMetrics();
+    }, 0);
     const scheduleRefresh = () => {
+      window.clearTimeout(initialFetch);
       window.clearTimeout(refreshTimeout);
-      refreshTimeout = window.setTimeout(loadRecentActivities, 250);
-    };
-    const loadRecentActivities = async () => {
-      try {
-        await fetchRecentActivities();
-      } catch (error) {
-        console.warn('Could not load recent dashboard activity:', error);
-        if (isMounted) {
-          setActivityError(true);
-          setActivityLoading(false);
-        }
-      }
+      refreshTimeout = window.setTimeout(() => {
+        fetchRecentActivities();
+        loadScopedMetrics();
+      }, 300);
     };
 
-    loadRecentActivities();
+    const householdChanges = { event: '*', schema: 'public', table: 'households' };
+    const monitoringChanges = { event: '*', schema: 'public', table: 'monitoring_logs' };
+    const placementChanges = { event: '*', schema: 'public', table: 'room_placements' };
+    if (activeCenterId) {
+      householdChanges.filter = `center_id=eq.${activeCenterId}`;
+      monitoringChanges.filter = `center_id=eq.${activeCenterId}`;
+      placementChanges.filter = `center_id=eq.${activeCenterId}`;
+    }
+
     const channel = supabase
-      .channel('mobile-dashboard-recent-activity')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'households' }, loadRecentActivities)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'monitoring_logs' }, loadRecentActivities)
-      .subscribe((status) => {
-        if (status === 'SUBSCRIBED') scheduleRefresh();
-      });
-    const householdChannel = typeof BroadcastChannel === 'undefined'
-      ? null
-      : new BroadcastChannel('vinzons-households');
-    const monitoringChannel = typeof BroadcastChannel === 'undefined'
-      ? null
-      : new BroadcastChannel('vinzons-monitoring-logs');
-    householdChannel?.addEventListener('message', scheduleRefresh);
-    monitoringChannel?.addEventListener('message', scheduleRefresh);
-    const refreshInterval = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && navigator.onLine) scheduleRefresh();
-    }, 30000);
-    window.addEventListener('online', scheduleRefresh);
-    window.addEventListener('focus', scheduleRefresh);
-    document.addEventListener('visibilitychange', scheduleRefresh);
+      .channel(`mobile-dash-${activeCenterId || 'all'}`)
+      .on('postgres_changes', householdChanges, scheduleRefresh)
+      .on('postgres_changes', monitoringChanges, scheduleRefresh)
+      .on('postgres_changes', placementChanges, scheduleRefresh)
+      .subscribe();
+
+    window.addEventListener('vinzons-households-changed', scheduleRefresh);
 
     return () => {
-      isMounted = false;
+      activityRequestSequence.current += 1;
+      window.clearTimeout(initialFetch);
       window.clearTimeout(refreshTimeout);
-      window.clearInterval(refreshInterval);
-      window.removeEventListener('online', scheduleRefresh);
-      window.removeEventListener('focus', scheduleRefresh);
-      document.removeEventListener('visibilitychange', scheduleRefresh);
-      householdChannel?.removeEventListener('message', scheduleRefresh);
-      monitoringChannel?.removeEventListener('message', scheduleRefresh);
-      householdChannel?.close();
-      monitoringChannel?.close();
+      window.removeEventListener('vinzons-households-changed', scheduleRefresh);
       supabase.removeChannel(channel);
     };
-  }, [fetchRecentActivities]);
+  }, [fetchRecentActivities, loadScopedMetrics, activeCenterId]);
 
-  const metrics = {
-    householdsCount: households.length,
-    centersCount: centers.length,
-    stubsCount: households.filter((household) => household.stubIssued).length,
-    monitoringCount: new Set(logs.map((log) => log.householdId)).size,
+  const handleLoadMore = () => {
+    setVisibleCount((prev) => prev + PAGE_SIZE);
   };
+
+  const visibleActivities = recentActivities.slice(0, visibleCount);
+  const hasMore = recentActivities.length > visibleCount;
+
+  // Active Station details for the Center card
+  const centerCardDetails = useMemo(() => {
+    if (assignedCenterObj) {
+      const roomCount = assignedCenterObj.rooms?.length || assignedCenterObj.total_rooms || 1;
+      const cap = assignedCenterObj.capacity || (roomCount * 25);
+      return {
+        value: `${roomCount} ${roomCount === 1 ? 'Room' : 'Rooms'}`,
+        label: `Capacity: ${cap} pers.`,
+      };
+    }
+    return {
+      value: centers.length || 27,
+      label: 'Total Centers',
+    };
+  }, [assignedCenterObj, centers.length]);
 
   return (
     <div className="vin-mob-page">
@@ -222,27 +481,54 @@ export default function MobileDashboard() {
       <header className="vin-mob-header">
         <div className="vin-mob-header-info">
           <h1 className="vin-mob-title">Dashboard</h1>
-          <p className="vin-mob-subtitle">MSWDO Vinzons evacuee management overview</p>
+          <p className="vin-mob-subtitle">MSWDO Vinzons evacuee operations overview</p>
         </div>
       </header>
 
-      {/* 2x2 Dynamic Metric Cards Grid */}
+      {/* Active Evacuation Center Station Banner */}
+      <div className="vin-mob-station-card">
+        <div className="vin-mob-station-card-left">
+          <span className="vin-mob-station-badge">Current Station</span>
+          <h2 className="vin-mob-station-title">
+            {assignedCenterObj?.displayName || assignedCenter || 'All Evacuation Centers'}
+          </h2>
+          <p className="vin-mob-station-sub">
+            <MapPin size={12} />
+            <span>{assignedCenterObj?.location || 'Town-wide Overview (27 Centers)'}</span>
+            {assignedCenterObj?.total_rooms ? (
+              <span>• {assignedCenterObj.total_rooms} Rooms</span>
+            ) : null}
+            {assignedCenterObj?.capacity ? (
+              <span>• Cap: {assignedCenterObj.capacity} pers.</span>
+            ) : null}
+          </p>
+        </div>
+        <button
+          type="button"
+          className="vin-mob-station-switch-btn"
+          onClick={openCenterPicker}
+          title="Switch Evacuation Center"
+        >
+          Switch
+        </button>
+      </div>
+
+      {/* 2x2 Scoped Dynamic Metric Cards Grid */}
       <div className="vin-mob-metrics-grid">
-        {/* Card 1: Households (Dynamic) */}
         <div
           className="vin-mob-metric-card"
-          onClick={() => navigate('/mobile/households')}
+          onClick={() => navigate('/mobile/monitor')}
+          role="button"
+          tabIndex={0}
           style={{ cursor: 'pointer' }}
-          title="View Households"
+          title="View Station Families in Monitor"
         >
-          <div className="vin-mob-icon-box green">
-            <Home size={22} />
-          </div>
+          <div className="vin-mob-icon-box green"><Home size={22} /></div>
           <div className="vin-mob-metric-val">{metrics.householdsCount}</div>
-          <div className="vin-mob-metric-lbl">Households</div>
+          <div className="vin-mob-metric-lbl">{assignedCenterObj ? 'Station Families' : 'Households'}</div>
         </div>
 
-        {/* Card 2: Centers (Dynamic) */}
+        {/* Card 2: Center Rooms & Capacity */}
         <div
           className="vin-mob-metric-card"
           onClick={() => navigate('/mobile/centers')}
@@ -252,25 +538,24 @@ export default function MobileDashboard() {
           <div className="vin-mob-icon-box blue">
             <Building size={22} />
           </div>
-          <div className="vin-mob-metric-val">{metrics.centersCount}</div>
-          <div className="vin-mob-metric-lbl">Centers</div>
+          <div className="vin-mob-metric-val">{centerCardDetails.value}</div>
+          <div className="vin-mob-metric-lbl">{centerCardDetails.label}</div>
         </div>
 
-        {/* Card 3: Stubs Recorded (Goes to Households) */}
         <div
           className="vin-mob-metric-card"
-          onClick={() => navigate('/mobile/households')}
+          onClick={() => navigate('/mobile/monitor')}
+          role="button"
+          tabIndex={0}
           style={{ cursor: 'pointer' }}
-          title="View Households & Stubs"
+          title="View Issued Stubs in Monitor"
         >
-          <div className="vin-mob-icon-box yellow">
-            <Ticket size={22} />
-          </div>
+          <div className="vin-mob-icon-box yellow"><Ticket size={22} /></div>
           <div className="vin-mob-metric-val">{metrics.stubsCount}</div>
           <div className="vin-mob-metric-lbl">Stubs Issued</div>
         </div>
 
-        {/* Card 4: Recorded Activity (Dynamic) */}
+        {/* Card 4: Attendance Checks in this Station */}
         <div
           className="vin-mob-metric-card"
           onClick={() => navigate('/mobile/monitor')}
@@ -281,27 +566,31 @@ export default function MobileDashboard() {
             <Activity size={22} />
           </div>
           <div className="vin-mob-metric-val">{metrics.monitoringCount}</div>
-          <div className="vin-mob-metric-lbl">Recorded</div>
+          <div className="vin-mob-metric-lbl">Attendance Logs</div>
         </div>
       </div>
 
-      {/* ── Recent Activity Section (Detailed Timeline Feed) ── */}
+      {/* ── Recent Activity Section (Scoped Timeline Feed) ── */}
       <div className="vin-mob-section-head">
         <h2 className="vin-mob-section-title">Recent Activity</h2>
-        <span className="vin-mob-section-sub">Live operations</span>
+        <span className="vin-mob-section-sub">
+          {assignedCenterObj ? `Station: ${assignedCenterObj.displayName || assignedCenter}` : 'All Centers'}
+        </span>
       </div>
 
       <div className="vin-mob-activity-feed">
         {activityLoading && recentActivities.length === 0 && (
-          <p className="vin-mob-section-sub" role="status">Loading recent activity...</p>
+          <p className="vin-mob-section-sub" role="status">Loading station activity...</p>
         )}
         {!activityLoading && activityError && recentActivities.length === 0 && (
           <p className="vin-mob-section-sub" role="alert">Could not load recent activity. Please try again later.</p>
         )}
         {!activityLoading && !activityError && recentActivities.length === 0 && (
-          <p className="vin-mob-section-sub">No recent activity yet.</p>
+          <p className="vin-mob-section-sub">
+            No recent activity recorded yet for {assignedCenterObj?.displayName || assignedCenter || 'this center'}.
+          </p>
         )}
-        {recentActivities.map((act) => {
+        {visibleActivities.map((act) => {
           const IconComponent = act.icon;
           return (
             <div
@@ -335,6 +624,17 @@ export default function MobileDashboard() {
             </div>
           );
         })}
+
+        {hasMore && (
+          <button
+            type="button"
+            className="vin-mob-load-more-btn"
+            onClick={handleLoadMore}
+          >
+            <RefreshCw size={16} />
+            See {Math.min(PAGE_SIZE, recentActivities.length - visibleCount)} more
+          </button>
+        )}
       </div>
     </div>
   );

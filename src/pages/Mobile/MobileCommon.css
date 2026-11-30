@@ -37,6 +37,84 @@
   margin: 0;
 }
 
+/* Station Banner for Mobile Dashboard */
+.vin-mob-station-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: linear-gradient(135deg, #fdf4ff 0%, #f3e8ff 100%);
+  border: 1.5px solid #d8b4fe;
+  border-radius: 16px;
+  padding: 14px 16px;
+  box-shadow: 0 2px 8px rgba(124, 58, 237, 0.08);
+}
+
+.vin-mob-station-card-left {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.vin-mob-station-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #7c3aed;
+  background: #ffffff;
+  border: 1px solid #e9d5ff;
+  border-radius: 9999px;
+  padding: 2px 8px;
+  width: fit-content;
+}
+
+.vin-mob-station-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: #581c87;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vin-mob-station-sub {
+  margin: 0;
+  font-size: 0.78rem;
+  color: #6b21a8;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.vin-mob-station-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #7c3aed;
+  color: #ffffff;
+  border: none;
+  border-radius: 10px;
+  padding: 7px 12px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(124, 58, 237, 0.25);
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+
+.vin-mob-station-switch-btn:hover {
+  background: #6b21a8;
+}
+
 /* Header Register / Action Button */
 .vin-mob-register-btn {
   display: inline-flex;
@@ -341,6 +419,36 @@
   transform: translateX(2px);
 }
 
+/* "See More" button for paginating the activity feed */
+.vin-mob-load-more-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 12px 16px;
+  margin-top: 2px;
+  background: #ffffff;
+  color: #6b21a8;
+  border: 1.5px solid #ede9fe;
+  border-radius: 14px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  font-family: inherit;
+}
+
+.vin-mob-load-more-btn:hover {
+  background-color: #faf5ff;
+  border-color: #7c3aed;
+  transform: translateY(-1px);
+}
+
+.vin-mob-load-more-btn:active {
+  transform: scale(0.99);
+}
+
 .vin-mob-quick-card {
   background: #ffffff;
   border: 1.5px solid #f3e8ff;
@@ -416,6 +524,8 @@
   justify-content: space-between;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
   transition: border-color 0.15s ease;
+  content-visibility: auto;
+  contain-intrinsic-size: 84px;
 }
 
 .vin-mob-card-item:hover {
@@ -762,9 +872,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 0 16px;
-  background: rgba(255, 255, 255, 0.97);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: #ffffff;
   border-top: 1.5px solid #dce5df;
   box-shadow: 0 -4px 18px rgba(15, 23, 42, 0.08);
   z-index: 38; /* above content rows, below bottom-nav (40) and modals (70+) */

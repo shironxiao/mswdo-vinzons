@@ -1,6 +1,7 @@
 import { useState, useMemo, useContext, useEffect } from 'react';
-import { Building, ChevronLeft, ChevronRight, CircleCheck, Clock3, History, PackageCheck, PackageOpen, X } from 'lucide-react';
+import { Building, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CircleCheck, Clock3, History, PackageCheck, PackageOpen, Printer, X } from 'lucide-react';
 import './AdminFeatures.css';
+import { PrintStubModal } from '../../components/PrintStubModal.jsx';
 import {
   useEvacuationCenters,
   isCenterMatch,
@@ -19,12 +20,28 @@ import AdminSearchInput from '../../components/AdminSearchInput.jsx';
 import { supabase } from '../../lib/supabase.js';
 
 const STATUSES = ['All Status', 'Issued', 'Pending'];
+const RELIEF_CACHE_TTL_MS = 30_000;
+let cachedAllStubRecords = { records: [], updatedAt: 0 };
+const eventStubRecordsCache = new Map();
+
+function getPaginationItems(currentPage, totalPages) {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  if (currentPage <= 4) {
+    return [1, 2, 3, 4, 5, '...', totalPages];
+  }
+  if (currentPage >= totalPages - 3) {
+    return [1, '...', totalPages - 4, totalPages - 3, totalPages - 2, totalPages - 1, totalPages];
+  }
+  return [1, '...', currentPage - 1, currentPage, currentPage + 1, '...', totalPages];
+}
 
 export default function ReliefGoodsStubs() {
   const { selectedEvent, isReadOnly } = useContext(EventContext);
   const selectedEventId = selectedEvent?.id;
   const { centers } = useEvacuationCenters();
-  const { households, refresh: refreshHouseholds } = useHouseholds(centers);
+  const { households, refresh: refreshHouseholds } = useHouseholds(centers, { fetchAll: true });
   const { placements } = useEventRoomPlacements(selectedEvent?.id);
   const [filterCenter, setFilterCenter] = useState('All Centers');
   const [filterRoom, setFilterRoom] = useState('All Rooms');
@@ -32,18 +49,26 @@ export default function ReliefGoodsStubs() {
   const [search, setSearch] = useState('');
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
-  const [stubRecordState, setStubRecordState] = useState({ eventId: null, records: [] });
+  const [stubRecordState, setStubRecordState] = useState(() => {
+    const cached = eventStubRecordsCache.get(selectedEventId);
+    return { eventId: selectedEventId || null, records: cached?.records || [] };
+  });
   const [stubErrorState, setStubErrorState] = useState({ eventId: null, message: '' });
   const [issuingHouseholdId, setIssuingHouseholdId] = useState(null);
-  const [allStubsRecords, setAllStubsRecords] = useState([]);
+  const [allStubsRecords, setAllStubsRecords] = useState(cachedAllStubRecords.records);
   const [selectedHistoryHousehold, setSelectedHistoryHousehold] = useState(null);
   const [householdReliefHistory, setHouseholdReliefHistory] = useState([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
-  const pageSize = 8;
+  const [pageSize, setPageSize] = useState(25);
+  const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
+  const [printTargetHousehold, setPrintTargetHousehold] = useState(null);
 
+  const cachedEventStubRecords = eventStubRecordsCache.get(selectedEventId);
   const stubRecords = useMemo(
-    () => stubRecordState.eventId === selectedEventId ? stubRecordState.records : [],
-    [stubRecordState, selectedEventId]
+    () => stubRecordState.eventId === selectedEventId
+      ? stubRecordState.records
+      : cachedEventStubRecords?.records || [],
+    [stubRecordState, selectedEventId, cachedEventStubRecords]
   );
   const stubError = stubErrorState.eventId === selectedEventId
     ? stubErrorState.message
@@ -51,9 +76,19 @@ export default function ReliefGoodsStubs() {
 
   useEffect(() => {
     let isMounted = true;
-    const fetchAllStubs = () => {
+    const fetchAllStubs = (force = false) => {
+      if (
+        !force &&
+        cachedAllStubRecords.updatedAt &&
+        Date.now() - cachedAllStubRecords.updatedAt < RELIEF_CACHE_TTL_MS
+      ) {
+        return;
+      }
       getAllReliefStubs().then((stubs) => {
+        cachedAllStubRecords = { records: stubs, updatedAt: Date.now() };
         if (isMounted) setAllStubsRecords(stubs);
+      }).catch((error) => {
+        console.error('Could not fetch relief stub records:', error);
       });
     };
     fetchAllStubs();
@@ -63,7 +98,7 @@ export default function ReliefGoodsStubs() {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'relief_goods_stubs' },
-        fetchAllStubs
+        () => fetchAllStubs(true)
       )
       .subscribe();
 
@@ -77,10 +112,20 @@ export default function ReliefGoodsStubs() {
     if (!selectedEventId || selectedEventId === 'default-active-event') return undefined;
 
     let isSubscribed = true;
-    const loadStubRecords = () => {
+    const cached = eventStubRecordsCache.get(selectedEventId);
+
+    const loadStubRecords = (force = false) => {
+      if (
+        !force &&
+        cached?.updatedAt &&
+        Date.now() - cached.updatedAt < RELIEF_CACHE_TTL_MS
+      ) {
+        return;
+      }
       getEventReliefStubRecords(selectedEventId)
         .then((records) => {
           if (!isSubscribed) return;
+          eventStubRecordsCache.set(selectedEventId, { records, updatedAt: Date.now() });
           setStubRecordState({ eventId: selectedEventId, records });
           setStubErrorState({ eventId: selectedEventId, message: '' });
         })
@@ -104,7 +149,7 @@ export default function ReliefGoodsStubs() {
           table: 'relief_goods_stubs',
           filter: `event_id=eq.${selectedEventId}`,
         },
-        loadStubRecords
+        () => loadStubRecords(true)
       )
       .subscribe();
 
@@ -114,16 +159,44 @@ export default function ReliefGoodsStubs() {
     };
   }, [selectedEventId]);
 
-  const eventHouseholds = useMemo(() => placements
-    .filter((placement) => (
-      placement.event_id === selectedEvent?.id &&
-      (selectedEvent?.status !== 'Active' || placement.status === 'Evacuated')
-    ))
-    .map((placement) => {
-      const household = households.find((item) => item.id === placement.household_id);
-      return household ? { ...household, placement } : null;
-    })
-    .filter(Boolean), [placements, selectedEvent?.id, selectedEvent?.status, households]);
+  const eventHouseholds = useMemo(() => {
+    const placedHouseholds = placements
+      .filter((placement) => (
+        placement.event_id === selectedEvent?.id &&
+        (selectedEvent?.status !== 'Active' || placement.status === 'Evacuated')
+      ))
+      .map((placement) => {
+        const household = households.find((item) => item.id === placement.household_id);
+        return household ? { ...household, placement } : null;
+      })
+      .filter(Boolean);
+
+    if (selectedEvent?.status !== 'Active') return placedHouseholds;
+
+    const placedIds = new Set(placedHouseholds.map((household) => household.id));
+    const directHouseholds = households
+      .filter((household) => (
+        household.evacueeStatus === 'Active' &&
+        household.centerId &&
+        household.roomId &&
+        household.room &&
+        household.room.trim().toLowerCase() !== 'unassigned' &&
+        !placedIds.has(household.id)
+      ))
+      .map((household) => ({
+        ...household,
+        placement: {
+          event_id: selectedEvent.id,
+          center_id: household.centerId,
+          room_id: household.roomId,
+          status: 'Evacuated',
+          check_in_at: household.createdAt,
+          check_out_at: null,
+        },
+      }));
+
+    return [...placedHouseholds, ...directHouseholds];
+  }, [placements, selectedEvent, households]);
 
   const reliefCountsByHousehold = useMemo(() => {
     const map = new Map();
@@ -183,7 +256,9 @@ export default function ReliefGoodsStubs() {
         .some((value) => String(value || '').toLowerCase().includes(query));
 
       return matchSearch && matchCenter && matchRoom && matchStatus;
-    });
+    }).sort((a, b) =>
+      (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base', numeric: true })
+    );
   }, [householdRows, filterCenter, filterRoom, filterStatus, centers, search]);
 
   const totalPages = Math.ceil(filtered.length / pageSize) || 1;
@@ -313,7 +388,35 @@ export default function ReliefGoodsStubs() {
                 },
               },
             ]}
-          />
+          >
+            <button
+              type="button"
+              className="vin-admin-print-all-btn"
+              onClick={() => {
+                setPrintTargetHousehold(null);
+                setIsPrintModalOpen(true);
+              }}
+              title="Print relief goods QR stubs"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                background: 'linear-gradient(135deg, #7c3aed 0%, #6b21a8 100%)',
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: '10px',
+                padding: '8px 16px',
+                fontSize: '0.85rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+                boxShadow: '0 2px 6px rgba(107, 33, 168, 0.25)',
+              }}
+            >
+              <Printer size={16} />
+              <span>Print Stubs</span>
+            </button>
+          </AdminFilterBar>
         </div>
 
         <table className="vin-feature-table">
@@ -421,6 +524,26 @@ export default function ReliefGoodsStubs() {
                         <History size={14} />
                         <span>History</span>
                       </button>
+
+                      {household.stubIssued && (
+                        <button
+                          type="button"
+                          className="vin-btn-view-relief-history"
+                          onClick={() => {
+                            setPrintTargetHousehold(household);
+                            setIsPrintModalOpen(true);
+                          }}
+                          title="Print QR Relief Stub"
+                          style={{
+                            background: '#faf5ff',
+                            color: '#7c3aed',
+                            borderColor: '#d8b4fe',
+                          }}
+                        >
+                          <Printer size={14} />
+                          <span>Print</span>
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -432,45 +555,99 @@ export default function ReliefGoodsStubs() {
 
       {/* Pagination Controls */}
       {filtered.length > 0 && (
-        <div className="vin-admin-pagination">
-          <span className="vin-pagination-info">
-            Showing <strong>{startIndex + 1}</strong>–<strong>{Math.min(startIndex + pageSize, filtered.length)}</strong> of <strong>{filtered.length}</strong> households
-          </span>
+        <div className="vin-admin-pagination" style={{ flexWrap: 'wrap', gap: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+            <span className="vin-pagination-info">
+              Showing <strong>{(startIndex + 1).toLocaleString()}</strong>–<strong>{Math.min(startIndex + pageSize, filtered.length).toLocaleString()}</strong> of <strong>{filtered.length.toLocaleString()}</strong> households
+            </span>
 
-          <div className="vin-pagination-btns">
+            <div className="vin-page-size-selector">
+              <span>Rows:</span>
+              <select
+                className="vin-page-size-select"
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  setCurrentPage(1);
+                }}
+              >
+                <option value={10}>10</option>
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+                <option value={100}>100</option>
+                <option value={150}>150</option>
+                <option value={200}>200</option>
+                <option value={250}>250</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="vin-pagination-btns" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
             <button
               type="button"
-              className="vin-page-nav-btn"
+              className="vin-page-nav-icon-btn"
+              disabled={currentPage === 1}
+              onClick={() => setCurrentPage(1)}
+              title="First Page"
+              aria-label="First page"
+            >
+              <ChevronsLeft size={16} />
+            </button>
+
+            <button
+              type="button"
+              className="vin-page-nav-icon-btn"
               disabled={currentPage === 1}
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              title="Previous Page"
               aria-label="Previous page"
             >
               <ChevronLeft size={16} />
-              <span>Previous</span>
             </button>
 
             <div className="vin-page-numbers">
-              {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
-                <button
-                  key={pageNum}
-                  type="button"
-                  className={`vin-page-num-btn ${pageNum === currentPage ? 'active' : ''}`}
-                  onClick={() => setCurrentPage(pageNum)}
-                >
-                  {pageNum}
-                </button>
-              ))}
+              {getPaginationItems(currentPage, totalPages).map((item, idx) => {
+                if (item === '...') {
+                  return (
+                    <span key={`dots-${idx}`} className="vin-page-ellipsis">
+                      …
+                    </span>
+                  );
+                }
+                const pageNum = Number(item);
+                return (
+                  <button
+                    key={pageNum}
+                    type="button"
+                    className={`vin-page-num-btn ${pageNum === currentPage ? 'active' : ''}`}
+                    onClick={() => setCurrentPage(pageNum)}
+                  >
+                    {pageNum}
+                  </button>
+                );
+              })}
             </div>
 
             <button
               type="button"
-              className="vin-page-nav-btn"
+              className="vin-page-nav-icon-btn"
               disabled={currentPage === totalPages}
               onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              title="Next Page"
               aria-label="Next page"
             >
-              <span>Next</span>
               <ChevronRight size={16} />
+            </button>
+
+            <button
+              type="button"
+              className="vin-page-nav-icon-btn"
+              disabled={currentPage === totalPages}
+              onClick={() => setCurrentPage(totalPages)}
+              title="Last Page"
+              aria-label="Last page"
+            >
+              <ChevronsRight size={16} />
             </button>
           </div>
         </div>
@@ -644,6 +821,19 @@ export default function ReliefGoodsStubs() {
           setCurrentPage(1);
         }}
         onClose={() => setShowFilterModal(false)}
+      />
+
+      {/* ── PRINT RELIEF STUBS MODAL ── */}
+      <PrintStubModal
+        isOpen={isPrintModalOpen}
+        onClose={() => {
+          setIsPrintModalOpen(false);
+          setPrintTargetHousehold(null);
+        }}
+        selectedEvent={selectedEvent}
+        centers={centers}
+        initialCenter={filterCenter !== 'All Centers' ? filterCenter : 'All Centers'}
+        initialHousehold={printTargetHousehold}
       />
     </div>
   );

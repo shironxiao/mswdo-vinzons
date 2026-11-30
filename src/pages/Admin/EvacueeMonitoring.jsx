@@ -1,6 +1,7 @@
-import { useState, useMemo, useContext } from 'react';
+﻿import { useState, useMemo, useContext } from 'react';
 import {
   CheckCircle2, Clock, Building, ChevronLeft, ChevronRight,
+  ChevronsLeft, ChevronsRight,
   AlertTriangle, Users, XCircle, X, Eye
 } from 'lucide-react';
 import './AdminFeatures.css';
@@ -17,12 +18,35 @@ import AdminSearchInput from '../../components/AdminSearchInput.jsx';
 
 const STATUSES = ['All Status', 'Present', 'For Follow-up', 'Transferred', 'Absent'];
 
+function getPaginationItems(currentPage, totalPages) {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  if (currentPage <= 4) {
+    return [1, 2, 3, 4, 5, '...', totalPages];
+  }
+  if (currentPage >= totalPages - 3) {
+    return [1, '...', totalPages - 4, totalPages - 3, totalPages - 2, totalPages - 1, totalPages];
+  }
+  return [1, '...', currentPage - 1, currentPage, currentPage + 1, '...', totalPages];
+}
+
 export default function EvacueeMonitoring() {
   const { selectedEvent } = useContext(EventContext);
   const { centers } = useEvacuationCenters();
-  const { households } = useHouseholds(centers);
+  const { households } = useHouseholds(centers, { fetchAll: true });
   const { placements } = useEventRoomPlacements(selectedEvent?.id);
-  const { logs } = useMonitoringLogs(centers);
+  const eventCenterIds = useMemo(() => [...new Set([
+    ...placements
+      .filter((placement) => placement.event_id === selectedEvent?.id)
+      .map((placement) => placement.center_id),
+    ...(selectedEvent?.status === 'Active'
+      ? households
+        .filter((household) => household.evacueeStatus === 'Active' && household.roomId)
+        .map((household) => household.centerId)
+      : []),
+  ].filter(Boolean))].sort(), [placements, households, selectedEvent?.id, selectedEvent?.status]);
+  const { logs } = useMonitoringLogs(centers, null, eventCenterIds);
 
   const [filterCenter, setFilterCenter] = useState('All Centers');
   const [filterRoom, setFilterRoom] = useState('All Rooms');
@@ -31,7 +55,7 @@ export default function EvacueeMonitoring() {
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [selectedRecord, setSelectedRecord] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
-  const pageSize = 10;
+  const [pageSize, setPageSize] = useState(25);
 
   const eventHouseholds = useMemo(() => {
     const activePlacements = placements
@@ -55,6 +79,10 @@ export default function EvacueeMonitoring() {
       .filter((household) => (
         household.evacueeStatus === 'Active' &&
         household.centerId &&
+        household.roomId &&
+        household.room &&
+        household.room !== 'Unassigned' &&
+        household.room.trim().toLowerCase() !== 'unassigned' &&
         !placedIds.has(household.id)
       ))
       .map((household) => ({
@@ -91,13 +119,17 @@ export default function EvacueeMonitoring() {
         ? centerObj.name.replace(/[^a-zA-Z]/g, '').slice(0, 4).toUpperCase()
         : 'EVAC';
 
-      const allMembers = [h.name, ...(h.members || []).map((m) => m.name || m)];
+      const headName = (h.name || '').trim();
+      const rawMemberList = (h.members || []).map((m) => (typeof m === 'string' ? m : m.name || '')).filter(Boolean);
+      const membersHasHead = rawMemberList.some((m) => m.toLowerCase() === headName.toLowerCase());
+      const allMembers = membersHasHead ? rawMemberList : (headName ? [headName, ...rawMemberList] : rawMemberList);
       const totalCount = allMembers.length || 1;
 
       if (latestLog) {
         return {
           id: latestLog.id || `LOG-${h.id}`,
           code,
+          reliefReceived: Boolean(h.stubIssued),
           center: latestLog.center || h.center || 'Unassigned Center',
           room: latestLog.room || h.room || 'Unassigned',
           householdHead: latestLog.headName || h.name,
@@ -129,6 +161,7 @@ export default function EvacueeMonitoring() {
       return {
         id: `HH-MON-${h.id || index + 1}`,
         code,
+        reliefReceived: Boolean(h.stubIssued),
         center: h.center || 'Unassigned Center',
         room: h.room || 'Unassigned',
         householdHead: h.name,
@@ -213,7 +246,9 @@ export default function EvacueeMonitoring() {
       ].some((value) => String(value || '').toLowerCase().includes(query));
 
       return matchSearch && matchCenter && matchRoom && matchStatus;
-    });
+    }).sort((a, b) =>
+      (a.householdHead || '').localeCompare(b.householdHead || '', undefined, { sensitivity: 'base', numeric: true })
+    );
   }, [monitoringRecords, filterCenter, filterRoom, filterStatus, centers, search]);
 
   const totalPages = Math.ceil(filtered.length / pageSize) || 1;
@@ -364,11 +399,11 @@ export default function EvacueeMonitoring() {
         <table className="vin-feature-table">
           <thead>
             <tr>
-              <th>CENTER CODE</th>
               <th>EVACUATION CENTER</th>
               <th>ROOM / AREA</th>
               <th>FAMILY HEAD</th>
               <th>PEOPLE PRESENT</th>
+              <th>RELIEF RECEIVED</th>
               <th>CHECKED BY</th>
               <th>TIME STAMP</th>
               <th>STATUS</th>
@@ -385,7 +420,6 @@ export default function EvacueeMonitoring() {
             ) : (
               paginatedMonitoring.map((item) => (
                 <tr key={item.id}>
-                  <td style={{ fontWeight: 700, color: '#0f172a' }}>{item.code}</td>
                   <td style={{ fontWeight: 600 }}>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
                       <Building size={15} color="#2563eb" />
@@ -402,6 +436,9 @@ export default function EvacueeMonitoring() {
                   <td style={{ fontWeight: 700, color: '#6b21a8' }}>
                     {item.checked} present
                   </td>
+                  <td style={{ fontWeight: 700, color: item.reliefReceived ? '#15803d' : '#64748b' }}>
+                    {item.reliefReceived ? 'Received' : 'Not Received'}
+                  </td>
                   <td style={{ color: '#334155' }}>
                     {item.checkedBy}
                   </td>
@@ -417,8 +454,7 @@ export default function EvacueeMonitoring() {
                   <td style={{ textAlign: 'center' }}>
                     <button
                       type="button"
-                      className="vin-btn-secondary"
-                      style={{ padding: '4px 10px', fontSize: '.78rem', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                      className="vin-btn-details"
                       onClick={() => setSelectedRecord(item)}
                     >
                       <Eye size={13} />
@@ -434,45 +470,99 @@ export default function EvacueeMonitoring() {
 
       {/* Pagination Controls */}
       {filtered.length > 0 && (
-        <div className="vin-admin-pagination">
-          <span className="vin-pagination-info">
-            Showing <strong>{startIndex + 1}</strong>–<strong>{Math.min(startIndex + pageSize, filtered.length)}</strong> of <strong>{filtered.length}</strong> monitored households
-          </span>
+        <div className="vin-admin-pagination" style={{ flexWrap: 'wrap', gap: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+            <span className="vin-pagination-info">
+              Showing <strong>{(startIndex + 1).toLocaleString()}</strong>–<strong>{Math.min(startIndex + pageSize, filtered.length).toLocaleString()}</strong> of <strong>{filtered.length.toLocaleString()}</strong> monitored households
+            </span>
 
-          <div className="vin-pagination-btns">
+            <div className="vin-page-size-selector">
+              <span>Rows:</span>
+              <select
+                className="vin-page-size-select"
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  setCurrentPage(1);
+                }}
+              >
+                <option value={10}>10</option>
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+                <option value={100}>100</option>
+                <option value={150}>150</option>
+                <option value={200}>200</option>
+                <option value={250}>250</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="vin-pagination-btns" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
             <button
               type="button"
-              className="vin-page-nav-btn"
+              className="vin-page-nav-icon-btn"
+              disabled={currentPage === 1}
+              onClick={() => setCurrentPage(1)}
+              title="First Page"
+              aria-label="First page"
+            >
+              <ChevronsLeft size={16} />
+            </button>
+
+            <button
+              type="button"
+              className="vin-page-nav-icon-btn"
               disabled={currentPage === 1}
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              title="Previous Page"
               aria-label="Previous page"
             >
               <ChevronLeft size={16} />
-              <span>Previous</span>
             </button>
 
             <div className="vin-page-numbers">
-              {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
-                <button
-                  key={pageNum}
-                  type="button"
-                  className={`vin-page-num-btn ${pageNum === currentPage ? 'active' : ''}`}
-                  onClick={() => setCurrentPage(pageNum)}
-                >
-                  {pageNum}
-                </button>
-              ))}
+              {getPaginationItems(currentPage, totalPages).map((item, idx) => {
+                if (item === '...') {
+                  return (
+                    <span key={`dots-${idx}`} className="vin-page-ellipsis">
+                      …
+                    </span>
+                  );
+                }
+                const pageNum = Number(item);
+                return (
+                  <button
+                    key={pageNum}
+                    type="button"
+                    className={`vin-page-num-btn ${pageNum === currentPage ? 'active' : ''}`}
+                    onClick={() => setCurrentPage(pageNum)}
+                  >
+                    {pageNum}
+                  </button>
+                );
+              })}
             </div>
 
             <button
               type="button"
-              className="vin-page-nav-btn"
+              className="vin-page-nav-icon-btn"
               disabled={currentPage === totalPages}
               onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              title="Next Page"
               aria-label="Next page"
             >
-              <span>Next</span>
               <ChevronRight size={16} />
+            </button>
+
+            <button
+              type="button"
+              className="vin-page-nav-icon-btn"
+              disabled={currentPage === totalPages}
+              onClick={() => setCurrentPage(totalPages)}
+              title="Last Page"
+              aria-label="Last page"
+            >
+              <ChevronsRight size={16} />
             </button>
           </div>
         </div>
@@ -483,7 +573,7 @@ export default function EvacueeMonitoring() {
         <div className="vin-admin-modal-overlay" onClick={() => setSelectedRecord(null)}>
           <div
             className="vin-admin-modal-card"
-            style={{ maxWidth: 540 }}
+            style={{ maxWidth: 700 }}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="vin-admin-modal-header">
@@ -502,8 +592,8 @@ export default function EvacueeMonitoring() {
               </button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12, marginBottom: 16 }}>
-              <div style={{ padding: '10px 12px', background: '#f8fafc', borderRadius: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 16, marginBottom: 20, padding: '20px 24px 0' }}>
+              <div style={{ padding: '14px 16px', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0' }}>
                 <span style={{ fontSize: '.72rem', color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>
                   Family Head
                 </span>
@@ -511,14 +601,14 @@ export default function EvacueeMonitoring() {
                 <div style={{ fontSize: '.78rem', color: '#64748b' }}>{selectedRecord.householdCode}</div>
               </div>
 
-              <div style={{ padding: '10px 12px', background: '#f8fafc', borderRadius: 8 }}>
+              <div style={{ padding: '14px 16px', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0' }}>
                 <span style={{ fontSize: '.72rem', color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>
                   Household Status
                 </span>
                 <div style={{ marginTop: 2 }}>{getStatusBadge(selectedRecord.status)}</div>
               </div>
 
-              <div style={{ padding: '10px 12px', background: '#f8fafc', borderRadius: 8 }}>
+              <div style={{ padding: '14px 16px', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0' }}>
                 <span style={{ fontSize: '.72rem', color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>
                   Checked By
                 </span>
@@ -526,7 +616,7 @@ export default function EvacueeMonitoring() {
                 <div style={{ fontSize: '.78rem', color: '#64748b' }}>{selectedRecord.round}</div>
               </div>
 
-              <div style={{ padding: '10px 12px', background: '#f8fafc', borderRadius: 8 }}>
+              <div style={{ padding: '14px 16px', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0' }}>
                 <span style={{ fontSize: '.72rem', color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>
                   Inspection Time
                 </span>
@@ -537,11 +627,11 @@ export default function EvacueeMonitoring() {
               </div>
             </div>
 
-            <h4 style={{ margin: '0 0 8px', fontSize: '.9rem', fontWeight: 800, color: '#0f172a' }}>
+            <h4 style={{ margin: '0 0 10px', fontSize: '1rem', fontWeight: 800, color: '#0f172a', padding: '0 24px' }}>
               Family Members Attendance
             </h4>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 220, overflowY: 'auto' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 320, overflowY: 'auto', padding: '0 24px' }}>
               {selectedRecord.membersAttendance && selectedRecord.membersAttendance.length > 0 ? (
                 selectedRecord.membersAttendance.map((m, idx) => {
                   const memName = typeof m === 'string' ? m : m.name;
@@ -602,12 +692,12 @@ export default function EvacueeMonitoring() {
             </div>
 
             {selectedRecord.remarks && (
-              <div style={{ marginTop: 14, padding: 10, background: '#fef3c7', borderRadius: 8, fontSize: '.82rem', color: '#92400e' }}>
+              <div style={{ marginTop: 14, padding: '12px 16px', background: '#fef3c7', borderRadius: 10, fontSize: '.84rem', color: '#92400e', margin: '14px 24px 0' }}>
                 <strong>Remarks:</strong> {selectedRecord.remarks}
               </div>
             )}
 
-            <div style={{ marginTop: 20, textAlign: 'right' }}>
+            <div style={{ marginTop: 0, padding: '16px 24px', borderTop: '1px solid #f1f5f9', textAlign: 'right' }}>
               <button
                 type="button"
                 className="vin-btn-secondary"

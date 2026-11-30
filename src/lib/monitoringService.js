@@ -1,7 +1,26 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { supabase } from './supabase.js';
+import { db, isOnline, queuePendingMutation } from './offlineDb.js';
 
 const LOCAL_STORAGE_KEY = 'vinzons_cached_monitoring_logs';
+const MONITORING_CACHE_TTL_MS = 30_000;
+const monitoringLogsCache = new Map();
+
+function readMonitoringLogsCache(cacheKey) {
+  const cached = monitoringLogsCache.get(cacheKey);
+  if (cached) return cached;
+
+  try {
+    const stored = localStorage.getItem(cacheKey);
+    if (stored) {
+      const parsed = JSON.parse(stored);
+      if (Array.isArray(parsed)) return { logs: parsed, updatedAt: 0 };
+    }
+  } catch {
+    // Ignore unavailable or malformed browser cache.
+  }
+  return null;
+}
 
 /**
  * Normalizes raw Supabase monitoring_logs row
@@ -45,94 +64,191 @@ export function normalizeMonitoringLog(row, centersList = []) {
 /**
  * Hook to consume live monitoring logs with Supabase realtime updates and offline cache
  */
-export function useMonitoringLogs(centersList = []) {
-  const [logs, setLogs] = useState(() => {
-    try {
-      const cached = localStorage.getItem(LOCAL_STORAGE_KEY);
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // ignore
-    }
-    return [];
-  });
-
-  const [loading, setLoading] = useState(true);
+export function useMonitoringLogs(centersList = [], centerId = null, centerIds = null) {
+  const scopedCenterIds = useMemo(
+    () => Array.isArray(centerIds) ? [...new Set(centerIds.filter(Boolean))].sort() : null,
+    [centerIds]
+  );
+  const centerIdsKey = scopedCenterIds ? scopedCenterIds.join('|') : null;
+  const cacheKey = centerId
+    ? `${LOCAL_STORAGE_KEY}:${centerId}`
+    : scopedCenterIds
+      ? `${LOCAL_STORAGE_KEY}:centers:${centerIdsKey || 'none'}`
+      : LOCAL_STORAGE_KEY;
+  const cachedLogsForKey = useMemo(() => readMonitoringLogsCache(cacheKey), [cacheKey]);
+  const [logState, setLogState] = useState(() => ({
+    cacheKey,
+    logs: cachedLogsForKey?.logs || [],
+  }));
+  const logs = logState.cacheKey === cacheKey
+    ? logState.logs
+    : cachedLogsForKey?.logs || [];
+  const [loadingState, setLoadingState] = useState(() => ({
+    cacheKey,
+    loading: !cachedLogsForKey?.logs,
+  }));
+  const loading = loadingState.cacheKey === cacheKey
+    ? loadingState.loading
+    : !cachedLogsForKey?.logs;
   const requestId = useRef(0);
 
-  const fetchLogs = useCallback(async () => {
-    const currentRequest = ++requestId.current;
-    try {
-      const { data, error } = await supabase
-        .from('monitoring_logs')
-        .select(`
-          id,
-          household_id,
-          center_id,
-          room_id,
-          monitoring_interval,
-          checked_by,
-          household_status,
-          members_attendance,
-          total_members,
-          present_count,
-          absent_count,
-          late_count,
-          remarks,
-          created_at,
-          household:households ( id, head_name, household_code ),
-          center:evacuation_centers ( id, name, location ),
-          room:rooms ( id, room_name )
-        `)
-        .order('created_at', { ascending: false });
+  // Instantly load from Dexie for offline & instant render
+  useEffect(() => {
+    let isMounted = true;
+    (async () => {
+      try {
+        const offlineList = centerId
+          ? await db.monitoring_logs.where('centerId').equals(centerId).toArray()
+          : await db.monitoring_logs.toArray();
+        if (offlineList.length > 0 && isMounted) {
+          const formatted = offlineList.map((item) => item.raw || item);
+          setLogState((prev) => ({ ...prev, logs: formatted }));
+          setLoadingState((prev) => ({ ...prev, loading: false }));
+        }
+      } catch {}
+    })();
+    return () => { isMounted = false; };
+  }, [centerId]);
 
-      if (error) throw error;
+  const fetchLogs = useCallback(async (force = false) => {
+    const currentRequest = ++requestId.current;
+    const cached = readMonitoringLogsCache(cacheKey);
+    if (
+      !force &&
+      cached?.updatedAt &&
+      Date.now() - cached.updatedAt < MONITORING_CACHE_TTL_MS
+    ) {
+      setLogState({ cacheKey, logs: cached.logs });
+      setLoadingState({ cacheKey, loading: false });
+      return;
+    }
+
+    try {
+      if (scopedCenterIds && scopedCenterIds.length === 0) {
+        if (currentRequest === requestId.current) {
+          setLogState({ cacheKey, logs: [] });
+          monitoringLogsCache.set(cacheKey, { logs: [], updatedAt: Date.now() });
+        }
+        return;
+      }
+
+      const PAGE_SIZE = 300;
+      const allRows = [];
+      for (let offset = 0; ; offset += PAGE_SIZE) {
+        if (currentRequest !== requestId.current) return;
+        let logsQuery = supabase
+          .from('monitoring_logs')
+          .select(`
+            id,
+            household_id,
+            center_id,
+            room_id,
+            monitoring_interval,
+            checked_by,
+            household_status,
+            members_attendance,
+            total_members,
+            present_count,
+            absent_count,
+            late_count,
+            remarks,
+            created_at,
+            household:households ( id, head_name, household_code ),
+            center:evacuation_centers ( id, name, location ),
+            room:rooms ( id, room_name )
+          `);
+        if (centerId) logsQuery = logsQuery.eq('center_id', centerId);
+        else if (scopedCenterIds) logsQuery = logsQuery.in('center_id', scopedCenterIds);
+        const { data, error } = await logsQuery
+          .order('created_at', { ascending: false })
+          .range(offset, offset + PAGE_SIZE - 1);
+
+        if (error) throw error;
+        const batch = data || [];
+        allRows.push(...batch);
+        if (!cached?.logs?.length) {
+          setLogState({
+            cacheKey,
+            logs: allRows.map((row) => normalizeMonitoringLog(row, centersList)),
+          });
+        }
+        if (batch.length < PAGE_SIZE) break;
+      }
 
       if (currentRequest !== requestId.current) return;
-      const normalized = (data || []).map((r) => normalizeMonitoringLog(r, centersList));
-      setLogs(normalized);
+      const normalized = allRows.map((r) => normalizeMonitoringLog(r, centersList));
+      setLogState({ cacheKey, logs: normalized });
+      monitoringLogsCache.set(cacheKey, { logs: normalized, updatedAt: Date.now() });
       try {
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(normalized));
+        localStorage.setItem(cacheKey, JSON.stringify(normalized));
       } catch {
         // ignore
       }
+
+      // Save into Dexie database for offline use
+      try {
+        const dexieRows = normalized.map((log) => ({
+          id: log.id,
+          householdId: log.householdId,
+          centerId: log.centerId,
+          roomId: log.roomId,
+          createdAt: log.createdAt,
+          raw: log,
+        }));
+        db.monitoring_logs.bulkPut(dexieRows).catch(() => {});
+      } catch {}
     } catch (err) {
       if (currentRequest === requestId.current) {
         console.warn('Could not fetch monitoring_logs from Supabase, using cache/fallback:', err);
       }
     } finally {
-      if (currentRequest === requestId.current) setLoading(false);
+      if (currentRequest === requestId.current) {
+        setLoadingState({ cacheKey, loading: false });
+      }
     }
-  }, [centersList]);
+  }, [cacheKey, centerId, centersList, scopedCenterIds]);
 
   useEffect(() => {
     const initialFetch = window.setTimeout(fetchLogs, 0);
     let refreshTimeout;
-    const scheduleRefresh = () => {
+    const scheduleRefresh = (force = true) => {
       window.clearTimeout(initialFetch);
       window.clearTimeout(refreshTimeout);
-      refreshTimeout = window.setTimeout(fetchLogs, 250);
+      refreshTimeout = window.setTimeout(() => fetchLogs(force), 250);
     };
 
-    const channel = supabase
-      .channel('monitoring-logs-live')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'monitoring_logs' }, scheduleRefresh)
-      .subscribe((status) => {
-        if (status === 'SUBSCRIBED') scheduleRefresh();
+    const logChangeConfig = {
+      event: '*',
+      schema: 'public',
+      table: 'monitoring_logs',
+    };
+    if (centerId) logChangeConfig.filter = `center_id=eq.${centerId}`;
+
+    const channel = supabase.channel('monitoring-logs-live');
+    if (centerId) {
+      logChangeConfig.filter = `center_id=eq.${centerId}`;
+      channel.on('postgres_changes', logChangeConfig, () => scheduleRefresh(true));
+    } else if (scopedCenterIds) {
+      const subscriptionCenterIds = centerIdsKey ? centerIdsKey.split('|') : [];
+      subscriptionCenterIds.forEach((id) => {
+        channel.on('postgres_changes', { ...logChangeConfig, filter: `center_id=eq.${id}` }, () => scheduleRefresh(true));
       });
+    } else {
+      channel.on('postgres_changes', logChangeConfig, () => scheduleRefresh(true));
+    }
+    channel.subscribe();
     const crossTabChannel = typeof BroadcastChannel === 'undefined'
       ? null
       : new BroadcastChannel('vinzons-monitoring-logs');
-    crossTabChannel?.addEventListener('message', scheduleRefresh);
+    const refreshFromOtherTab = () => scheduleRefresh(true);
+    crossTabChannel?.addEventListener('message', refreshFromOtherTab);
 
-    const refreshWhenOnline = () => scheduleRefresh();
+    const refreshWhenOnline = () => scheduleRefresh(true);
     const refreshWhenVisible = () => {
-      if (document.visibilityState === 'visible') scheduleRefresh();
+      if (document.visibilityState === 'visible') scheduleRefresh(true);
     };
     const refreshInterval = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && navigator.onLine) scheduleRefresh();
+      if (document.visibilityState === 'visible' && navigator.onLine) scheduleRefresh(true);
     }, 30000);
 
     window.addEventListener('online', refreshWhenOnline);
@@ -148,43 +264,130 @@ export function useMonitoringLogs(centersList = []) {
       window.removeEventListener('focus', refreshWhenOnline);
       window.removeEventListener('pageshow', refreshWhenOnline);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
-      crossTabChannel?.removeEventListener('message', scheduleRefresh);
+      crossTabChannel?.removeEventListener('message', refreshFromOtherTab);
       crossTabChannel?.close();
       supabase.removeChannel(channel);
     };
-  }, [fetchLogs]);
+  }, [fetchLogs, cacheKey, centerId, centerIdsKey, scopedCenterIds]);
 
-  return { logs, setLogs, loading, refresh: fetchLogs };
+  const setLogs = useCallback((nextLogs) => {
+    setLogState((previous) => {
+      const currentLogs = previous.cacheKey === cacheKey
+        ? previous.logs
+        : cachedLogsForKey?.logs || [];
+      return {
+        cacheKey,
+        logs: typeof nextLogs === 'function' ? nextLogs(currentLogs) : nextLogs,
+      };
+    });
+  }, [cacheKey, cachedLogsForKey]);
+  const refreshLogs = useCallback(() => fetchLogs(true), [fetchLogs]);
+  const scopedLogs = centerId
+    ? logs.filter((log) => log.centerId === centerId)
+    : scopedCenterIds
+      ? logs.filter((log) => scopedCenterIds.includes(log.centerId))
+      : logs;
+  return { logs: scopedLogs, setLogs, loading, refresh: refreshLogs };
 }
 
 /**
- * Insert a new 2-3 hour monitoring verification round into Supabase
+ * Insert a new 2-3 hour monitoring verification round into Supabase or local offline queue
  */
 export async function recordMonitoringLog(logData) {
-  const { data, error } = await supabase
-    .from('monitoring_logs')
-    .insert({
-      household_id: logData.householdId,
-      center_id: logData.centerId,
-      room_id: logData.roomId || null,
-      monitoring_interval: logData.monitoringInterval || 'Every 2-3 hours',
-      checked_by: logData.checkedBy || 'MSWDO Personnel',
-      household_status: logData.householdStatus || 'Present',
-      members_attendance: logData.membersAttendance || [],
-      total_members: Number(logData.totalMembers) || 1,
-      present_count: Number(logData.presentCount) || 0,
-      absent_count: Number(logData.absentCount) || 0,
-      late_count: Number(logData.lateCount) || 0,
-      remarks: logData.remarks || null,
-    })
-    .select()
-    .single();
+  const tempId = `temp-mon-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const localLog = {
+    id: tempId,
+    householdId: logData.householdId,
+    centerId: logData.centerId,
+    roomId: logData.roomId || null,
+    monitoringInterval: logData.monitoringInterval || 'Every 2-3 hours',
+    checkedBy: logData.checkedBy || 'MSWDO Personnel',
+    householdStatus: logData.householdStatus || 'Present',
+    membersAttendance: logData.membersAttendance || [],
+    totalMembers: Number(logData.totalMembers) || 1,
+    presentCount: Number(logData.presentCount) || 0,
+    absentCount: Number(logData.absentCount) || 0,
+    lateCount: Number(logData.lateCount) || 0,
+    remarks: logData.remarks || null,
+    createdAt: new Date().toISOString(),
+    isOffline: true,
+  };
 
-  if (error) throw error;
-  if (typeof BroadcastChannel !== 'undefined') {
-    const channel = new BroadcastChannel('vinzons-monitoring-logs');
-    channel.postMessage({ type: 'updated' });
-    channel.close();
+  // 1. Immediately store in Dexie for zero latency UI update
+  try {
+    await db.monitoring_logs.put({
+      id: tempId,
+      householdId: localLog.householdId,
+      centerId: localLog.centerId,
+      roomId: localLog.roomId,
+      createdAt: localLog.createdAt,
+      raw: localLog,
+    });
+  } catch (e) {
+    console.warn('Could not save local monitoring log to Dexie:', e);
   }
-  return data;
+
+  // 2. If offline, queue mutation
+  if (!isOnline()) {
+    await queuePendingMutation('LOG_MONITORING', 'monitoring_logs', { logData, tempId });
+    if (typeof BroadcastChannel !== 'undefined') {
+      const channel = new BroadcastChannel('vinzons-monitoring-logs');
+      channel.postMessage({ type: 'updated' });
+      channel.close();
+    }
+    return localLog;
+  }
+
+  // 3. Online with fallback
+  try {
+    const { data, error } = await supabase
+      .from('monitoring_logs')
+      .insert({
+        household_id: logData.householdId,
+        center_id: logData.centerId,
+        room_id: logData.roomId || null,
+        monitoring_interval: logData.monitoringInterval || 'Every 2-3 hours',
+        checked_by: logData.checkedBy || 'MSWDO Personnel',
+        household_status: logData.householdStatus || 'Present',
+        members_attendance: logData.membersAttendance || [],
+        total_members: Number(logData.totalMembers) || 1,
+        present_count: Number(logData.presentCount) || 0,
+        absent_count: Number(logData.absentCount) || 0,
+        late_count: Number(logData.lateCount) || 0,
+        remarks: logData.remarks || null,
+      })
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    // Replace temp record in Dexie with confirmed cloud record
+    try {
+      await db.monitoring_logs.delete(tempId);
+      await db.monitoring_logs.put({
+        id: data.id,
+        householdId: data.household_id,
+        centerId: data.center_id,
+        roomId: data.room_id,
+        createdAt: data.created_at,
+        raw: data,
+      });
+    } catch {}
+
+    if (typeof BroadcastChannel !== 'undefined') {
+      const channel = new BroadcastChannel('vinzons-monitoring-logs');
+      channel.postMessage({ type: 'updated' });
+      channel.close();
+    }
+    return data;
+  } catch (err) {
+    console.warn('Online monitoring log insert failed, falling back to offline queue:', err);
+    await queuePendingMutation('LOG_MONITORING', 'monitoring_logs', { logData, tempId });
+    if (typeof BroadcastChannel !== 'undefined') {
+      const channel = new BroadcastChannel('vinzons-monitoring-logs');
+      channel.postMessage({ type: 'updated' });
+      channel.close();
+    }
+    return localLog;
+  }
 }

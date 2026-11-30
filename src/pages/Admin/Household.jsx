@@ -1,8 +1,9 @@
-import { createElement, useState, useEffect, useMemo, useContext } from 'react';
+import { createElement, useState, useEffect, useMemo, useContext, useRef } from 'react';
 import {
   Plus, User, Edit, X, Trash2,
   AlertTriangle, Ticket, Printer, Building,
   CheckCircle2, Clock, Users, ChevronLeft, ChevronRight,
+  ChevronsLeft, ChevronsRight,
   ChevronDown, LogOut, FileSpreadsheet, Download,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
@@ -30,18 +31,29 @@ import {
 import { joinFullName, splitFullName } from '../../lib/householdNames.js';
 import {
   useHouseholds,
+  usePaginatedMasterlist,
   useEventRoomPlacements,
+  fetchHouseholdDetails,
   createHousehold,
   updateHousehold,
   issueHouseholdStub,
   decampHousehold,
   checkInHousehold,
+  searchHouseholdsFromDatabase,
+  deleteHousehold,
+  normalizeHousehold,
 } from '../../lib/householdService.js';
 import { useRooms } from '../../lib/roomService.js';
 import { EventContext } from '../../context/eventContext.js';
 import { importMasterlist } from '../../lib/masterlistImport.js';
 import AdminSearchInput from '../../components/AdminSearchInput.jsx';
 import HouseholdReviewModal from '../../components/HouseholdReviewModal.jsx';
+import { PrintStubModal } from '../../components/PrintStubModal.jsx';
+import {
+  buildStubsHtml,
+  openPrintWindow,
+  chunkArray,
+} from '../../lib/stubPrintService.js';
 
 const ADMIN_HOUSEHOLD_DRAFT_KEY = 'mswdo.admin.household-registration-draft';
 const REGISTRATION_YES_NO_FIELDS = [
@@ -49,6 +61,19 @@ const REGISTRATION_YES_NO_FIELDS = [
   ['hasReceivedGovernmentAssistance', 'Government assistance received?'],
   ['hasReceivedReliefAssistance', 'Received any relief assistance?'],
 ];
+
+function getPaginationItems(currentPage, totalPages) {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  if (currentPage <= 4) {
+    return [1, 2, 3, 4, 5, '...', totalPages];
+  }
+  if (currentPage >= totalPages - 3) {
+    return [1, '...', totalPages - 4, totalPages - 3, totalPages - 2, totalPages - 1, totalPages];
+  }
+  return [1, '...', currentPage - 1, currentPage, currentPage + 1, '...', totalPages];
+}
 
 function validateHouseholdRegistration(form) {
   const errors = {};
@@ -137,246 +162,43 @@ function genStubCode() {
 }
 
 function findDuplicateHolder(households, targetHHId, memberName) {
+  if (!memberName || !Array.isArray(households)) return null;
   return households.find(
     (h) =>
+      h &&
       h.id !== targetHHId &&
-      h.stubCode &&
-      (h.name === memberName || h.members.some((m) => m.name === memberName))
+      h.stubIssued &&
+      (h.name === memberName || (Array.isArray(h.members) && h.members.some((m) => (m?.name || m) === memberName)))
   );
 }
 
-function chunkArray(arr, size) {
-  const chunks = [];
-  for (let i = 0; i < arr.length; i += size) {
-    chunks.push(arr.slice(i, i + size));
-  }
-  return chunks;
-}
-
 /* ──────────────────────────────────────────────
-   Print ALL issued stubs (3x3 grid per page, 9 stubs)
+   Print ALL issued stubs (delegates to stubPrintService)
    ────────────────────────────────────────────── */
-function printAllStubs(issuedList) {
+function printAllStubs(issuedList, eventName = 'Relief Operation') {
   if (!issuedList || issuedList.length === 0) return;
-  const win = window.open('', '_blank');
-  if (!win) {
-    alert('Please allow popups to print stubs.');
-    return;
-  }
-
-  const chunks = chunkArray(issuedList, 9);
-
-  const pagesHtml = chunks.map((chunk) => {
-    const cardsHtml = chunk.map((h) => {
-      const qrEl = document.getElementById(`admin-print-qr-${h.id}`);
-      const qrSvg = qrEl ? qrEl.outerHTML : '';
-      return `
-        <div class="stub-card">
-          <div class="stub-header">
-            <div class="stub-title">Relief Goods Stub</div>
-            <div class="stub-sub">Vinzons Municipal Social Welfare</div>
-          </div>
-          <div class="stub-code">${h.stubCode}</div>
-          <div class="stub-qr">${qrSvg}</div>
-          <div class="stub-footer">
-            <span class="stub-head-label">Household Head</span>
-            <span class="stub-head-name">${h.name}</span>
-          </div>
-        </div>
-      `;
-    }).join('');
-
-    return `
-      <div class="print-page">
-        <div class="grid-3x3">
-          ${cardsHtml}
-        </div>
-      </div>
-    `;
-  }).join('');
-
-  win.document.write(`
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <title>Relief Goods Stubs (3x3)</title>
-      <meta charset="utf-8" />
-      <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        @page {
-          size: A4 portrait;
-          margin: 6mm;
-        }
-        body {
-          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
-          background: #f8fafc;
-          color: #0f172a;
-          -webkit-print-color-adjust: exact;
-          print-color-adjust: exact;
-        }
-        .print-page {
-          width: 198mm;
-          height: 284mm;
-          margin: 0 auto 10mm;
-          background: #fff;
-          padding: 3mm;
-          box-sizing: border-box;
-          page-break-after: always;
-          break-after: page;
-        }
-        .print-page:last-child {
-          margin-bottom: 0;
-          page-break-after: auto;
-          break-after: auto;
-        }
-        .grid-3x3 {
-          display: grid;
-          grid-template-columns: repeat(3, 1fr);
-          grid-template-rows: repeat(3, 1fr);
-          gap: 3.5mm;
-          width: 100%;
-          height: 100%;
-        }
-        .stub-card {
-          border: 1.5px dashed #94a3b8;
-          border-radius: 8px;
-          padding: 8px 6px;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: space-between;
-          text-align: center;
-          background: #fff;
-          overflow: hidden;
-        }
-        .stub-title {
-          font-size: 10px;
-          font-weight: 800;
-          text-transform: uppercase;
-          color: #0f172a;
-          letter-spacing: 0.3px;
-          line-height: 1.1;
-        }
-        .stub-sub {
-          font-size: 7.5px;
-          color: #64748b;
-          margin-top: 1px;
-          line-height: 1.1;
-        }
-        .stub-code {
-          font-size: 13px;
-          font-weight: 900;
-          letter-spacing: 1.5px;
-          color: #6b21a8;
-          margin: 2px 0;
-        }
-        .stub-qr {
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          margin: 2px 0;
-        }
-        .stub-qr svg {
-          width: 78px !important;
-          height: 78px !important;
-          display: block;
-        }
-        .stub-footer {
-          width: 100%;
-          border-top: 1px solid #e2e8f0;
-          padding-top: 3px;
-        }
-        .stub-head-label {
-          display: block;
-          font-size: 7.5px;
-          color: #64748b;
-          text-transform: uppercase;
-          letter-spacing: 0.2px;
-        }
-        .stub-head-name {
-          display: block;
-          font-size: 10.5px;
-          font-weight: 800;
-          color: #0f172a;
-          margin-top: 1px;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-        @media print {
-          body {
-            background: #fff;
-            padding: 0;
-          }
-          .print-page {
-            width: 100%;
-            height: 100%;
-            margin: 0;
-            padding: 0;
-            page-break-after: always;
-            break-after: page;
-          }
-          .print-page:last-child {
-            page-break-after: auto;
-            break-after: auto;
-          }
-        }
-      </style>
-    </head>
-    <body>
-      ${pagesHtml}
-      <script>
-        window.onload = function() {
-          setTimeout(function() {
-            window.print();
-          }, 250);
-        };
-      </script>
-    </body>
-    </html>
-  `);
-  win.document.close();
+  const html = buildStubsHtml({
+    eventName,
+    households: issuedList,
+    isSingle: false,
+    autoPrint: true,
+  });
+  openPrintWindow(html);
 }
 
-/* Print single stub */
-function printStub(household) {
-  const win = window.open('', '_blank');
-  if (!win) {
-    alert('Please allow popups to print stubs.');
-    return;
-  }
-  const qrEl = document.getElementById(`admin-print-qr-${household.id}`);
-  const qrSvg = qrEl ? qrEl.outerHTML : '';
-  win.document.write(`
-    <!DOCTYPE html>
-    <html><head><title>Stub – ${household.stubCode}</title>
-    <meta charset="utf-8" />
-    <style>
-      body{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;padding:32px;max-width:320px;margin:auto;text-align:center}
-      .card{border:1.5px dashed #94a3b8;border-radius:12px;padding:18px 14px;display:flex;flex-direction:column;align-items:center}
-      h2{font-size:1.15rem;font-weight:800;margin:0 0 2px;text-transform:uppercase}
-      .sub{color:#64748b;font-size:.8rem;margin-bottom:10px}
-      .code{font-size:1.5rem;font-weight:900;letter-spacing:2px;color:#6b21a8;margin:6px 0}
-      .qr{margin:8px auto}
-      .qr svg{width:120px!important;height:120px!important;display:block;margin:auto}
-      .head-box{width:100%;border-top:1px solid #e2e8f0;padding-top:8px;margin-top:8px}
-      .head-label{font-size:.72rem;color:#64748b;text-transform:uppercase}
-      .head-name{font-size:1.05rem;font-weight:800;color:#0f172a;margin-top:2px}
-    </style></head><body>
-    <div class="card">
-      <h2>Relief Goods Stub</h2>
-      <p class="sub">Vinzons Municipal Social Welfare</p>
-      <p class="code">${household.stubCode}</p>
-      <div class="qr">${qrSvg}</div>
-      <div class="head-box">
-        <div class="head-label">Household Head</div>
-        <div class="head-name">${household.name}</div>
-      </div>
-    </div>
-    <script>window.onload=()=>setTimeout(()=>window.print(), 200);</script>
-    </body></html>
-  `);
-  win.document.close();
+/* Print single stub (delegates to stubPrintService with full header & QR) */
+function printStub(household, eventName = 'Relief Operation') {
+  if (!household) return;
+  const html = buildStubsHtml({
+    eventName,
+    centerName: household.centerName || household.center || 'Unassigned Center',
+    barangay: household.barangay || 'Unassigned',
+    purok: household.purok || 'Unassigned',
+    households: [household],
+    isSingle: true,
+    autoPrint: true,
+  });
+  openPrintWindow(html);
 }
 
 /* ──────────────────────────────────────────────
@@ -502,10 +324,10 @@ function StubIssuanceModal({ household, households, onIssue, onDecamp, readOnly 
           <div className="vin-admin-issued-block">
             <div>
               <span style={{ fontSize: '0.75rem', fontWeight: 800, color: alreadyIssued ? '#6b21a8' : '#92400e', textTransform: 'uppercase' }}>
-                {alreadyIssued ? 'ACTIVE CLAIM STUB CODE' : 'HOUSEHOLD QR CODE (NOT YET ISSUED)'}
+                {alreadyIssued ? 'ACTIVE CLAIM STUB CODE' : 'OFFICIAL HOUSEHOLD CODE (CLAIM STUB NOT YET ISSUED)'}
               </span>
               <div className="vin-admin-issued-code" style={{ color: alreadyIssued ? '#6b21a8' : '#b45309' }}>
-                {household.stubCode}
+                {household.stubCode || household.householdCode || `HH-${household.id}`}
               </div>
             </div>
 
@@ -516,7 +338,8 @@ function StubIssuanceModal({ household, households, onIssue, onDecamp, readOnly 
               border: `1px solid ${alreadyIssued ? '#ddd6fe' : '#fde68a'}`,
             }}>
               <QRCodeSVG
-                value={household.stubCode}
+                id={`admin-modal-qr-${household.id}`}
+                value={household.stubCode || household.householdCode || String(household.id)}
                 size={140}
                 level="M"
                 bgColor="#ffffff"
@@ -613,7 +436,9 @@ export default function Household() {
     setHouseholds,
     refresh: refreshHouseholds,
     error: householdFetchError,
-  } = useHouseholds(centers);
+    totalCount: dbTotalCount,
+    isLoadingMore,
+  } = useHouseholds(centers, { fetchAll: true });
   const { rooms: databaseRooms } = useRooms(centers);
   const { selectedEvent, isReadOnly } = useContext(EventContext);
   const { placements, refresh: refreshPlacements } = useEventRoomPlacements(selectedEvent?.id);
@@ -626,7 +451,27 @@ export default function Household() {
   const [search, setSearch] = useState('');
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
-  const pageSize = 8;
+  const [pageSize, setPageSize] = useState(25);
+  const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
+  const [printModalInitialHh, setPrintModalInitialHh] = useState(null);
+
+  // Fast server-paginated masterlist hook (fetches only 25 items on-demand)
+  const {
+    data: masterlistPageData,
+    totalCount: masterlistTotalCount,
+    loading: masterlistLoading,
+    error: masterlistFetchError,
+    refresh: refreshMasterlist,
+  } = usePaginatedMasterlist({
+    page: currentPage,
+    pageSize,
+    search,
+    centerId: filterCenter === 'All Centers' ? '' : filterCenter,
+    roomId: filterRoom === 'All Rooms' ? '' : filterRoom,
+    stubStatus: filterStub,
+    centersList: centers,
+    enabled: activeTab === 'masterlist',
+  });
 
   const [selectedHousehold, setSelectedHousehold] = useState(null);
   const displayedSelectedHousehold = selectedHousehold
@@ -648,6 +493,11 @@ export default function Household() {
   const [draftRestored, setDraftRestored] = useState(false);
   const [draftStorageError, setDraftStorageError] = useState(false);
   const [isSavingHousehold, setIsSavingHousehold] = useState(false);
+
+  // Delete confirmation state
+  const [deleteTarget, setDeleteTarget] = useState(null);   // household object to delete
+  const [isDeletingHousehold, setIsDeletingHousehold] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   /* ── Form picker for vulnerabilities ── */
   const [showFormCategoryPicker, setShowFormCategoryPicker] = useState(null); // null | { target: 'head' } | { target: 'member', index: number }
@@ -735,7 +585,9 @@ export default function Household() {
   const eventHouseholds = useMemo(() => {
     const placedHouseholds = currentEventPlacements
       .map((placement) => {
-        const household = households.find((item) => item.id === placement.household_id);
+        const household = placement.household
+          ? normalizeHousehold(placement.household, centers)
+          : households.find((item) => item.id === placement.household_id);
         if (!household) return null;
         const center = centers.find((item) => item.id === placement.center_id);
         const room = databaseRooms.find((item) => item.id === placement.room_id);
@@ -793,10 +645,15 @@ export default function Household() {
 
   const neededSlots = useMemo(() => {
     if (!checkInTarget) return 1;
-    return (
-      checkInTarget.familyCount ||
-      (checkInTarget.members?.length ? checkInTarget.members.length + 1 : 1)
+    if (checkInTarget.familyCount) return checkInTarget.familyCount;
+    const members = Array.isArray(checkInTarget.members) ? checkInTarget.members : [];
+    const headName = (checkInTarget.name || '').trim().toLowerCase();
+    const hasHead = members.some((m) =>
+      m.isHead ||
+      (m.relationship && String(m.relationship).trim().toLowerCase() === 'head') ||
+      (m.name && m.name.trim().toLowerCase() === headName)
     );
+    return hasHead ? Math.max(1, members.length) : (members.length > 0 ? 1 + members.length : 1);
   }, [checkInTarget]);
 
   const availableRoomsForCheckIn = useMemo(() => {
@@ -856,47 +713,66 @@ export default function Household() {
   }, [selectedCenterObj, databaseRooms, currentEventPlacements, households]);
 
   /* ── Filter logic ── */
-  const sourceHouseholds = activeTab === 'active'
-    ? (isReadOnly ? eventHouseholds : activeEventHouseholds)
-    : households;
-  const filtered = sourceHouseholds.filter((h) => {
-    const query = search.trim().toLowerCase();
-    const matchSearch = !query || [
-      h.name,
-      h.householdCode,
-      h.code,
-      h.id,
-      h.barangay,
-      h.purok,
-      h.center,
-      h.room,
-      ...(h.members || []).map((member) => member.name),
-    ].some((value) => String(value || '').toLowerCase().includes(query));
-    const matchStub =
-      filterStub === 'All' ||
-      (filterStub === 'Issued' && h.stubIssued) ||
-      (filterStub === 'Not Issued' && !h.stubIssued);
-    const matchCenter =
-      filterCenter === 'All Centers' ||
-      h.center === filterCenter ||
-      isCenterMatch(h.center, filterCenter, centers);
-    const matchRoom =
-      filterRoom === 'All Rooms' ||
-      h.room === filterRoom ||
-      (h.room && h.room.toLowerCase().includes(filterRoom.toLowerCase())) ||
-      (filterRoom.startsWith('Room') && h.room && h.room.includes(filterRoom.replace('Room', '').trim()));
-    return matchSearch && matchStub && matchCenter && matchRoom;
-  });
-
-  const totalCount = households.length;
   const activeEvacueesCount = activeEventHouseholds.length;
   const issuedCount = activeEventHouseholds.filter((h) => h.stubIssued).length;
   const pendingCount = Math.max(0, activeEvacueesCount - issuedCount);
-  const filteredIssued = filtered.filter((h) => h.stubIssued && h.evacueeStatus !== 'Decamped');
 
-  const totalPages = Math.ceil(filtered.length / pageSize) || 1;
+  // Active tab filtering (runs in-memory over ~0-200 records, instant < 1ms)
+  const filteredActive = useMemo(() => {
+    const list = isReadOnly ? eventHouseholds : activeEventHouseholds;
+    const query = search.trim().toLowerCase();
+    return list.filter((h) => {
+      const matchSearch = !query || [
+        h.name,
+        h.householdCode,
+        h.code,
+        h.id,
+        h.barangay,
+        h.purok,
+        h.center,
+        h.room,
+        h.stubCode,
+        ...(h.members || []).map((member) => member.name),
+      ].some((value) => String(value || '').toLowerCase().includes(query));
+      const matchStub =
+        filterStub === 'All' ||
+        (filterStub === 'Issued' && h.stubIssued) ||
+        (filterStub === 'Not Issued' && !h.stubIssued);
+      const matchCenter =
+        filterCenter === 'All Centers' ||
+        h.center === filterCenter ||
+        isCenterMatch(h.center, filterCenter, centers);
+      const matchRoom =
+        filterRoom === 'All Rooms' ||
+        h.room === filterRoom ||
+        (h.room && h.room.toLowerCase().includes(filterRoom.toLowerCase())) ||
+        (filterRoom.startsWith('Room') && h.room && h.room.includes(filterRoom.replace('Room', '').trim()));
+      return matchSearch && matchStub && matchCenter && matchRoom;
+    }).sort((a, b) => (a.name || '').localeCompare(
+      b.name || '',
+      undefined,
+      { sensitivity: 'base', numeric: true }
+    ));
+  }, [isReadOnly, eventHouseholds, activeEventHouseholds, search, filterStub, filterCenter, filterRoom, centers]);
+
+  // Masterlist uses server-side pagination; Active tab uses client-side slicing of placed records
+  const totalCount = activeTab === 'active'
+    ? filteredActive.length
+    : (masterlistTotalCount || dbTotalCount || households.length);
+
+  const totalPages = activeTab === 'active'
+    ? (Math.ceil(filteredActive.length / pageSize) || 1)
+    : (Math.ceil(totalCount / pageSize) || 1);
+
   const startIndex = (currentPage - 1) * pageSize;
-  const paginatedHouseholds = filtered.slice(startIndex, startIndex + pageSize);
+
+  const paginatedHouseholds = activeTab === 'active'
+    ? filteredActive.slice(startIndex, startIndex + pageSize)
+    : masterlistPageData;
+
+  const filteredIssued = activeTab === 'active'
+    ? filteredActive.filter((h) => h.stubIssued && h.evacueeStatus !== 'Decamped')
+    : [];
 
   /* ── Issue stub ── */
   const issueStub = async (hhId) => {
@@ -922,6 +798,23 @@ export default function Household() {
       await Promise.all([refreshHouseholds(), refreshPlacements()]);
     } catch (err) {
       setActionError(`Could not decamp household: ${err.message || 'Unknown error'}`);
+    }
+  };
+
+  /* ── Delete household (with confirmation modal) ── */
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setIsDeletingHousehold(true);
+    setDeleteError('');
+    try {
+      await deleteHousehold(deleteTarget.id);
+      setDeleteTarget(null);
+      setSelectedHousehold(null);
+      await Promise.all([refreshHouseholds(), refreshPlacements()]);
+    } catch (err) {
+      setDeleteError(err.message || 'Could not delete household.');
+    } finally {
+      setIsDeletingHousehold(false);
     }
   };
 
@@ -959,6 +852,7 @@ export default function Household() {
         roomId: roomId || undefined,
         roomName: roomName,
         eventId: selectedEvent.id,
+        stubCode: checkInTarget.stubCode,
       });
       setCheckInTarget(null);
       await Promise.all([refreshHouseholds(), refreshPlacements()]);
@@ -1161,8 +1055,7 @@ export default function Household() {
     setModalMode('register');
   };
 
-  const openEdit = (item, e) => {
-    e.stopPropagation();
+  const populateFormWithHousehold = (item) => {
     setShowHouseholdReview(false);
     setDraftRestored(false);
     setValidationErrors({});
@@ -1179,8 +1072,8 @@ export default function Household() {
       barangay: item.barangay === 'Unassigned' ? '' : item.barangay,
       purok: item.purok === 'Unassigned' ? '' : item.purok,
       headOccupation: item.headOccupation || '',
-      center: 'Unassigned Center',
-      room: 'Unassigned',
+      center: item.center || 'Unassigned Center',
+      room: item.room || 'Unassigned',
       vulnerabilities: Array.isArray(item.vulnerabilities) ? item.vulnerabilities : [],
       members: (item.members || []).map((member) => ({
         ...member,
@@ -1197,7 +1090,20 @@ export default function Household() {
       floodDepthLevel: item.floodDepthLevel || '',
       characteristicsRemarks: item.characteristicsRemarks || '',
     });
+  };
+
+  const openEdit = async (item, e) => {
+    if (e?.stopPropagation) e.stopPropagation();
+    populateFormWithHousehold(item);
     setModalMode('edit');
+    try {
+      const full = await fetchHouseholdDetails(item.id, centers);
+      if (full) {
+        populateFormWithHousehold(full);
+      }
+    } catch (err) {
+      console.warn('Could not load extra household details:', err);
+    }
   };
 
   const setHeadNamePart = (field, value) => {
@@ -1412,26 +1318,15 @@ export default function Household() {
             }}
             disabled={households.length === 0 && activeEventHouseholds.length === 0}
           >
-            <Download size={18} />
+            <Download size={16} />
             <span>Export List</span>
           </button>
-          <label className="vin-admin-btn-register" style={{ cursor: isImporting ? 'wait' : 'pointer' }}>
-            <FileSpreadsheet size={18} />
-            <span>{isImporting ? 'Importing…' : 'Import Excel Masterlist'}</span>
-            <input
-              type="file"
-              accept=".xlsx,.xls,.csv"
-              onChange={handleImportFile}
-              disabled={isImporting}
-              style={{ display: 'none' }}
-            />
-          </label>
           <button
             type="button"
             className="vin-admin-btn-register"
             onClick={openRegister}
           >
-            <Plus size={18} />
+            <Plus size={16} />
             <span>Register Household</span>
           </button>
         </div>
@@ -1450,8 +1345,8 @@ export default function Household() {
         <ChoiceSelectSheet
           selected=""
           options={[
-            `Active evacuees (${activeEventHouseholds.length})`,
-            `Masterlist (${households.length})`,
+            `Active evacuees (${activeEventHouseholds.length.toLocaleString()})`,
+            `Masterlist (${(dbTotalCount || households.length).toLocaleString()})`,
           ]}
           title="Choose a list to export"
           onSelect={(choice) => exportHouseholdList(
@@ -1462,24 +1357,18 @@ export default function Household() {
         />
       )}
 
-      {/* ── Active Operation & View Tabs ── */}
+      {/* ── View Tabs ── */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: '#f5f3ff', border: '1px solid #ddd6fe', padding: '6px 14px', borderRadius: 20 }}>
-          <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: isReadOnly ? '#94a3b8' : '#16a34a' }} />
-          <span style={{ fontSize: '0.84rem', fontWeight: 700, color: '#6b21a8' }}>
-            {isReadOnly ? 'Historical Operation: ' : 'Active Operation: '}
-            {selectedEvent?.event_name || 'No operation selected'}
-          </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          {isReadOnly && (
+            <span role="status" style={{ color: '#92400e', fontSize: '.82rem', fontWeight: 700 }}>
+              Event data is read-only. Masterlist profiles remain editable.
+            </span>
+          )}
+          {importMessage && <span role="status" style={{ color: '#15803d', fontSize: '.82rem', fontWeight: 700 }}>{importMessage}</span>}
+          {importError && <span role="alert" style={{ color: '#b91c1c', fontSize: '.82rem', fontWeight: 700 }}>{importError}</span>}
+          {actionError && <span role="alert" style={{ color: '#b91c1c', fontSize: '.82rem', fontWeight: 700 }}>{actionError}</span>}
         </div>
-        {isReadOnly && (
-          <span role="status" style={{ color: '#92400e', fontSize: '.82rem', fontWeight: 700 }}>
-            Event data is read-only. Masterlist profiles remain editable.
-          </span>
-        )}
-        {importMessage && <span role="status" style={{ color: '#15803d', fontSize: '.82rem', fontWeight: 700 }}>{importMessage}</span>}
-        {importError && <span role="alert" style={{ color: '#b91c1c', fontSize: '.82rem', fontWeight: 700 }}>{importError}</span>}
-        {actionError && <span role="alert" style={{ color: '#b91c1c', fontSize: '.82rem', fontWeight: 700 }}>{actionError}</span>}
-
         <div style={{ display: 'inline-flex', background: '#f1f5f9', padding: 4, borderRadius: 10, gap: 4 }}>
           <button
             type="button"
@@ -1515,7 +1404,7 @@ export default function Household() {
               transition: 'all 0.15s ease',
             }}
           >
-            Masterlist Registry ({totalCount})
+            Masterlist Registry ({dbTotalCount.toLocaleString()})
           </button>
         </div>
       </div>
@@ -1525,7 +1414,7 @@ export default function Household() {
         <div className="vin-admin-hh-stat-card">
           <div className="vin-admin-hh-stat-info">
             <span className="vin-admin-hh-stat-label">Total Households</span>
-            <span className="vin-admin-hh-stat-value">{totalCount}</span>
+            <span className="vin-admin-hh-stat-value">{totalCount.toLocaleString()}</span>
           </div>
           <div className="vin-admin-hh-stat-icon total">
             <Users size={22} />
@@ -1535,7 +1424,7 @@ export default function Household() {
         <div className="vin-admin-hh-stat-card">
           <div className="vin-admin-hh-stat-info">
             <span className="vin-admin-hh-stat-label">Stubs Issued</span>
-            <span className="vin-admin-hh-stat-value" style={{ color: '#6b21a8' }}>{issuedCount}</span>
+            <span className="vin-admin-hh-stat-value" style={{ color: '#6b21a8' }}>{issuedCount.toLocaleString()}</span>
           </div>
           <div className="vin-admin-hh-stat-icon issued">
             <CheckCircle2 size={22} />
@@ -1545,7 +1434,7 @@ export default function Household() {
         <div className="vin-admin-hh-stat-card">
           <div className="vin-admin-hh-stat-info">
             <span className="vin-admin-hh-stat-label">Pending Stubs</span>
-            <span className="vin-admin-hh-stat-value" style={{ color: '#dc2626' }}>{pendingCount}</span>
+            <span className="vin-admin-hh-stat-value" style={{ color: '#dc2626' }}>{pendingCount.toLocaleString()}</span>
           </div>
           <div className="vin-admin-hh-stat-icon pending">
             <Clock size={22} />
@@ -1564,6 +1453,11 @@ export default function Household() {
               setCurrentPage(1);
             }}
           />
+          {activeTab === 'masterlist' && masterlistLoading && (
+            <span style={{ fontSize: '0.8rem', color: '#7c3aed', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', background: '#f5f3ff', borderRadius: 6, border: '1px solid #ddd6fe' }}>
+              <Clock size={13} className="animate-spin" /> Searching full database...
+            </span>
+          )}
           <AdminFilterBar
             hasActiveFilters={filterStub !== 'All' || filterCenter !== 'All Centers' || filterRoom !== 'All Rooms'}
             onOpenFilters={() => setShowFilterModal(true)}
@@ -1597,16 +1491,6 @@ export default function Household() {
               },
             ]}
           >
-            {/* Print All Button */}
-            <button
-              type="button"
-              className="vin-admin-print-all-btn"
-              onClick={() => printAllStubs(filteredIssued)}
-              disabled={filteredIssued.length === 0}
-            >
-              <Printer size={16} />
-              <span>Print All ({filteredIssued.length})</span>
-            </button>
           </AdminFilterBar>
         </div>
 
@@ -1622,7 +1506,7 @@ export default function Household() {
           </div>
 
           <span>
-            Showing <strong>{filtered.length}</strong> of <strong>{totalCount}</strong> households
+            Showing <strong>{totalCount.toLocaleString()}</strong> households
           </span>
         </div>
       </div>
@@ -1649,11 +1533,17 @@ export default function Household() {
                   <th>VULNERABILITIES</th>
                 </>
               )}
-              <th style={{ textAlign: 'right' }}>ACTION</th>
+              <th style={{ textAlign: 'center', minWidth: '180px' }}>ACTION</th>
             </tr>
           </thead>
           <tbody>
-            {paginatedHouseholds.length === 0 ? (
+            {activeTab === 'masterlist' && masterlistLoading ? (
+              <tr>
+                <td colSpan={6} style={{ textAlign: 'center', padding: '36px', color: '#6b21a8', fontWeight: 600 }}>
+                  Loading households from registry...
+                </td>
+              </tr>
+            ) : paginatedHouseholds.length === 0 ? (
               <tr>
                 <td colSpan={activeTab === 'active' ? 7 : 6} style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>
                   {activeTab === 'active' && !isReadOnly && eventHouseholds.length === 0
@@ -1705,56 +1595,60 @@ export default function Household() {
                       <td>{item.vulnerabilities?.length ? item.vulnerabilities.join(', ') : 'None recorded'}</td>
                     </>
                   )}
-                  <td style={{ textAlign: 'right' }}>
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, justifyContent: 'flex-end' }}>
-                      {activeTab === 'active' ? (
-                        <>
+                  <td className="vin-hh-action-cell">
+                    <div className="vin-hh-action-group">
+                      {/* ── PRIMARY: Check-In / Check-Out ── */}
+                      {activeTab === 'masterlist' && !isReadOnly && (
+                        householdAlreadyPlaced.has(item.id) ? (
+                          /* Checked-In → show Check-Out (decamp) */
                           <button
                             type="button"
-                            className={`vin-admin-tile-action-btn ${
-                              item.stubIssued ? 'vin-admin-tile-action-btn--view' : 'vin-admin-tile-action-btn--issue'
-                            }`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedHousehold(item);
-                            }}
+                            className="vin-hh-btn vin-hh-btn--checkout"
+                            onClick={(e) => { e.stopPropagation(); handleDecamp(item.id); }}
                           >
-                            {item.stubIssued ? 'View QR' : 'Issue Stub'} →
+                            <LogOut size={18} /> Check-Out
                           </button>
-                          {!isReadOnly && item.evacueeStatus !== 'Decamped' && (
-                            <button
-                              type="button"
-                              className="vin-btn-cancel"
-                              style={{ padding: '7px 10px', fontSize: '.76rem' }}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleDecamp(item.id);
-                              }}
-                            >
-                              Decamp
-                            </button>
-                          )}
-                        </>
-                      ) : (
-                        !isReadOnly && (
+                        ) : (
+                          /* Not checked in → Check-In */
                           <button
                             type="button"
-                            className="vin-admin-tile-action-btn vin-admin-tile-action-btn--issue"
-                            disabled={householdAlreadyPlaced.has(item.id)}
+                            className="vin-hh-btn vin-hh-btn--checkin"
                             onClick={(e) => openCheckIn(item, e)}
                           >
-                            {householdAlreadyPlaced.has(item.id) ? 'Checked In' : 'Check-In / Assign Room'} →
+                            <CheckCircle2 size={18} /> Check-In
                           </button>
                         )
                       )}
+
+                      {activeTab === 'active' && !isReadOnly && item.evacueeStatus !== 'Decamped' && (
+                        <button
+                          type="button"
+                          className="vin-hh-btn vin-hh-btn--checkout"
+                          onClick={(e) => { e.stopPropagation(); handleDecamp(item.id); }}
+                        >
+                          <LogOut size={18} /> Check-Out
+                        </button>
+                      )}
+
+                      {/* ── SECONDARY: View ── */}
                       <button
                         type="button"
-                        className="vin-admin-tile-edit-btn"
-                        onClick={(e) => openEdit(item, e)}
-                        title={`Edit ${item.name}`}
+                        className="vin-hh-btn vin-hh-btn--view"
+                        onClick={(e) => { e.stopPropagation(); openEdit(item, e); }}
                       >
-                        <Edit size={14} />
+                        <Edit size={18} /> View
                       </button>
+
+                      {/* ── DANGER: Delete — hidden while actively checked-in ── */}
+                      {!(activeTab === 'active' && item.evacueeStatus === 'Active') && (
+                        <button
+                          type="button"
+                          className="vin-hh-btn vin-hh-btn--delete"
+                          onClick={(e) => { e.stopPropagation(); setDeleteTarget(item); setDeleteError(''); }}
+                        >
+                          <Trash2 size={18} /> Delete
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -1765,46 +1659,100 @@ export default function Household() {
       </div>
 
       {/* ── Pagination Controls ── */}
-      {filtered.length > 0 && (
-        <div className="vin-admin-pagination">
-          <span className="vin-pagination-info">
-            Showing <strong>{startIndex + 1}</strong>–<strong>{Math.min(startIndex + pageSize, filtered.length)}</strong> of <strong>{filtered.length}</strong> households
-          </span>
+      {totalCount > 0 && (
+        <div className="vin-admin-pagination" style={{ flexWrap: 'wrap', gap: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+            <span className="vin-pagination-info">
+              Showing <strong>{(startIndex + 1).toLocaleString()}</strong>–<strong>{Math.min(startIndex + pageSize, totalCount).toLocaleString()}</strong> of <strong>{totalCount.toLocaleString()}</strong> households
+            </span>
 
-          <div className="vin-pagination-btns">
+            <div className="vin-page-size-selector">
+              <span>Rows:</span>
+              <select
+                className="vin-page-size-select"
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  setCurrentPage(1);
+                }}
+              >
+                <option value={10}>10</option>
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+                <option value={100}>100</option>
+                <option value={150}>150</option>
+                <option value={200}>200</option>
+                <option value={250}>250</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="vin-pagination-btns" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
             <button
               type="button"
-              className="vin-page-nav-btn"
+              className="vin-page-nav-icon-btn"
+              disabled={currentPage === 1}
+              onClick={() => setCurrentPage(1)}
+              title="First Page"
+              aria-label="First page"
+            >
+              <ChevronsLeft size={16} />
+            </button>
+
+            <button
+              type="button"
+              className="vin-page-nav-icon-btn"
               disabled={currentPage === 1}
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              title="Previous Page"
               aria-label="Previous page"
             >
               <ChevronLeft size={16} />
-              <span>Previous</span>
             </button>
 
             <div className="vin-page-numbers">
-              {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
-                <button
-                  key={pageNum}
-                  type="button"
-                  className={`vin-page-num-btn ${pageNum === currentPage ? 'active' : ''}`}
-                  onClick={() => setCurrentPage(pageNum)}
-                >
-                  {pageNum}
-                </button>
-              ))}
+              {getPaginationItems(currentPage, totalPages).map((item, idx) => {
+                if (item === '...') {
+                  return (
+                    <span key={`dots-${idx}`} className="vin-page-ellipsis">
+                      …
+                    </span>
+                  );
+                }
+                const pageNum = Number(item);
+                return (
+                  <button
+                    key={pageNum}
+                    type="button"
+                    className={`vin-page-num-btn ${pageNum === currentPage ? 'active' : ''}`}
+                    onClick={() => setCurrentPage(pageNum)}
+                  >
+                    {pageNum}
+                  </button>
+                );
+              })}
             </div>
 
             <button
               type="button"
-              className="vin-page-nav-btn"
+              className="vin-page-nav-icon-btn"
               disabled={currentPage === totalPages}
               onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              title="Next Page"
               aria-label="Next page"
             >
-              <span>Next</span>
               <ChevronRight size={16} />
+            </button>
+
+            <button
+              type="button"
+              className="vin-page-nav-icon-btn"
+              disabled={currentPage === totalPages}
+              onClick={() => setCurrentPage(totalPages)}
+              title="Last Page"
+              aria-label="Last page"
+            >
+              <ChevronsRight size={16} />
             </button>
           </div>
         </div>
@@ -2739,7 +2687,7 @@ export default function Household() {
         centerValue={filterCenter}
         roomValue={filterRoom}
         centersList={centers}
-        resultCount={filtered.length}
+        resultCount={totalCount}
         onApply={({ status, center, room }) => {
           setFilterStub(status);
           setFilterCenter(center);
@@ -2875,25 +2823,54 @@ export default function Household() {
         />
       )}
 
-      {/* ── HIDDEN QR SVGS FOR PRINTING ── */}
-      <div
-        style={{ position: 'fixed', left: '-9999px', top: '-9999px', pointerEvents: 'none', opacity: 0 }}
-        aria-hidden="true"
-      >
-        {households
-          .filter((h) => h.stubCode)
-          .map((h) => (
-            <QRCodeSVG
-              key={h.id}
-              id={`admin-print-qr-${h.id}`}
-              value={h.stubCode}
-              size={120}
-              level="M"
-              bgColor="#ffffff"
-              fgColor="#000000"
-            />
-          ))}
-      </div>
+      {/* ── PRINT RELIEF STUBS MODAL (Center, Barangay, Purok, Single/Batch, PDF) ── */}
+      <PrintStubModal
+        isOpen={isPrintModalOpen}
+        onClose={() => {
+          setIsPrintModalOpen(false);
+          setPrintModalInitialHh(null);
+        }}
+        selectedEvent={selectedEvent}
+        centers={centers}
+        initialCenter={filterCenter !== 'All Centers' ? filterCenter : 'All Centers'}
+        initialHousehold={printModalInitialHh}
+      />
+
+      {/* ── Delete Confirmation Modal ── */}
+      {deleteTarget && (
+        <div className="vin-admin-modal-overlay" onClick={() => { setDeleteTarget(null); setDeleteError(''); }}>
+          <div className="vin-delete-confirm-card" onClick={(e) => e.stopPropagation()}>
+            <div className="vin-delete-confirm-icon">
+              <Trash2 size={28} color="#dc2626" />
+            </div>
+            <h2 className="vin-delete-confirm-title">Delete this household?</h2>
+            <p className="vin-delete-confirm-msg">
+              <strong>{deleteTarget.name}</strong> and all their records will be permanently removed. This cannot be undone.
+            </p>
+            {deleteError && (
+              <p style={{ color: '#dc2626', fontSize: '0.84rem', fontWeight: 600, margin: '0 0 8px' }}>{deleteError}</p>
+            )}
+            <div className="vin-delete-confirm-actions">
+              <button
+                type="button"
+                className="vin-delete-btn-cancel"
+                disabled={isDeletingHousehold}
+                onClick={() => { setDeleteTarget(null); setDeleteError(''); }}
+              >
+                No, Keep It
+              </button>
+              <button
+                type="button"
+                className="vin-delete-btn-confirm"
+                disabled={isDeletingHousehold}
+                onClick={confirmDelete}
+              >
+                {isDeletingHousehold ? 'Deleting…' : 'Yes, Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
