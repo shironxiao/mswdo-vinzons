@@ -489,6 +489,81 @@
   overflow-y: auto;
 }
 
+.vin-bga-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+.vin-bga-pagination-info {
+  color: #475569;
+  font-size: 0.84rem;
+}
+
+.vin-bga-pagination-info strong {
+  color: #0f172a;
+  font-weight: 700;
+}
+
+.vin-bga-pagination-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vin-bga-pagination-controls button {
+  display: inline-flex;
+  min-width: 36px;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  border: 1px solid #d2ddd6;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #334155;
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.vin-bga-pagination-controls button:hover:not(:disabled):not(.active) {
+  border-color: #a78bfa;
+  background: #f5f3ff;
+}
+
+.vin-bga-pagination-controls button.active {
+  border-color: #6b21a8;
+  background: #6b21a8;
+  color: #ffffff;
+}
+
+.vin-bga-pagination-controls button:focus-visible {
+  outline: 3px solid rgba(124, 58, 237, 0.25);
+  outline-offset: 2px;
+}
+
+.vin-bga-pagination-controls button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.vin-bga-page-ellipsis {
+  display: inline-flex;
+  min-width: 24px;
+  align-items: center;
+  justify-content: center;
+  color: #94a3b8;
+  font-weight: 800;
+}
+
 .vin-bga-table {
   width: 100%;
   border-collapse: collapse;
@@ -587,6 +662,24 @@
 @media (max-width: 640px) {
   .vin-bga-card {
     padding: 16px;
+  }
+
+  .vin-bga-pagination {
+    justify-content: center;
+  }
+
+  .vin-bga-pagination-info {
+    width: 100%;
+    text-align: center;
+  }
+
+  .vin-bga-pagination-controls {
+    gap: 4px;
+  }
+
+  .vin-bga-pagination-controls button {
+    min-width: 34px;
+    min-height: 34px;
   }
 
   .vin-bga-table thead {

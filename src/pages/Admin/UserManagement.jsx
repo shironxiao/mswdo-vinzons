@@ -1,5 +1,8 @@
 import { useState, useMemo } from 'react';
-import { Plus, Shield, UserCheck, X, Edit2, Trash2, CheckCircle2, AlertCircle, ChevronDown } from 'lucide-react';
+import {
+  Plus, Shield, UserCheck, X, Edit2, Trash2, CheckCircle2, AlertCircle, ChevronDown,
+  ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight,
+} from 'lucide-react';
 import './UserManagement.css';
 import { useEvacuationCenters, isCenterMatch } from '../../lib/evacuationCenters.js';
 import { AdminFilterModal, AdminFilterBar } from '../../components/AdminFilterModal.jsx';
@@ -66,12 +69,27 @@ const ROLES = [
   ...MSWDO_ROLES,
 ];
 
+function getPaginationItems(currentPage, totalPages) {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  if (currentPage <= 4) {
+    return [1, 2, 3, 4, 5, '...', totalPages];
+  }
+  if (currentPage >= totalPages - 3) {
+    return [1, '...', totalPages - 4, totalPages - 3, totalPages - 2, totalPages - 1, totalPages];
+  }
+  return [1, '...', currentPage - 1, currentPage, currentPage + 1, '...', totalPages];
+}
+
 export default function UserManagement() {
   const { centers } = useEvacuationCenters();
   const { users, setUsers, refresh: refreshUsers } = useUserAccounts(centers);
   const [filterRole, setFilterRole] = useState('All Roles');
   const [filterCenter, setFilterCenter] = useState('All Centers');
   const [showFilterModal, setShowFilterModal] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   
   // Modals state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -131,6 +149,11 @@ export default function UserManagement() {
     });
   }, [users, filterRole, filterCenter, centers]);
 
+  const totalPages = Math.ceil(filtered.length / pageSize) || 1;
+  const visiblePage = Math.min(currentPage, totalPages);
+  const startIndex = (visiblePage - 1) * pageSize;
+  const paginatedUsers = filtered.slice(startIndex, startIndex + pageSize);
+
   const handleAddUser = async (e) => {
     e.preventDefault();
     const errs = validateForm(form);
@@ -162,6 +185,7 @@ export default function UserManagement() {
 
     // Optimistic UI update
     setUsers([newUser, ...users]);
+    setCurrentPage(1);
     const addedName = form.name.trim();
     setForm({ name: '', email: '', password: '', role: 'Social Welfare Officer II', assignedCenter: 'All Centers (Command)' });
     setAddErrors({});
@@ -306,13 +330,19 @@ export default function UserManagement() {
                 key: 'center',
                 label: 'Center',
                 value: filterCenter,
-                onRemove: () => setFilterCenter('All Centers'),
+                onRemove: () => {
+                  setFilterCenter('All Centers');
+                  setCurrentPage(1);
+                },
               },
               filterRole !== 'All Roles' && {
                 key: 'role',
                 label: 'Role',
                 value: filterRole,
-                onRemove: () => setFilterRole('All Roles'),
+                onRemove: () => {
+                  setFilterRole('All Roles');
+                  setCurrentPage(1);
+                },
               },
             ]}
           />
@@ -343,7 +373,7 @@ export default function UserManagement() {
                 </td>
               </tr>
             ) : (
-              filtered.map((item) => (
+              paginatedUsers.map((item) => (
                 <tr key={item.id}>
                   <td>
                     <div className="vin-user-avatar-cell">
@@ -393,6 +423,107 @@ export default function UserManagement() {
         </table>
         </div>
       </div>
+
+      {filtered.length > 0 && (
+        <div className="vin-admin-pagination" style={{ flexWrap: 'wrap', gap: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+            <span className="vin-pagination-info">
+              Showing <strong>{(startIndex + 1).toLocaleString()}</strong>–<strong>{Math.min(startIndex + pageSize, filtered.length).toLocaleString()}</strong> of <strong>{filtered.length.toLocaleString()}</strong> users
+            </span>
+
+            <div className="vin-page-size-selector">
+              <span>Rows:</span>
+              <select
+                className="vin-page-size-select"
+                aria-label="Rows per page"
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  setCurrentPage(1);
+                }}
+              >
+                <option value={10}>10</option>
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+                <option value={100}>100</option>
+                <option value={150}>150</option>
+                <option value={200}>200</option>
+                <option value={250}>250</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="vin-pagination-btns" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="vin-page-nav-icon-btn"
+              disabled={visiblePage === 1}
+              onClick={() => setCurrentPage(1)}
+              title="First Page"
+              aria-label="First page"
+            >
+              <ChevronsLeft size={16} />
+            </button>
+
+            <button
+              type="button"
+              className="vin-page-nav-icon-btn"
+              disabled={visiblePage === 1}
+              onClick={() => setCurrentPage(Math.max(1, visiblePage - 1))}
+              title="Previous Page"
+              aria-label="Previous page"
+            >
+              <ChevronLeft size={16} />
+            </button>
+
+            <div className="vin-page-numbers">
+              {getPaginationItems(visiblePage, totalPages).map((item, index) => {
+                if (item === '...') {
+                  return (
+                    <span key={`dots-${index}`} className="vin-page-ellipsis">
+                      …
+                    </span>
+                  );
+                }
+                const pageNumber = Number(item);
+                return (
+                  <button
+                    key={pageNumber}
+                    type="button"
+                    className={`vin-page-num-btn ${pageNumber === visiblePage ? 'active' : ''}`}
+                    aria-current={pageNumber === visiblePage ? 'page' : undefined}
+                    onClick={() => setCurrentPage(pageNumber)}
+                  >
+                    {pageNumber}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              className="vin-page-nav-icon-btn"
+              disabled={visiblePage === totalPages}
+              onClick={() => setCurrentPage(Math.min(totalPages, visiblePage + 1))}
+              title="Next Page"
+              aria-label="Next page"
+            >
+              <ChevronRight size={16} />
+            </button>
+
+            <button
+              type="button"
+              className="vin-page-nav-icon-btn"
+              disabled={visiblePage === totalPages}
+              onClick={() => setCurrentPage(totalPages)}
+              title="Last Page"
+              aria-label="Last page"
+            >
+              <ChevronsRight size={16} />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ── ADD USER MODAL (With Form Validation) ── */}
       {isModalOpen && (
@@ -675,6 +806,7 @@ export default function UserManagement() {
         onApply={({ status, center }) => {
           setFilterRole(status);
           setFilterCenter(center);
+          setCurrentPage(1);
         }}
         onClose={() => setShowFilterModal(false)}
       />
