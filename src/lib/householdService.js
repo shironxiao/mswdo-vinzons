@@ -344,6 +344,7 @@ export async function fetchPaginatedHouseholds({
   purok = '',
   centerId = '',
   assignedLocations = null,
+  stationCenterId = '',
   roomId = '',
   evacueeStatus = '',
   stubStatus = 'All',
@@ -358,10 +359,16 @@ export async function fetchPaginatedHouseholds({
 
   if (Array.isArray(assignedLocations)) {
     const assignedLocationsFilter = getAssignedLocationsFilter(assignedLocations);
-    if (!assignedLocationsFilter) {
+    if (!assignedLocationsFilter && !stationCenterId) {
       return { data: [], totalCount: 0, page, pageSize, totalPages: 1 };
     }
-    query = query.or(assignedLocationsFilter);
+    if (assignedLocationsFilter && stationCenterId) {
+      query = query.or(`center_id.eq.${stationCenterId},${assignedLocationsFilter}`);
+    } else if (assignedLocationsFilter) {
+      query = query.or(assignedLocationsFilter);
+    } else if (stationCenterId) {
+      query = query.eq('center_id', stationCenterId);
+    }
   }
 
   const trimmed = search?.trim();
@@ -387,6 +394,18 @@ export async function fetchPaginatedHouseholds({
       .eq('evacuee_status', 'Active')
       .not('center_id', 'is', null)
       .not('room_id', 'is', null);
+  } else if (evacueeStatus === 'Needs Room') {
+    if (stationCenterId) {
+      query = query
+        .eq('center_id', stationCenterId)
+        .is('room_id', null)
+        .neq('evacuee_status', 'Decamped');
+    } else {
+      query = query
+        .not('center_id', 'is', null)
+        .is('room_id', null)
+        .neq('evacuee_status', 'Decamped');
+    }
   } else if (evacueeStatus === 'Not Active') {
     query = query.or('evacuee_status.neq.Active,room_id.is.null,center_id.is.null');
   }
@@ -496,24 +515,76 @@ export async function countHouseholdsForPrint({
   return count ?? 0;
 }
 
+export function isHouseholdNeedsRoom(household, stationCenterId = '') {
+  if (!household || household.evacueeStatus === 'Decamped') return false;
+  const matchesCenter = stationCenterId
+    ? household.centerId === stationCenterId
+    : Boolean(household.centerId);
+  const hasRoom = Boolean(household.roomId) || (
+    Boolean(household.room) && String(household.room).trim().toLowerCase() !== 'unassigned'
+  );
+  return matchesCenter && !hasRoom;
+}
+
+/**
+ * Counts households currently at an evacuation center without an assigned room.
+ */
+export async function countNeedsRoomHouseholds(stationCenterId = '') {
+  if (!isOnline()) {
+    try {
+      const list = await db.households.toArray();
+      return list.filter((h) => isHouseholdNeedsRoom(h, stationCenterId)).length;
+    } catch {
+      return 0;
+    }
+  }
+
+  try {
+    let query = supabase
+      .from('households')
+      .select('*', { count: 'exact', head: true })
+      .is('room_id', null)
+      .neq('evacuee_status', 'Decamped');
+
+    if (stationCenterId) {
+      query = query.eq('center_id', stationCenterId);
+    } else {
+      query = query.not('center_id', 'is', null);
+    }
+
+    const { count, error } = await query;
+    if (error) throw error;
+    return count ?? 0;
+  } catch (err) {
+    try {
+      const list = await db.households.toArray();
+      return list.filter((h) => isHouseholdNeedsRoom(h, stationCenterId)).length;
+    } catch {
+      console.warn('Could not count needs-room households:', err);
+      return 0;
+    }
+  }
+}
+
 /**
  * Search and filter households directly from local IndexedDB (Dexie)
  */
-export async function searchOfflineHouseholds(query = '', { centerId = '', assignedLocations = null, roomId = '', purok = '', evacueeStatus = '', stubStatus = 'All' } = {}) {
+export async function searchOfflineHouseholds(query = '', { centerId = '', assignedLocations = null, stationCenterId = '', roomId = '', purok = '', evacueeStatus = '', stubStatus = 'All' } = {}) {
   try {
     let list = (centerId && centerId !== 'All' && centerId !== 'All Centers')
       ? await db.households.where('centerId').equals(centerId).toArray()
       : await db.households.toArray();
     if (Array.isArray(assignedLocations)) {
-      if (assignedLocations.length === 0) return [];
-      list = list.filter((h) =>
-        assignedLocations.some((loc) => {
+      if (assignedLocations.length === 0 && !stationCenterId) return [];
+      list = list.filter((h) => {
+        if (stationCenterId && h.centerId === stationCenterId) return true;
+        return assignedLocations.some((loc) => {
           const bMatch = String(loc.barangay || '').trim().toLowerCase() === String(h.barangay || '').trim().toLowerCase();
           const pLoc = String(loc.purok || '').trim().toLowerCase();
           const pH = String(h.purok || '').trim().toLowerCase();
           return bMatch && (pLoc === 'all' || pLoc === pH);
-        })
-      );
+        });
+      });
     }
     if (roomId && roomId !== 'All Rooms' && roomId !== 'All') {
       list = list.filter((h) => h.roomId === roomId || h.room === roomId);
@@ -523,6 +594,8 @@ export async function searchOfflineHouseholds(query = '', { centerId = '', assig
     }
     if (evacueeStatus === 'Active') {
       list = list.filter((h) => h.evacueeStatus === 'Active' && h.centerId && h.roomId);
+    } else if (evacueeStatus === 'Needs Room') {
+      list = list.filter((h) => isHouseholdNeedsRoom(h, stationCenterId));
     } else if (evacueeStatus === 'Not Active') {
       list = list.filter((h) => h.evacueeStatus !== 'Active' || !h.centerId || !h.roomId);
     }
@@ -562,6 +635,7 @@ export function usePaginatedMasterlist({
   purok = '',
   centerId = '',
   assignedLocations = null,
+  stationCenterId = '',
   roomId = '',
   evacueeStatus = '',
   stubStatus = 'All',
@@ -589,6 +663,7 @@ export function usePaginatedMasterlist({
         const offlineMatches = await searchOfflineHouseholds(search, {
           centerId,
           assignedLocations,
+          stationCenterId,
           roomId,
           purok,
           evacueeStatus,
@@ -613,10 +688,12 @@ export function usePaginatedMasterlist({
           centersList,
           1000,
           centerId || null,
-          assignedLocations
+          assignedLocations,
+          stationCenterId || null
         );
         const matches = searchResults.filter((household) => {
           if (Array.isArray(assignedLocations)) {
+            const matchesStation = Boolean(stationCenterId && household.centerId === stationCenterId);
             const matchesLocation = assignedLocations.some((location) => {
               const matchesBarangay = String(location.barangay || '').trim().toLowerCase() ===
                 String(household.barangay || '').trim().toLowerCase();
@@ -625,7 +702,7 @@ export function usePaginatedMasterlist({
                 assignedPurok === String(household.purok || '').trim().toLowerCase();
               return matchesBarangay && matchesPurok;
             });
-            if (!matchesLocation) return false;
+            if (!matchesStation && !matchesLocation) return false;
           }
           if (purok && purok !== 'All Puroks' && purok !== 'All' &&
             String(household.purok || '').trim().toLowerCase() !== String(purok).trim().toLowerCase()) {
@@ -633,6 +710,9 @@ export function usePaginatedMasterlist({
           }
           if (evacueeStatus === 'Active' &&
             (household.evacueeStatus !== 'Active' || !household.centerId || !household.roomId)) {
+            return false;
+          }
+          if (evacueeStatus === 'Needs Room' && !isHouseholdNeedsRoom(household, stationCenterId)) {
             return false;
           }
           if (evacueeStatus === 'Not Active' &&
@@ -660,6 +740,7 @@ export function usePaginatedMasterlist({
         purok,
         centerId,
         assignedLocations,
+        stationCenterId,
         roomId,
         evacueeStatus,
         stubStatus,
@@ -685,6 +766,7 @@ export function usePaginatedMasterlist({
           const offlineMatches = await searchOfflineHouseholds(search, {
             centerId,
             assignedLocations,
+            stationCenterId,
             roomId,
             purok,
             evacueeStatus,
@@ -703,7 +785,7 @@ export function usePaginatedMasterlist({
         setLoading(false);
       }
     }
-  }, [page, pageSize, search, barangay, purok, centerId, assignedLocations, roomId, evacueeStatus, stubStatus, centersList, enabled]);
+  }, [page, pageSize, search, barangay, purok, centerId, assignedLocations, stationCenterId, roomId, evacueeStatus, stubStatus, centersList, enabled]);
 
   useEffect(() => {
     let active = true;
@@ -742,7 +824,7 @@ export function usePaginatedMasterlist({
  * Dynamically queries Supabase across all households (head name, code, barangay, purok, stub code, member name)
  * Used for dynamic search that finds any record across the entire database in real-time.
  */
-export async function searchHouseholdsFromDatabase(query, centersList = [], limit = 1000, centerId = null, assignedLocations = null) {
+export async function searchHouseholdsFromDatabase(query, centersList = [], limit = 1000, centerId = null, assignedLocations = null, stationCenterId = null) {
   const rawTerm = query?.trim();
   if (!rawTerm) return [];
 
@@ -752,11 +834,16 @@ export async function searchHouseholdsFromDatabase(query, centersList = [], limi
   const assignedLocationsFilter = Array.isArray(assignedLocations)
     ? getAssignedLocationsFilter(assignedLocations)
     : '';
-  if (Array.isArray(assignedLocations) && !assignedLocationsFilter) return [];
+  const combinedLocationFilter = Array.isArray(assignedLocations)
+    ? [assignedLocationsFilter, stationCenterId ? `center_id.eq.${stationCenterId}` : '']
+        .filter(Boolean)
+        .join(',')
+    : '';
+  if (Array.isArray(assignedLocations) && !combinedLocationFilter) return [];
 
   const textFilter = `head_name.ilike.%${clean}%,household_code.ilike.%${clean}%,barangay.ilike.%${clean}%,purok.ilike.%${clean}%,stub_code.ilike.%${clean}%`;
-  const orFilter = assignedLocationsFilter
-    ? `and(or(${textFilter}),or(${assignedLocationsFilter}))`
+  const orFilter = combinedLocationFilter
+    ? `and(or(${textFilter}),or(${combinedLocationFilter}))`
     : textFilter;
   let householdQuery = supabase
     .from('households')
@@ -806,8 +893,8 @@ export async function searchHouseholdsFromDatabase(query, centersList = [], limi
       .from('households')
       .select(HOUSEHOLD_JOIN_SELECT)
       .in('id', neededIds.slice(index, index + 100));
-    if (assignedLocationsFilter) {
-      memberHouseholdsQuery = memberHouseholdsQuery.or(assignedLocationsFilter);
+    if (combinedLocationFilter) {
+      memberHouseholdsQuery = memberHouseholdsQuery.or(combinedLocationFilter);
     }
     if (centerId) {
       memberHouseholdsQuery = memberHouseholdsQuery.eq('center_id', centerId);
@@ -2113,27 +2200,47 @@ export async function transferHouseholdRoom({
   centerName = null,
   roomId = null,
   roomName = null,
+  assignRoomLater = false,
   householdSnapshot = null,
 }) {
   if (!householdId) throw new Error('Household ID is required for transfer.');
   if (!centerId) throw new Error('Target evacuation center is required.');
 
+  const cleanRoomName = String(roomName || '').trim();
+  const isRoomlessTransfer = Boolean(
+    assignRoomLater ||
+    (!roomId && cleanRoomName.toLowerCase() === 'unassigned')
+  );
+  if (!isRoomlessTransfer && !roomId && !cleanRoomName) {
+    throw new Error('Target room is required.');
+  }
+
   const now = new Date().toISOString();
 
   // 1. Immediately update Dexie locally (households + household_details) so UI responds everywhere
-  let localResolvedRoomId = roomId || null;
+  let localResolvedRoomId = isRoomlessTransfer ? null : (roomId || null);
+  let resolvedCenterName = centerName || '';
+  let resolvedRoomName = isRoomlessTransfer ? 'Unassigned' : cleanRoomName;
   let localUpdated = false;
   try {
     const existing = await db.households.get(householdId);
     const detailEntry = await db.household_details.get(householdId);
     const centerRecord = !centerName ? await db.centers.get(centerId) : null;
-    const resolvedCenterName = centerName || centerRecord?.displayName || centerRecord?.name || existing?.center || householdSnapshot?.center || 'Assigned Center';
-    const resolvedRoomName = roomName || existing?.room || householdSnapshot?.room || 'Assigned Room';
-    if (!localResolvedRoomId && resolvedRoomName && resolvedRoomName !== 'Unassigned') {
+    resolvedCenterName = centerName || centerRecord?.displayName || centerRecord?.name || existing?.center || householdSnapshot?.center || 'Assigned Center';
+    resolvedRoomName = isRoomlessTransfer
+      ? 'Unassigned'
+      : (cleanRoomName || existing?.room || householdSnapshot?.room || 'Assigned Room');
+
+    if (!isRoomlessTransfer && !localResolvedRoomId && resolvedRoomName && resolvedRoomName !== 'Unassigned') {
       const localRooms = await db.rooms.where('centerId').equals(centerId).toArray();
       localResolvedRoomId = localRooms.find((room) => room.name === resolvedRoomName)?.id || null;
     }
-    localResolvedRoomId = localResolvedRoomId || existing?.roomId || null;
+    if (!isRoomlessTransfer) {
+      localResolvedRoomId = localResolvedRoomId || existing?.roomId || null;
+    }
+
+    const nextEvacueeStatus = isRoomlessTransfer ? 'Not Active' : 'Active';
+    const nextPlacementStatus = isRoomlessTransfer ? 'Not Active' : 'Evacuated';
 
     const baseRow = existing || detailEntry?.data || householdSnapshot || { id: householdId };
     const updatedRow = {
@@ -2143,8 +2250,8 @@ export async function transferHouseholdRoom({
       center: resolvedCenterName,
       roomId: localResolvedRoomId,
       room: resolvedRoomName,
-      evacueeStatus: 'Active',
-      status: 'Evacuated',
+      evacueeStatus: nextEvacueeStatus,
+      status: nextPlacementStatus,
       updatedAt: now,
     };
 
@@ -2159,8 +2266,8 @@ export async function transferHouseholdRoom({
           center: resolvedCenterName,
           roomId: localResolvedRoomId,
           room: resolvedRoomName,
-          evacueeStatus: 'Active',
-          status: 'Evacuated',
+          evacueeStatus: nextEvacueeStatus,
+          status: nextPlacementStatus,
           updatedAt: now,
         },
         updatedAt: Date.now(),
@@ -2169,7 +2276,6 @@ export async function transferHouseholdRoom({
   } catch (e) {
     console.warn('Local Dexie transfer update error:', e);
   }
-  if (localUpdated) notifyHouseholdChanges();
 
   // 2. If offline, queue mutation
   if (!isOnline()) {
@@ -2177,21 +2283,57 @@ export async function transferHouseholdRoom({
       householdId,
       eventId,
       centerId,
-      roomId: localResolvedRoomId,
-      roomName,
+      centerName: resolvedCenterName,
+      roomId: isRoomlessTransfer ? null : localResolvedRoomId,
+      roomName: resolvedRoomName,
+      assignRoomLater: isRoomlessTransfer,
     });
-    return { success: true, centerId, roomId, roomName, isOffline: true };
+    if (localUpdated) notifyHouseholdChanges();
+    return { success: true, centerId, roomId: isRoomlessTransfer ? null : localResolvedRoomId, roomName: resolvedRoomName, assignRoomLater: isRoomlessTransfer, isOffline: true };
   }
 
   // 3. Online flow with offline fallback
   try {
+    if (isRoomlessTransfer) {
+      let clearPlacementQuery = supabase
+        .from('room_placements')
+        .update({
+          status: 'Decamped',
+          check_out_at: now,
+        })
+        .eq('household_id', householdId)
+        .eq('status', 'Evacuated');
+
+      if (eventId && eventId !== 'default-active-event') {
+        clearPlacementQuery = clearPlacementQuery.or(`event_id.eq.${eventId},event_id.is.null`);
+      }
+
+      const { error: clearPlacementError } = await clearPlacementQuery;
+      if (clearPlacementError) throw clearPlacementError;
+
+      const { error: householdError } = await supabase
+        .from('households')
+        .update({
+          center_id: centerId,
+          room_id: null,
+          evacuee_status: 'Not Active',
+          updated_at: now,
+        })
+        .eq('id', householdId);
+
+      if (householdError) throw householdError;
+
+      notifyHouseholdChanges();
+      return { success: true, centerId, roomId: null, assignRoomLater: true };
+    }
+
     let resolvedRoomId = roomId;
-    if (!resolvedRoomId && roomName) {
+    if (!resolvedRoomId && cleanRoomName) {
       const { data: existingRoom, error: roomLookupError } = await supabase
         .from('rooms')
         .select('id')
         .eq('center_id', centerId)
-        .eq('room_name', roomName)
+        .eq('room_name', cleanRoomName)
         .maybeSingle();
 
       if (roomLookupError) throw roomLookupError;
@@ -2200,7 +2342,7 @@ export async function transferHouseholdRoom({
       } else {
         const { data: newRoom, error: createRoomError } = await supabase
           .from('rooms')
-          .insert({ center_id: centerId, room_name: roomName, capacity_individuals: 30 })
+          .insert({ center_id: centerId, room_name: cleanRoomName, capacity_individuals: 30 })
           .select('id')
           .single();
         if (createRoomError) throw createRoomError;
@@ -2210,21 +2352,24 @@ export async function transferHouseholdRoom({
 
     if (!resolvedRoomId) throw new Error('Target room is required.');
 
-    const now = new Date().toISOString();
+    const placementPatch = {
+      center_id: centerId,
+      room_id: resolvedRoomId,
+      status: 'Evacuated',
+      check_in_at: now,
+    };
+    if (eventId && eventId !== 'default-active-event') {
+      placementPatch.event_id = eventId;
+    }
 
     let placementQuery = supabase
       .from('room_placements')
-      .update({
-        center_id: centerId,
-        room_id: resolvedRoomId,
-        status: 'Evacuated',
-        check_in_at: now,
-      })
+      .update(placementPatch)
       .eq('household_id', householdId)
       .eq('status', 'Evacuated');
 
     if (eventId && eventId !== 'default-active-event') {
-      placementQuery = placementQuery.eq('event_id', eventId);
+      placementQuery = placementQuery.or(`event_id.eq.${eventId},event_id.is.null`);
     }
 
     const { data: updatedPlacements, error: placementError } = await placementQuery.select('id');
@@ -2264,11 +2409,13 @@ export async function transferHouseholdRoom({
       householdId,
       eventId,
       centerId,
-      roomId: localResolvedRoomId || roomId,
-      roomName,
+      centerName: resolvedCenterName,
+      roomId: isRoomlessTransfer ? null : (localResolvedRoomId || roomId),
+      roomName: resolvedRoomName,
+      assignRoomLater: isRoomlessTransfer,
     });
     notifyHouseholdChanges();
-    return { success: true, centerId, roomId, isOffline: true };
+    return { success: true, centerId, roomId: isRoomlessTransfer ? null : roomId, assignRoomLater: isRoomlessTransfer, isOffline: true };
   }
 }
 

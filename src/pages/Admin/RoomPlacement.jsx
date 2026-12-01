@@ -1,12 +1,12 @@
 import { useState, useMemo, useContext } from 'react';
-import { Building, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Users, X, ArrowRightLeft, Sparkles, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Building, ChevronLeft, ChevronRight, Users, X, ArrowRightLeft, Sparkles, AlertCircle, CheckCircle2, Clock } from 'lucide-react';
 import './AdminFeatures.css';
 import './AdminHousehold.css';
 import {
   useEvacuationCenters,
   isCenterMatch,
 } from '../../lib/evacuationCenters.js';
-import { useEventRoomPlacements, useHouseholds, transferHouseholdRoom } from '../../lib/householdService.js';
+import { useEventRoomPlacements, useHouseholds, transferHouseholdRoom, isHouseholdNeedsRoom } from '../../lib/householdService.js';
 import { useRooms } from '../../lib/roomService.js';
 import { AdminFilterModal, AdminFilterBar } from '../../components/AdminFilterModal.jsx';
 import { EventContext } from '../../context/eventContext.js';
@@ -48,6 +48,7 @@ export default function RoomPlacement() {
   const [targetCenterId, setTargetCenterId] = useState('');
   const [targetRoomName, setTargetRoomName] = useState('');
   const [targetRoomId, setTargetRoomId] = useState(null);
+  const [assignRoomLater, setAssignRoomLater] = useState(false);
   const [transferReason, setTransferReason] = useState('');
   const [isTransferring, setIsTransferring] = useState(false);
   const [transferError, setTransferError] = useState('');
@@ -172,11 +173,12 @@ export default function RoomPlacement() {
     setTransferTarget(household);
     setTransferSourceRoom(room);
     const matchingCenter = centers.find(
-      (c) => c.displayName === room?.center || c.name === room?.center || c.id === household.centerId
+      (c) => c.id === household.centerId || c.displayName === room?.center || c.name === room?.center
     ) || centers[0];
     setTargetCenterId(matchingCenter?.id || centers[0]?.id || '');
     setTargetRoomName('');
     setTargetRoomId(null);
+    setAssignRoomLater(false);
     setTransferReason('');
     setTransferError('');
   };
@@ -217,14 +219,22 @@ export default function RoomPlacement() {
       setTransferError('Please select a target evacuation center.');
       return;
     }
-    if (!targetRoomName) {
-      setTransferError('Please select a target room.');
+    if (!assignRoomLater && !targetRoomName) {
+      setTransferError('Please select a target room or check "Assign Room Later (Unassigned)".');
       return;
     }
 
-    const isSameCenter = targetCenterObj?.displayName === transferSourceRoom?.center || targetCenterObj?.name === transferSourceRoom?.center;
+    const isSameCenter = targetCenterObj?.id === transferTarget?.centerId ||
+      targetCenterObj?.displayName === transferSourceRoom?.center ||
+      targetCenterObj?.name === transferSourceRoom?.center;
     const currentRoomKey = transferSourceRoom ? transferSourceRoom.name : transferTarget?.room;
-    if (isSameCenter && targetRoomName === currentRoomKey) {
+
+    if (assignRoomLater) {
+      if (isSameCenter && isHouseholdNeedsRoom(transferTarget)) {
+        setTransferError('This household is already at this center waiting for a room assignment.');
+        return;
+      }
+    } else if (isSameCenter && targetRoomName === currentRoomKey) {
       setTransferError('This household is already placed in this room. Please choose a different room or center.');
       return;
     }
@@ -232,18 +242,21 @@ export default function RoomPlacement() {
     setIsTransferring(true);
     setTransferError('');
     try {
+      const destCenterName = targetCenterObj?.displayName || targetCenterObj?.name || 'Selected Center';
       await transferHouseholdRoom({
         householdId: transferTarget.id,
         eventId: selectedEvent?.id,
         centerId: targetCenterId,
-        roomId: targetRoomId || undefined,
-        roomName: targetRoomName,
+        centerName: destCenterName,
+        roomId: assignRoomLater ? null : (targetRoomId || undefined),
+        roomName: assignRoomLater ? 'Unassigned' : targetRoomName,
+        assignRoomLater,
         reason: transferReason,
+        householdSnapshot: transferTarget,
       });
 
       const transferredName = transferTarget.name;
-      const destCenterName = targetCenterObj?.displayName || targetCenterObj?.name || 'Selected Center';
-      const destRoomName = targetRoomName;
+      const destRoomName = assignRoomLater ? 'Unassigned — Assign upon arrival' : targetRoomName;
 
       // Close transfer modal
       setTransferTarget(null);
@@ -373,6 +386,21 @@ export default function RoomPlacement() {
     );
   }, [allRooms, filterCenter, filterStatus, filterRoom, centers, search]);
 
+  const awaitingRoomHouseholds = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return households.filter((hh) => {
+      if (!isHouseholdNeedsRoom(hh)) return false;
+      const matchCenter =
+        filterCenter === 'All Centers' ||
+        hh.center === filterCenter ||
+        isCenterMatch(hh.center, filterCenter, centers);
+      if (!matchCenter) return false;
+      if (!query) return true;
+      return [hh.name, hh.householdCode, hh.center, hh.barangay, hh.purok]
+        .some((v) => String(v || '').toLowerCase().includes(query));
+    });
+  }, [households, filterCenter, centers, search]);
+
   const totalPages = Math.ceil(filtered.length / pageSize) || 1;
   const startIndex = (currentPage - 1) * pageSize;
   const paginatedRooms = filtered.slice(startIndex, startIndex + pageSize);
@@ -433,6 +461,41 @@ export default function RoomPlacement() {
             ]}
           />
         </div>
+
+        {/* ── Awaiting Room Assignment Banner (Transferred / Arrived Without Room) ── */}
+        {awaitingRoomHouseholds.length > 0 && (
+          <div className="vin-awaiting-room-panel">
+            <div className="vin-awaiting-room-header">
+              <div className="vin-awaiting-room-title">
+                <Clock size={16} color="#d97706" />
+                <span>Awaiting Room Assignment ({awaitingRoomHouseholds.length})</span>
+              </div>
+              <span className="vin-awaiting-room-sub">
+                Households transferred or checked into a center without a room yet
+              </span>
+            </div>
+            <div className="vin-awaiting-room-list">
+              {awaitingRoomHouseholds.map((hh) => (
+                <div key={hh.id} className="vin-awaiting-room-chip">
+                  <div className="vin-awaiting-room-info">
+                    <strong>{hh.name}</strong>
+                    <span>
+                      {hh.center} • {hh.familyCount || 1} {(hh.familyCount || 1) === 1 ? 'person' : 'persons'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="vin-awaiting-assign-btn"
+                    onClick={() => handleOpenTransfer(hh, null)}
+                    disabled={isReadOnly}
+                  >
+                    Assign Room
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="vin-room-placement-table-wrap">
           <table className="vin-feature-table vin-room-placement-table">
@@ -812,8 +875,8 @@ export default function RoomPlacement() {
                   <ArrowRightLeft size={18} color="#7c3aed" style={{ flexShrink: 0 }} />
                   <div className="vin-transfer-flow-box">
                     <span className="vin-transfer-flow-label">Target Placement</span>
-                    <span className="vin-transfer-flow-val" style={{ color: targetRoomName ? '#6d28d9' : '#94a3b8' }}>
-                      {targetCenterObj?.displayName || targetCenterObj?.name} — {targetRoomName || 'Select room below'}
+                    <span className="vin-transfer-flow-val" style={{ color: assignRoomLater || targetRoomName ? '#6d28d9' : '#94a3b8' }}>
+                      {targetCenterObj?.displayName || targetCenterObj?.name} — {assignRoomLater ? 'Unassigned (Assign upon arrival)' : (targetRoomName || 'Select room below')}
                     </span>
                   </div>
                 </div>
@@ -862,7 +925,35 @@ export default function RoomPlacement() {
                 </select>
               </div>
 
+              {/* Assign Room Later Option */}
+              <label className={`vin-transfer-later-card ${assignRoomLater ? 'active' : ''}`}>
+                <input
+                  type="checkbox"
+                  checked={assignRoomLater}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setAssignRoomLater(checked);
+                    if (checked) {
+                      setTargetRoomName('');
+                      setTargetRoomId(null);
+                    }
+                    setTransferError('');
+                  }}
+                  disabled={isTransferring}
+                />
+                <div className="vin-transfer-later-text">
+                  <span className="vin-transfer-later-title">
+                    <Clock size={14} />
+                    Assign Room Later (Transfer without a room yet)
+                  </span>
+                  <span className="vin-transfer-later-desc">
+                    Move the household to this center now and let receiving staff assign their room upon arrival.
+                  </span>
+                </div>
+              </label>
+
               {/* Room Selection with Auto-Assign */}
+              {!assignRoomLater && (
               <div>
                 <div className="vin-transfer-room-section-header">
                   <label className="vin-transfer-field-label">
@@ -884,8 +975,12 @@ export default function RoomPlacement() {
                 <div className="vin-admin-room-cards-grid" style={{ marginTop: '10px' }}>
                   {availableRoomsForTransfer.map((room) => {
                     const currentRoomKey = transferSourceRoom ? transferSourceRoom.name : transferTarget?.room;
-                    const isSameCenter = targetCenterObj?.displayName === transferSourceRoom?.center || targetCenterObj?.name === transferSourceRoom?.center;
-                    const isCurrent = isSameCenter && (room.name === currentRoomKey || room.roomId === transferTarget?.roomId);
+                    const isSameCenter = targetCenterObj?.id === transferTarget?.centerId ||
+                      targetCenterObj?.displayName === transferSourceRoom?.center ||
+                      targetCenterObj?.name === transferSourceRoom?.center;
+                    const isCurrent = Boolean(transferSourceRoom || transferTarget?.roomId) &&
+                      isSameCenter &&
+                      (room.name === currentRoomKey || room.roomId === transferTarget?.roomId);
                     const isSelected = targetRoomName === room.name;
                     const freeSlots = Math.max(0, room.capacity - room.occupied);
                     const hasCapacity = freeSlots >= transferFamilySize;
@@ -970,6 +1065,7 @@ export default function RoomPlacement() {
                   })}
                 </div>
               </div>
+              )}
 
               {/* Optional Reason Field */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -1002,11 +1098,13 @@ export default function RoomPlacement() {
                 type="button"
                 className="vin-btn-submit"
                 onClick={handleConfirmTransfer}
-                disabled={!targetRoomName || isTransferring || isReadOnly}
+                disabled={(!assignRoomLater && !targetRoomName) || isTransferring || isReadOnly}
                 style={{ padding: '8px 20px' }}
               >
                 {isTransferring
                   ? 'Transferring…'
+                  : assignRoomLater
+                  ? 'Confirm Transfer to Center (No Room Yet)'
                   : targetRoomName
                   ? `Confirm Transfer to ${targetRoomName}`
                   : 'Select a Room Above'}

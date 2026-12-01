@@ -178,83 +178,137 @@ export async function flushPendingMutations() {
           });
         }
       } else if (type === 'TRANSFER_ROOM') {
-        const { householdId, centerId, roomId, roomName, eventId } = payload;
-        let resolvedRoomId = roomId;
-        if (!resolvedRoomId && roomName) {
-          const { data: existingRoom, error: roomLookupErr } = await supabase
-            .from('rooms')
-            .select('id')
-            .eq('center_id', centerId)
-            .eq('room_name', roomName)
-            .maybeSingle();
-          if (roomLookupErr) throw roomLookupErr;
-          if (existingRoom) {
-            resolvedRoomId = existingRoom.id;
-          } else {
-            const { data: newRoom, error: createRoomErr } = await supabase
-              .from('rooms')
-              .insert({ center_id: centerId, room_name: roomName, capacity_individuals: 30 })
-              .select('id')
-              .single();
-            if (createRoomErr) throw createRoomErr;
-            resolvedRoomId = newRoom.id;
-          }
-        }
-
+        const { householdId, centerId, centerName, roomId, roomName, eventId, assignRoomLater } = payload;
+        const cleanRoomName = String(roomName || '').trim();
+        const isRoomlessTransfer = Boolean(
+          assignRoomLater ||
+          (!roomId && cleanRoomName.toLowerCase() === 'unassigned')
+        );
         const now = new Date().toISOString();
-        let placementQuery = supabase
-          .from('room_placements')
-          .update({
+
+        if (isRoomlessTransfer) {
+          let clearPlacementQuery = supabase
+            .from('room_placements')
+            .update({
+              status: 'Decamped',
+              check_out_at: now,
+            })
+            .eq('household_id', householdId)
+            .eq('status', 'Evacuated');
+
+          if (eventId && eventId !== 'default-active-event') {
+            clearPlacementQuery = clearPlacementQuery.or(`event_id.eq.${eventId},event_id.is.null`);
+          }
+
+          const { error: clearErr } = await clearPlacementQuery;
+          if (clearErr) throw clearErr;
+
+          const { error: hhUpdateErr } = await supabase
+            .from('households')
+            .update({
+              center_id: centerId,
+              room_id: null,
+              evacuee_status: 'Not Active',
+              updated_at: now,
+            })
+            .eq('id', householdId);
+          if (hhUpdateErr) throw hhUpdateErr;
+
+          const localHH = await db.households.get(householdId);
+          if (localHH) {
+            await db.households.update(householdId, {
+              centerId,
+              ...(centerName ? { center: centerName } : {}),
+              roomId: null,
+              room: 'Unassigned',
+              evacueeStatus: 'Not Active',
+              status: 'Not Active',
+              updatedAt: now,
+            });
+          }
+        } else {
+          let resolvedRoomId = roomId;
+          if (!resolvedRoomId && cleanRoomName) {
+            const { data: existingRoom, error: roomLookupErr } = await supabase
+              .from('rooms')
+              .select('id')
+              .eq('center_id', centerId)
+              .eq('room_name', cleanRoomName)
+              .maybeSingle();
+            if (roomLookupErr) throw roomLookupErr;
+            if (existingRoom) {
+              resolvedRoomId = existingRoom.id;
+            } else {
+              const { data: newRoom, error: createRoomErr } = await supabase
+                .from('rooms')
+                .insert({ center_id: centerId, room_name: cleanRoomName, capacity_individuals: 30 })
+                .select('id')
+                .single();
+              if (createRoomErr) throw createRoomErr;
+              resolvedRoomId = newRoom.id;
+            }
+          }
+
+          const placementPatch = {
             center_id: centerId,
             room_id: resolvedRoomId,
             status: 'Evacuated',
             check_in_at: now,
-          })
-          .eq('household_id', householdId)
-          .eq('status', 'Evacuated');
+          };
+          if (eventId && eventId !== 'default-active-event') {
+            placementPatch.event_id = eventId;
+          }
 
-        if (eventId && eventId !== 'default-active-event') {
-          placementQuery = placementQuery.eq('event_id', eventId);
-        }
-
-        const { data: updatedPlacements, error: placementErr } = await placementQuery.select('id');
-        if (placementErr) throw placementErr;
-
-        if (!updatedPlacements || updatedPlacements.length === 0) {
-          const { error: insertPlacementErr } = await supabase
+          let placementQuery = supabase
             .from('room_placements')
-            .insert({
-              household_id: householdId,
+            .update(placementPatch)
+            .eq('household_id', householdId)
+            .eq('status', 'Evacuated');
+
+          if (eventId && eventId !== 'default-active-event') {
+            placementQuery = placementQuery.or(`event_id.eq.${eventId},event_id.is.null`);
+          }
+
+          const { data: updatedPlacements, error: placementErr } = await placementQuery.select('id');
+          if (placementErr) throw placementErr;
+
+          if (!updatedPlacements || updatedPlacements.length === 0) {
+            const { error: insertPlacementErr } = await supabase
+              .from('room_placements')
+              .insert({
+                household_id: householdId,
+                center_id: centerId,
+                room_id: resolvedRoomId,
+                event_id: eventId && eventId !== 'default-active-event' ? eventId : null,
+                status: 'Evacuated',
+                check_in_at: now,
+              });
+            if (insertPlacementErr) throw insertPlacementErr;
+          }
+
+          const { error: hhUpdateErr } = await supabase
+            .from('households')
+            .update({
               center_id: centerId,
               room_id: resolvedRoomId,
-              event_id: eventId && eventId !== 'default-active-event' ? eventId : null,
+              evacuee_status: 'Active',
+              updated_at: now,
+            })
+            .eq('id', householdId);
+          if (hhUpdateErr) throw hhUpdateErr;
+
+          const localHH = await db.households.get(householdId);
+          if (localHH) {
+            await db.households.update(householdId, {
+              centerId,
+              ...(centerName ? { center: centerName } : {}),
+              roomId: resolvedRoomId,
+              room: cleanRoomName || localHH.room,
+              evacueeStatus: 'Active',
               status: 'Evacuated',
-              check_in_at: now,
+              updatedAt: now,
             });
-          if (insertPlacementErr) throw insertPlacementErr;
-        }
-
-        const { error: hhUpdateErr } = await supabase
-          .from('households')
-          .update({
-            center_id: centerId,
-            room_id: resolvedRoomId,
-            evacuee_status: 'Active',
-            updated_at: now,
-          })
-          .eq('id', householdId);
-        if (hhUpdateErr) throw hhUpdateErr;
-
-        const localHH = await db.households.get(householdId);
-        if (localHH) {
-          await db.households.update(householdId, {
-            centerId,
-            roomId: resolvedRoomId,
-            room: roomName || localHH.room,
-            evacueeStatus: 'Active',
-            status: 'Evacuated',
-            updatedAt: now,
-          });
+          }
         }
       } else if (type === 'UPDATE_HOUSEHOLD') {
         const { id, formData, preservePlacement } = payload;

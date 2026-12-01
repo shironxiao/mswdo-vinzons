@@ -3,6 +3,7 @@ import {
   Search, Plus, User, Edit, X, Trash2,
   AlertTriangle, ChevronDown, Building, Building2,
   ChevronLeft, ChevronRight, CheckCircle2, SlidersHorizontal, LogOut,
+  ArrowRightLeft, Sparkles, Clock,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import './MobileCommon.css';
@@ -36,6 +37,7 @@ import {
   useEventRoomPlacements,
   transferHouseholdRoom,
   fetchHouseholdDetails,
+  isHouseholdNeedsRoom,
 } from '../../lib/householdService.js';
 import { fetchBarangayEvacuationAssignments } from '../../lib/barangayEvacuationAssignments.js';
 import { getCenterCommunityBarangay } from '../../lib/syncService.js';
@@ -162,6 +164,7 @@ function StubIssuancePanel({ household, households, onClose }) {
     .filter((d) => d.holder);
   const alreadyIssued = !!household.stubIssued;
   const isDecamped = household.evacueeStatus === 'Decamped';
+  const needsRoom = isHouseholdNeedsRoom(household);
 
   return (
     <div className="vin-mob-sheet-overlay" onClick={onClose}>
@@ -187,6 +190,14 @@ function StubIssuancePanel({ household, households, onClose }) {
                 household.room &&
                 household.room.trim().toLowerCase() !== 'unassigned'
               );
+              if (needsRoom) {
+                return (
+                  <span className="vin-hh-badge-needsroom" style={{ marginLeft: 'auto' }}>
+                    <Clock size={12} />
+                    <span>Needs Room</span>
+                  </span>
+                );
+              }
               return (
                 <span className={isActive ? 'vin-hh-badge-issued' : 'vin-hh-badge-notissued'} style={{ marginLeft: 'auto' }}>
                   <img
@@ -200,17 +211,17 @@ function StubIssuancePanel({ household, households, onClose }) {
             })()}
           </div>
           <div className="vin-hh-stub-meta">
-            <div><span className="vin-mob-field-label">ROOM</span><div>{household.room}</div></div>
+            <div><span className="vin-mob-field-label">ROOM</span><div>{household.room || 'Unassigned'}</div></div>
             <div><span className="vin-mob-field-label">MEMBERS</span><div>{household.familyCount}</div></div>
             <div><span className="vin-mob-field-label">BARANGAY</span><div>{household.barangay || 'Unassigned'}</div></div>
             <div><span className="vin-mob-field-label">PUROK / SITIO</span><div>{household.purok || 'Unassigned'}</div></div>
             <div>
               <span className="vin-mob-field-label">CENTER</span>
               <div style={{ fontSize: '.8rem' }}>
-                {household.assignedCommunityCenter && (
+                {(household.centerId || household.assignedCommunityCenter) && (
                   <Building2 size={13} style={{ display: 'inline', marginRight: 4, verticalAlign: '-2px' }} />
                 )}
-                {household.assignedCommunityCenter || household.center}
+                {household.centerId ? household.center : (household.assignedCommunityCenter || household.center)}
               </div>
             </div>
             <div><span className="vin-mob-field-label">CATEGORY</span><div>
@@ -355,6 +366,7 @@ function HHFilterSheet({ filterStatus, filterPurok, purokOptions = [], onApply, 
             {[
               { id: 'All', label: 'All' },
               { id: 'Active', label: 'Active' },
+              { id: 'Needs Room', label: 'Needs Room' },
               { id: 'Not Active', label: 'Not Active' },
             ].map((opt) => (
               <button
@@ -398,27 +410,53 @@ function HHFilterSheet({ filterStatus, filterPurok, purokOptions = [], onApply, 
   );
 }
 
+function formatRoomLabel(roomName) {
+  const clean = String(roomName || '').trim();
+  if (!clean || clean.toLowerCase() === 'unassigned') return 'Unassigned';
+  return /^room\b/i.test(clean) ? clean : `Room ${clean}`;
+}
+
+function getPlacementMemberCount(placement, householdsList = []) {
+  const matched = householdsList.find((h) => h.id === placement?.household_id);
+  if (matched?.familyCount) return matched.familyCount;
+  if (placement?.household?.familyCount) return placement.household.familyCount;
+  const members = Array.isArray(placement?.household?.members) ? placement.household.members : [];
+  if (members.length === 0) return 1;
+  const headName = String(placement?.household?.head_name || '').trim().toLowerCase();
+  const hasHead = members.some((m) =>
+    m.is_household_head ||
+    (m.relationship_to_head && String(m.relationship_to_head).trim().toLowerCase() === 'head') ||
+    (m.full_name && headName && String(m.full_name).trim().toLowerCase() === headName)
+  );
+  return hasHead ? Math.max(1, members.length) : 1 + members.length;
+}
+
 /* ──────────────────────────────────────────────
    Room Assignment Sheet
    ────────────────────────────────────────────── */
-function RoomAssignSheet({ household, center, centerRooms, onAssign, onClose }) {
+function RoomAssignSheet({ household, center, centers = [], centerRooms, onAssign, onOpenTransfer, onClose }) {
+  const [selectedCenterId, setSelectedCenterId] = useState(center?.id || household.centerId || '');
+  const [showCenterPicker, setShowCenterPicker] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
-  const selectedCenter = center?.displayName || center?.name || '';
-  const rooms = (center?.id && centerRooms?.[center.id]) || center?.rooms || [];
+  const activeCenter = centers.find((c) => c.id === selectedCenterId) || (!selectedCenterId ? null : center);
+  const selectedCenter = activeCenter?.displayName || activeCenter?.name || '';
+  const rooms = (activeCenter?.id && centerRooms?.[activeCenter.id]) || activeCenter?.rooms || [];
   const neededSlots = household.familyCount || 1;
-  const isCurrentRoom = (room) => household.room === room.id &&
-    (household.centerId === center?.id || household.center === selectedCenter);
+  const isCurrentRoom = (room) =>
+    Boolean(activeCenter?.id) &&
+    (household.centerId === activeCenter.id || household.center === selectedCenter) &&
+    ((room.dbId && household.roomId === room.dbId) || household.room === room.id || household.room === room.name);
 
   // Auto-Assign Logic
   const assignRoom = async (room, successMessage) => {
-    if (!center?.id) {
-      setFeedback({ type: 'error', message: 'No evacuation center is selected. Choose a center before assigning a room.' });
+    if (!activeCenter?.id) {
+      setFeedback({ type: 'error', message: 'Please select an evacuation center above before assigning a room.' });
       return;
     }
 
     try {
-      const result = await onAssign(household.id, room, center.id, neededSlots);
+      const result = await onAssign(household.id, room, activeCenter.id, neededSlots);
       if (result?.success === false) {
         setFeedback({ type: 'error', message: result.message });
         return;
@@ -439,6 +477,11 @@ function RoomAssignSheet({ household, center, centerRooms, onAssign, onClose }) 
   };
 
   const handleAutoAssign = () => {
+    if (!activeCenter?.id) {
+      setFeedback({ type: 'error', message: 'Please select an evacuation center above first.' });
+      return;
+    }
+
     // Look for first room that has enough space and isn't already the current room
     const candidate = rooms.find(
       (room) => !isCurrentRoom(room) && (room.capacity - room.occupied) >= neededSlots
@@ -449,7 +492,7 @@ function RoomAssignSheet({ household, center, centerRooms, onAssign, onClose }) 
         (room.capacity - room.occupied + neededSlots) >= neededSlots)) {
         setFeedback({
           type: 'info',
-          message: `${household.name} is already assigned to Room ${household.room}, which has adequate capacity!`,
+          message: `${household.name} is already assigned to ${formatRoomLabel(household.room)}, which has adequate capacity!`,
         });
         return;
       }
@@ -460,7 +503,10 @@ function RoomAssignSheet({ household, center, centerRooms, onAssign, onClose }) 
       return;
     }
 
-    assignRoom(candidate, `Auto-assigned to Room ${candidate.id} (${candidate.name})!`);
+    const label = candidate.name && candidate.name !== candidate.id
+      ? `${candidate.id} (${candidate.name})`
+      : formatRoomLabel(candidate.id);
+    assignRoom(candidate, `Auto-assigned to ${label} at ${selectedCenter}!`);
   };
 
   // Manual Assign Logic with validation
@@ -468,7 +514,7 @@ function RoomAssignSheet({ household, center, centerRooms, onAssign, onClose }) 
     if (isCurrentRoom(room)) {
       setFeedback({
         type: 'info',
-        message: `${household.name} is already assigned to Room ${room.id}.`,
+        message: `${household.name} is already assigned to ${formatRoomLabel(room.name || room.id)}.`,
       });
       return;
     }
@@ -477,12 +523,12 @@ function RoomAssignSheet({ household, center, centerRooms, onAssign, onClose }) 
     if (remaining < neededSlots) {
       setFeedback({
         type: 'error',
-        message: `Validation Failed: Room ${room.id} only has ${remaining} slots available, but ${household.name} needs ${neededSlots} slots.`,
+        message: `Validation Failed: ${formatRoomLabel(room.name || room.id)} only has ${remaining} slots available, but ${household.name} needs ${neededSlots} slots.`,
       });
       return;
     }
 
-    assignRoom(room, `Successfully assigned ${household.name} to Room ${room.id}!`);
+    assignRoom(room, `Successfully assigned ${household.name} to ${formatRoomLabel(room.name || room.id)} at ${selectedCenter}!`);
   };
 
   return (
@@ -493,7 +539,7 @@ function RoomAssignSheet({ household, center, centerRooms, onAssign, onClose }) 
           <div>
             <h2 className="vin-mob-sheet-title">Assign Room</h2>
             <p className="vin-room-sheet-desc">
-              Allocate household to an available room with capacity validation
+              Choose an evacuation center and allocate a room with capacity validation
             </p>
           </div>
           <button type="button" className="vin-mob-sheet-close vin-room-sheet-close" onClick={onClose} aria-label="Close">
@@ -513,23 +559,70 @@ function RoomAssignSheet({ household, center, centerRooms, onAssign, onClose }) 
                 <span><strong>{neededSlots}</strong> family members</span>
                 <span className="vin-mob-sub-dot">•</span>
                 <span>Current: <strong className={household.room === 'Unassigned' || !household.room ? 'vin-txt-amber' : 'vin-txt-green'}>
-                  {household.room && household.room !== 'Unassigned' ? `Room ${household.room}` : 'Unassigned'}
+                  {formatRoomLabel(household.room)}
                 </strong></span>
               </div>
             </div>
           </div>
         </div>
 
-        {/* Current Center */}
+        {/* Selectable Evacuation Center */}
         <div className="vin-room-center-select-wrap">
-          <label className="vin-mob-input-label">
-            <Building size={13} style={{ display: 'inline', marginRight: 4, verticalAlign: '-1px' }} />
-            CURRENT EVACUATION CENTER
-          </label>
-          <div className="vin-room-current-center">
-            {selectedCenter || 'No center selected'}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <span className="vin-mob-input-label" style={{ margin: 0 }}>
+              <Building size={13} style={{ display: 'inline', marginRight: 4, verticalAlign: '-1px' }} />
+              EVACUATION CENTER
+            </span>
+            {onOpenTransfer && (
+              <button
+                type="button"
+                className="vin-room-switch-center-btn"
+                onClick={() => {
+                  onClose();
+                  onOpenTransfer(household);
+                }}
+              >
+                <ArrowRightLeft size={12} />
+                <span>Transfer (No Room Yet)</span>
+              </button>
+            )}
+          </div>
+          <div
+            className="vin-hh-filter-select-wrap vin-hh-filter-tap-field"
+            onClick={() => setShowCenterPicker(true)}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => e.key === 'Enter' && setShowCenterPicker(true)}
+          >
+            <div
+              className="vin-hh-filter-select-display-txt"
+              style={!selectedCenter ? { color: '#94a3b8', fontWeight: 500 } : undefined}
+            >
+              {selectedCenter || 'Tap to choose an evacuation center'}
+            </div>
+            <ChevronDown size={16} className="vin-hh-filter-select-icon" />
           </div>
         </div>
+
+        {showCenterPicker && (
+          <CenterSelectSheet
+            selected={selectedCenter}
+            centersList={centers}
+            showAllOption={false}
+            allCentersSub="Search and pick an evacuation center"
+            onSelect={(centerLabel) => {
+              const matched = centers.find(
+                (c) => c.displayName === centerLabel || c.name === centerLabel
+              );
+              if (matched) {
+                setSelectedCenterId(matched.id);
+                setFeedback(null);
+              }
+              setShowCenterPicker(false);
+            }}
+            onClose={() => setShowCenterPicker(false)}
+          />
+        )}
 
         {/* Assignment result dialog */}
         {feedback && (
@@ -563,12 +656,12 @@ function RoomAssignSheet({ household, center, centerRooms, onAssign, onClose }) 
 
         {/* Room List Header with Auto-Assign Button placed at the right side */}
         <div className="vin-room-list-header">
-          <span className="vin-room-list-title">ROOM CAPACITY & STATUS</span>
+          <span className="vin-room-list-title">ROOM CAPACITY &amp; STATUS</span>
           <button
             type="button"
             className="vin-auto-assign-action-btn"
             onClick={handleAutoAssign}
-            disabled={!center?.id}
+            disabled={!activeCenter?.id}
           >
             Auto-Assign
           </button>
@@ -576,10 +669,10 @@ function RoomAssignSheet({ household, center, centerRooms, onAssign, onClose }) 
 
         {/* Rooms Grid */}
         <div className="vin-room-cards-container">
-          {!center?.id && (
-            <p className="vin-room-empty">Choose a center after login before assigning a room.</p>
+          {!activeCenter?.id && (
+            <p className="vin-room-empty">Select an evacuation center above to view its rooms and assign this household.</p>
           )}
-          {center?.id && rooms.length === 0 && (
+          {activeCenter?.id && rooms.length === 0 && (
             <p className="vin-room-empty">No rooms are configured for {selectedCenter}.</p>
           )}
           {rooms.map((room) => {
@@ -595,7 +688,7 @@ function RoomAssignSheet({ household, center, centerRooms, onAssign, onClose }) 
             else if (!hasCapacity) cardCls = 'insufficient';
 
             return (
-              <div key={room.id} className={`vin-room-card-box ${cardCls}`}>
+              <div key={room.dbId || room.id} className={`vin-room-card-box ${cardCls}`}>
                 <div className="vin-room-card-top-row">
                   <div>
                     <div className="vin-room-card-id">{room.id}</div>
@@ -650,6 +743,335 @@ function RoomAssignSheet({ household, center, centerRooms, onAssign, onClose }) 
   );
 }
 
+/* ──────────────────────────────────────────────
+   Transfer to Another Evacuation Center Sheet
+   ────────────────────────────────────────────── */
+function TransferCenterSheet({ household, centers, centerRooms, currentStationId, onTransfer, onClose }) {
+  const currentCenterId = household.centerId || currentStationId || '';
+  const defaultTargetCenter =
+    centers.find((c) => c.id !== currentCenterId)?.id ||
+    centers[0]?.id ||
+    '';
+
+  const [targetCenterId, setTargetCenterId] = useState(defaultTargetCenter);
+  const [showCenterPicker, setShowCenterPicker] = useState(false);
+  const [assignLater, setAssignLater] = useState(true);
+  const [selectedRoom, setSelectedRoom] = useState(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [feedback, setFeedback] = useState(null);
+
+  const targetCenter = centers.find((c) => c.id === targetCenterId) || null;
+  const targetCenterName = targetCenter?.displayName || targetCenter?.name || '';
+  const rooms = (targetCenterId && centerRooms?.[targetCenterId]) || targetCenter?.rooms || [];
+  const neededSlots = household.familyCount || 1;
+  const isAlreadyUnassignedHere =
+    targetCenterId === household.centerId &&
+    !household.roomId &&
+    (!household.room || String(household.room).trim().toLowerCase() === 'unassigned');
+
+  const isCurrentRoom = (room) =>
+    household.centerId === targetCenterId &&
+    (household.room === room.id || household.room === room.name || (room.dbId && household.roomId === room.dbId));
+
+  const dismissFeedback = () => {
+    const succeeded = feedback?.type === 'success';
+    setFeedback(null);
+    if (succeeded) onClose();
+  };
+
+  const handleAutoPickRoom = () => {
+    const candidate = rooms.find(
+      (room) => !isCurrentRoom(room) && (room.capacity - room.occupied) >= neededSlots
+    );
+    if (!candidate) {
+      setFeedback({
+        type: 'error',
+        message: `No room in "${targetCenterName}" has ${neededSlots} free slot(s). You can keep "Assign Room Later (Unassigned)" selected instead.`,
+      });
+      return;
+    }
+    setSelectedRoom(candidate);
+  };
+
+  const handleConfirmTransfer = async () => {
+    if (!targetCenterId) {
+      setFeedback({ type: 'error', message: 'Please select a destination evacuation center.' });
+      return;
+    }
+
+    if (assignLater && isAlreadyUnassignedHere) {
+      setFeedback({
+        type: 'info',
+        message: `${household.name} is already at ${targetCenterName} waiting for a room assignment.`,
+      });
+      return;
+    }
+
+    if (!assignLater) {
+      if (!selectedRoom) {
+        setFeedback({ type: 'error', message: 'Select a room below or choose "Assign Room Later (Unassigned)".' });
+        return;
+      }
+      if (isCurrentRoom(selectedRoom)) {
+        setFeedback({
+          type: 'info',
+          message: `${household.name} is already in ${selectedRoom.name || selectedRoom.id} at ${targetCenterName}.`,
+        });
+        return;
+      }
+      const remaining = (selectedRoom.capacity || 0) - (selectedRoom.occupied || 0);
+      if (remaining < neededSlots) {
+        setFeedback({
+          type: 'error',
+          message: `${selectedRoom.name || selectedRoom.id} only has ${Math.max(0, remaining)} free slot(s), but this household needs ${neededSlots}.`,
+        });
+        return;
+      }
+    }
+
+    setIsSubmitting(true);
+    try {
+      const result = await onTransfer(household.id, {
+        centerId: targetCenterId,
+        room: assignLater ? null : selectedRoom,
+        assignRoomLater: assignLater,
+      });
+      if (result?.success === false) {
+        setFeedback({ type: 'error', message: result.message });
+        return;
+      }
+      const roomLabel = assignLater
+        ? 'Unassigned (Needs Room upon arrival)'
+        : (selectedRoom.name || selectedRoom.id);
+      setFeedback({
+        type: 'success',
+        message: `${household.name} has been transferred to ${targetCenterName} — ${roomLabel}.`,
+      });
+    } catch (error) {
+      setFeedback({
+        type: 'error',
+        message: error.message || 'Could not transfer this household. Please try again.',
+      });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="vin-mob-sheet-overlay" onClick={onClose} style={{ alignItems: 'center', padding: 20, zIndex: 1000 }}>
+      <div className="vin-mob-sheet-content vin-room-sheet-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520, borderRadius: 20 }}>
+        <div className="vin-mob-sheet-header">
+          <div>
+            <h2 className="vin-mob-sheet-title">Transfer to Center</h2>
+            <p className="vin-room-sheet-desc">
+              Move this household to another evacuation center with or without a room yet
+            </p>
+          </div>
+          <button type="button" className="vin-mob-sheet-close vin-room-sheet-close" onClick={onClose} aria-label="Close" disabled={isSubmitting}>
+            <X size={24} />
+          </button>
+        </div>
+
+        {/* Household Banner */}
+        <div className="vin-room-hh-banner">
+          <div className="vin-room-hh-left">
+            <div className="vin-mob-avatar-circle" style={{ width: 40, height: 40, fontSize: '.9rem' }}>
+              <User size={18} />
+            </div>
+            <div>
+              <div className="vin-room-hh-name">{household.name}</div>
+              <div className="vin-room-hh-sub">
+                <span><strong>{neededSlots}</strong> family {neededSlots === 1 ? 'member' : 'members'}</span>
+                <span className="vin-mob-sub-dot">•</span>
+                <span>Current: <strong>{household.centerId ? household.center : 'Not at a center'}</strong>
+                  {household.centerId && household.room && household.room !== 'Unassigned' ? ` (${household.room})` : household.centerId ? ' (No Room)' : ''}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Destination Evacuation Center */}
+        <div className="vin-room-center-select-wrap">
+          <span className="vin-mob-input-label">
+            <Building size={13} style={{ display: 'inline', marginRight: 4, verticalAlign: '-1px' }} />
+            DESTINATION EVACUATION CENTER
+          </span>
+          <div
+            className="vin-hh-filter-select-wrap vin-hh-filter-tap-field"
+            onClick={() => !isSubmitting && setShowCenterPicker(true)}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => e.key === 'Enter' && !isSubmitting && setShowCenterPicker(true)}
+          >
+            <div
+              className="vin-hh-filter-select-display-txt"
+              style={!targetCenterName ? { color: '#94a3b8', fontWeight: 500 } : undefined}
+            >
+              {targetCenterName || 'Tap to choose destination center'}
+            </div>
+            <ChevronDown size={16} className="vin-hh-filter-select-icon" />
+          </div>
+        </div>
+
+        {showCenterPicker && (
+          <CenterSelectSheet
+            selected={targetCenterName}
+            centersList={centers}
+            showAllOption={false}
+            allCentersSub="Search and select the destination evacuation center"
+            onSelect={(centerLabel) => {
+              const matched = centers.find(
+                (c) => c.displayName === centerLabel || c.name === centerLabel
+              );
+              if (matched) {
+                setTargetCenterId(matched.id);
+                setSelectedRoom(null);
+              }
+              setShowCenterPicker(false);
+            }}
+            onClose={() => setShowCenterPicker(false)}
+          />
+        )}
+
+        {/* Optional Room Selection Toggle */}
+        <label className={`vin-transfer-optional-room ${!assignLater ? 'active' : ''}`}>
+          <input
+            type="checkbox"
+            checked={!assignLater}
+            onChange={(e) => {
+              const chooseNow = e.target.checked;
+              setAssignLater(!chooseNow);
+              if (!chooseNow) setSelectedRoom(null);
+            }}
+            disabled={isSubmitting}
+          />
+          <div className="vin-transfer-optional-text">
+            <span className="vin-transfer-optional-title">
+              Choose a room now <span className="vin-transfer-optional-badge">Optional</span>
+            </span>
+            <span className="vin-transfer-optional-sub">
+              Leave unchecked to transfer to {targetCenterName || 'this center'} without choosing a room yet.
+            </span>
+          </div>
+        </label>
+
+        {/* Optional Room Grid when "Choose a Room Now" is active */}
+        {!assignLater && (
+          <>
+            <div className="vin-room-list-header">
+              <span className="vin-room-list-title">ROOMS AT {targetCenterName.toUpperCase()}</span>
+              <button
+                type="button"
+                className="vin-auto-assign-action-btn"
+                onClick={handleAutoPickRoom}
+                disabled={!rooms.length || isSubmitting}
+              >
+                <Sparkles size={12} style={{ display: 'inline', marginRight: 4, verticalAlign: '-1px' }} />
+                Auto-Pick
+              </button>
+            </div>
+            <div className="vin-room-cards-container" style={{ maxHeight: 220, overflowY: 'auto' }}>
+              {rooms.length === 0 ? (
+                <p className="vin-room-empty">No rooms configured for {targetCenterName}. Use &ldquo;Assign Room Later&rdquo; instead.</p>
+              ) : (
+                rooms.map((room) => {
+                  const remaining = Math.max(0, (room.capacity || 0) - (room.occupied || 0));
+                  const percentFilled = room.capacity > 0 ? Math.min(100, Math.round(((room.occupied || 0) / room.capacity) * 100)) : 0;
+                  const isCurrent = isCurrentRoom(room);
+                  const isSelected = selectedRoom?.id === room.id;
+                  const hasCapacity = remaining >= neededSlots;
+                  const isFull = remaining <= 0;
+
+                  let cardCls = 'available';
+                  if (isCurrent) cardCls = 'current';
+                  else if (isSelected) cardCls = 'selected';
+                  else if (isFull) cardCls = 'full';
+                  else if (!hasCapacity) cardCls = 'insufficient';
+
+                  return (
+                    <div key={room.dbId || room.id} className={`vin-room-card-box ${cardCls}`}>
+                      <div className="vin-room-card-top-row">
+                        <div>
+                          <div className="vin-room-card-id">{room.id}</div>
+                          <div className="vin-room-card-subname">{room.name}</div>
+                        </div>
+                        <span className={`vin-room-status-chip ${isCurrent ? 'current' : isFull ? 'full' : hasCapacity ? 'available' : 'low'}`}>
+                          {isCurrent ? 'Current Room' : isFull ? 'Full (0 free)' : `${remaining} free`}
+                        </span>
+                      </div>
+                      <div className="vin-room-progress-track">
+                        <div
+                          className={`vin-room-progress-bar ${isFull ? 'full' : percentFilled > 75 ? 'warn' : 'ok'}`}
+                          style={{ width: `${percentFilled}%` }}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isCurrent || !hasCapacity || isSubmitting}
+                        className={`vin-room-select-btn ${isCurrent ? 'btn-current' : isSelected ? 'btn-selected' : hasCapacity ? 'btn-fit' : 'btn-disabled'}`}
+                        onClick={() => setSelectedRoom(room)}
+                      >
+                        {isCurrent ? 'Current Room ✓' : isSelected ? `Selected (${room.id}) ✓` : hasCapacity ? `Select ${room.id}` : 'No Space'}
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </>
+        )}
+
+        {/* Feedback overlay */}
+        {feedback && (
+          <div className="vin-room-result-overlay" onClick={dismissFeedback}>
+            <div
+              className={`vin-room-result-panel ${feedback.type}`}
+              role="alertdialog"
+              aria-modal="true"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="vin-room-result-icon">
+                {feedback.type === 'error' ? <AlertTriangle size={24} /> : <CheckCircle2 size={24} />}
+              </div>
+              <h3>{feedback.type === 'success' ? 'Household Transferred' : feedback.type === 'error' ? 'Unable to Transfer' : 'Transfer Notice'}</h3>
+              <p>{feedback.message}</p>
+              <button type="button" onClick={dismissFeedback}>
+                {feedback.type === 'success' ? 'Done' : 'OK'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Sheet Actions */}
+        <div className="vin-transfer-sheet-footer">
+          <button
+            type="button"
+            className="vin-hh-filter-pill"
+            onClick={onClose}
+            disabled={isSubmitting}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="vin-hh-filter-sheet-apply"
+            style={{ flex: 1, marginTop: 0 }}
+            onClick={handleConfirmTransfer}
+            disabled={isSubmitting || !targetCenterId || (!assignLater && !selectedRoom)}
+          >
+            {isSubmitting
+              ? 'Transferring...'
+              : assignLater
+              ? 'Transfer to Center'
+              : `Transfer to ${selectedRoom?.id || 'Room'}`}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /* ══════════════════════════════════════════════
    MAIN PAGE
    ══════════════════════════════════════════════ */
@@ -681,6 +1103,7 @@ export default function MobileHouseholds() {
   const [openFilter, setOpenFilter] = useState(null);
   const [selectedHousehold, setSelectedHousehold] = useState(null);
   const [assigningHousehold, setAssigningHousehold] = useState(null);
+  const [transferringHousehold, setTransferringHousehold] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [centerAssignments, setCenterAssignments] = useState([]);
   const [assignmentsLoadedCenterId, setAssignmentsLoadedCenterId] = useState('');
@@ -840,6 +1263,7 @@ export default function MobileHouseholds() {
     pageSize,
     search: debouncedSearch,
     assignedLocations,
+    stationCenterId: queryCenterId,
     purok: activePurokFilter === 'All Puroks' ? '' : activePurokFilter,
     evacueeStatus: filterStatus === 'All' ? '' : filterStatus,
     centersList: centers,
@@ -862,25 +1286,30 @@ export default function MobileHouseholds() {
   }, [selectedHousehold, queryCenterId, centerAssignments, assignedCenterObj, assignedCenter]);
   const displayedAssigningHousehold = assigningHousehold;
 
-  const centerRooms = useMemo(() => Object.fromEntries(centers.map((center) => {
-    const rooms = (center.rooms || []).map((room) => {
-      const activePlacements = (placements || []).filter(
-        (p) =>
-          p.status === 'Evacuated' &&
-          p.center_id === center.id &&
-          ((room.dbId && p.room_id === room.dbId) || p.room_id === room.id || p.room_name === room.name)
-      );
-      const occupied = activePlacements.reduce(
-        (sum, p) => sum + (p.household?.familyCount || 1),
-        0
-      );
-      return {
-        ...room,
-        occupied,
-      };
-    });
-    return [center.id, rooms];
-  })), [centers, placements]);
+  const centerRooms = useMemo(() => {
+    const activeEventPlacements = (placements || []).filter((p) => p.status === 'Evacuated');
+    const hasPlacements = activeEventPlacements.length > 0;
+    return Object.fromEntries(centers.map((center) => {
+      const rooms = (center.rooms || []).map((room) => {
+        const matchingPlacements = activeEventPlacements.filter(
+          (p) =>
+            p.center_id === center.id &&
+            ((room.dbId && p.room_id === room.dbId) || p.room_id === room.id || p.room_name === room.name)
+        );
+        const occupied = hasPlacements
+          ? matchingPlacements.reduce((sum, p) => sum + getPlacementMemberCount(p, households), 0)
+          : households
+              .filter((h) => h.evacueeStatus === 'Active' && h.centerId === center.id)
+              .filter((h) => (room.dbId && h.roomId === room.dbId) || h.room === room.id || h.room === room.name)
+              .reduce((sum, h) => sum + (h.familyCount || 1), 0);
+        return {
+          ...room,
+          occupied,
+        };
+      });
+      return [center.id, rooms];
+    }));
+  }, [centers, placements, households]);
   const [toastMsg, setToastMsg] = useState('');
   const [modalMode, setModalMode] = useState(null);
   const [showLeaveRegisterConfirm, setShowLeaveRegisterConfirm] = useState(false);
@@ -891,6 +1320,8 @@ export default function MobileHouseholds() {
   const [draftRestored, setDraftRestored] = useState(false);
   const [draftStorageError, setDraftStorageError] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [memberDraft, setMemberDraft] = useState(null);
+  const [memberDraftError, setMemberDraftError] = useState('');
 
   /* ── Form pickers for register/edit ── */
   const [showFormCenterPicker, setShowFormCenterPicker] = useState(false);
@@ -1029,7 +1460,9 @@ export default function MobileHouseholds() {
   /* ── Room assignment ── */
   const handleAssignRoom = async (hhId, selectedRoom, centerId) => {
     const center = centers.find((item) => item.id === centerId);
-    const room = centerRooms[centerId]?.find((item) => item.id === selectedRoom?.id);
+    const room = centerRooms[centerId]?.find((item) =>
+      (item.dbId && selectedRoom?.dbId && item.dbId === selectedRoom.dbId) || item.id === selectedRoom?.id
+    );
     if (!center?.id || !room) {
       return { success: false, message: 'Could not find that evacuation center or room in the database.' };
     }
@@ -1086,6 +1519,61 @@ export default function MobileHouseholds() {
     } catch (error) {
       console.error('Could not save household room assignment:', error);
       return { success: false, message: `Could not assign room: ${error.message || 'Please try again.'}` };
+    }
+  };
+
+  /* ── Transfer to another evacuation center (with or without room) ── */
+  const handleTransferCenter = async (hhId, { centerId, room = null, assignRoomLater = true }) => {
+    const targetCenter = centers.find((item) => item.id === centerId);
+    if (!targetCenter?.id) {
+      return { success: false, message: 'Could not find that destination evacuation center.' };
+    }
+
+    const household =
+      masterlistHouseholds.find((item) => item.id === hhId) ||
+      households.find((item) => item.id === hhId) ||
+      (selectedHousehold?.id === hhId ? selectedHousehold : null) ||
+      (transferringHousehold?.id === hhId ? transferringHousehold : null);
+    const resolvedCenterName = targetCenter.displayName || targetCenter.name;
+    const resolvedRoomName = assignRoomLater ? 'Unassigned' : (room?.name || room?.id || 'Unassigned');
+
+    try {
+      const eventId = activeEvent?.status === 'Active' && activeEvent.id !== 'default-active-event'
+        ? activeEvent.id
+        : null;
+      await transferHouseholdRoom({
+        householdId: hhId,
+        eventId,
+        centerId: targetCenter.id,
+        centerName: resolvedCenterName,
+        roomId: assignRoomLater ? null : (room?.dbId || null),
+        roomName: resolvedRoomName,
+        assignRoomLater,
+        householdSnapshot: household,
+      });
+
+      const patchedFields = {
+        centerId: targetCenter.id,
+        center: resolvedCenterName,
+        roomId: assignRoomLater ? null : (room?.dbId || null),
+        room: resolvedRoomName,
+        evacueeStatus: assignRoomLater ? 'Not Active' : 'Active',
+        status: assignRoomLater ? 'Not Active' : 'Evacuated',
+      };
+
+      if (selectedHousehold?.id === hhId) {
+        setSelectedHousehold((prev) => (prev ? { ...prev, ...patchedFields } : prev));
+      }
+      if (transferringHousehold?.id === hhId) {
+        setTransferringHousehold((prev) => (prev ? { ...prev, ...patchedFields } : prev));
+      }
+
+      Promise.all([refreshHouseholds(), refreshPlacements(), refreshMasterlist?.()])
+        .catch((refreshError) => console.warn('Could not refresh household transfer views:', refreshError));
+      return { success: true };
+    } catch (error) {
+      console.error('Could not transfer household to center:', error);
+      return { success: false, message: `Could not transfer household: ${error.message || 'Please try again.'}` };
     }
   };
 
@@ -1352,19 +1840,55 @@ export default function MobileHouseholds() {
     }
   };
 
-  const addMember = () =>
+  const addMember = () => {
+    setMemberDraftError('');
+    setMemberDraft({
+      name: '',
+      firstName: '',
+      middleName: '',
+      lastName: '',
+      age: '',
+      sex: 'Female',
+      relationship: 'Member',
+      occupation: '',
+      vulnerabilities: [],
+      monthlyIncome: '',
+      hasWorkedDole: null,
+      doleEmploymentYear: '',
+      hasReceivedGovernmentAssistance: null,
+      govAssistanceAvailed: [],
+      governmentAssistanceYear: '',
+      hasReceivedReliefAssistance: null,
+      otherIncomeSource: '',
+      floodDepthLevel: '',
+      characteristicsRemarks: '',
+    });
+  };
+
+  const handleConfirmAddMember = () => {
+    if (!memberDraft) return;
+    const first = (memberDraft.firstName || '').trim();
+    const last = (memberDraft.lastName || '').trim();
+    if (!first || !last) {
+      setMemberDraftError('Please enter both first name and last name.');
+      return;
+    }
+    if (memberDraft.age === '' || memberDraft.age == null || Number(memberDraft.age) < 0 || Number(memberDraft.age) > 120) {
+      setMemberDraftError('Please enter a valid age (0–120).');
+      return;
+    }
+    const fullName = joinFullName({
+      firstName: first,
+      middleName: memberDraft.middleName,
+      lastName: last,
+    });
     setActiveForm((p) => ({
       ...p,
-      members: [...p.members, {
-        name: '', firstName: '', middleName: '', lastName: '',
-        age: '', sex: 'Female', relationship: 'Member',
-        occupation: '', vulnerabilities: [],
-        monthlyIncome: '', hasWorkedDole: null, doleEmploymentYear: '',
-        hasReceivedGovernmentAssistance: null, govAssistanceAvailed: [],
-        governmentAssistanceYear: '', hasReceivedReliefAssistance: null,
-        otherIncomeSource: '', floodDepthLevel: '', characteristicsRemarks: '',
-      }],
+      members: [...p.members, { ...memberDraft, firstName: first, lastName: last, name: fullName }],
     }));
+    setMemberDraft(null);
+    setMemberDraftError('');
+  };
   const removeMember = (idx) => {
     setValidationErrors((previous) => Object.fromEntries(
       Object.entries(previous).filter(([field]) => !field.startsWith('member-'))
@@ -1541,6 +2065,7 @@ export default function MobileHouseholds() {
       {/* Legend */}
       <div className="vin-hh-legend">
         <span className="vin-hh-legend-dot issued" /> Active
+        <span className="vin-hh-legend-dot needsroom" /> Needs Room
         <span className="vin-hh-legend-dot notissued" /> Not Active
       </div>
 
@@ -1572,9 +2097,16 @@ export default function MobileHouseholds() {
                   const assignedToSelectedCenter = Boolean(queryCenterId) && centerAssignments.some((assignment) =>
                     assignmentMatchesHousehold(assignment, item)
                   );
-                  const itemCenterName = assignedToSelectedCenter
-                    ? assignedCenterObj?.displayName || assignedCenterObj?.name || assignedCenter || item.center
-                    : item.center;
+                  const isAtSelectedStation = Boolean(queryCenterId) && (
+                    item.centerId === queryCenterId ||
+                    (!item.centerId && assignedToSelectedCenter)
+                  );
+                  const itemCenterName = item.centerId
+                    ? item.center
+                    : assignedToSelectedCenter
+                      ? (assignedCenterObj?.displayName || assignedCenterObj?.name || assignedCenter || item.center)
+                      : item.center;
+                  const needsRoom = isHouseholdNeedsRoom(item);
 
                   return (
                   <tr
@@ -1593,12 +2125,14 @@ export default function MobileHouseholds() {
                             {item.room && item.room !== 'Unassigned' ? (
                               <span>{item.room.startsWith('Room') ? item.room : `Room ${item.room}`}</span>
                             ) : (
-                              <span className="vin-mob-unassigned-tag">No Room</span>
+                              <span className="vin-mob-unassigned-tag">
+                                {needsRoom ? 'Needs Room' : 'No Room'}
+                              </span>
                             )}
                             <span className="vin-mob-sub-dot">•</span>
                             <span>{item.familyCount} pers.</span>
                             <span className="vin-mob-sub-dot">•</span>
-                            <span className={assignedToSelectedCenter ? 'vin-mob-sub-current-station' : 'vin-mob-sub-other-center'}>
+                            <span className={isAtSelectedStation ? 'vin-mob-sub-current-station' : 'vin-mob-sub-other-center'}>
                               <Building2 size={13} style={{ display: 'inline', marginRight: 4, verticalAlign: '-2px' }} />
                               {itemCenterName.split(' ').slice(0, 2).join(' ')}
                             </span>
@@ -1612,6 +2146,14 @@ export default function MobileHouseholds() {
                                 item.room &&
                                 item.room.trim().toLowerCase() !== 'unassigned'
                               );
+                              if (needsRoom) {
+                                return (
+                                  <span className="vin-hh-badge-needsroom">
+                                    <Clock size={11} />
+                                    <span>Waiting for Room</span>
+                                  </span>
+                                );
+                              }
                               return (
                                 <span className={isActive ? 'vin-hh-badge-issued' : 'vin-hh-badge-notissued'}>
                                   <img
@@ -1639,6 +2181,18 @@ export default function MobileHouseholds() {
                           title="Assign household to room"
                         >
                           Assign
+                        </button>
+                        <button
+                          type="button"
+                          className="vin-mob-row-transfer"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setTransferringHousehold(item);
+                          }}
+                          aria-label={`Transfer ${item.name} to another center`}
+                          title="Transfer to another center"
+                        >
+                          <ArrowRightLeft size={13} />
                         </button>
                         <button
                           type="button"
@@ -1717,10 +2271,28 @@ export default function MobileHouseholds() {
       {assigningHousehold && (
         <RoomAssignSheet
           household={displayedAssigningHousehold}
-          center={currentCenter}
+          center={
+            (displayedAssigningHousehold?.centerId &&
+              centers.find((c) => c.id === displayedAssigningHousehold.centerId)) ||
+            currentCenter
+          }
+          centers={centers}
           centerRooms={centerRooms}
           onAssign={handleAssignRoom}
+          onOpenTransfer={(hh) => setTransferringHousehold(hh)}
           onClose={() => setAssigningHousehold(null)}
+        />
+      )}
+
+      {/* ── TRANSFER TO ANOTHER EVACUATION CENTER SHEET ── */}
+      {transferringHousehold && (
+        <TransferCenterSheet
+          household={transferringHousehold}
+          centers={centers}
+          centerRooms={centerRooms}
+          currentStationId={queryCenterId}
+          onTransfer={handleTransferCenter}
+          onClose={() => setTransferringHousehold(null)}
         />
       )}
 
@@ -2212,6 +2784,314 @@ export default function MobileHouseholds() {
           </div>
         </div>
       )}
+      {/* ── ADD FAMILY MEMBER POPUP MODAL ── */}
+      {memberDraft && (
+        <div className="vin-mob-sheet-overlay" style={{ zIndex: 1050, alignItems: 'center', padding: 16 }} onClick={() => setMemberDraft(null)}>
+          <div className="vin-mob-sheet-content" style={{ maxWidth: 460, borderRadius: 20 }} onClick={(e) => e.stopPropagation()}>
+            <div className="vin-mob-sheet-header">
+              <h2 className="vin-mob-sheet-title" style={{ fontSize: '1.15rem' }}>Add Family Member</h2>
+              <button type="button" className="vin-mob-sheet-close" onClick={() => setMemberDraft(null)} aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <div className="vin-mob-input-group">
+                  <label className="vin-mob-input-label">FIRST NAME *</label>
+                  <input
+                    type="text"
+                    className="vin-mob-select"
+                    placeholder="First name"
+                    value={memberDraft.firstName}
+                    onChange={(e) => {
+                      setMemberDraftError('');
+                      setMemberDraft((prev) => ({ ...prev, firstName: e.target.value }));
+                    }}
+                    autoFocus
+                  />
+                </div>
+                <div className="vin-mob-input-group">
+                  <label className="vin-mob-input-label">LAST NAME *</label>
+                  <input
+                    type="text"
+                    className="vin-mob-select"
+                    placeholder="Last name"
+                    value={memberDraft.lastName}
+                    onChange={(e) => {
+                      setMemberDraftError('');
+                      setMemberDraft((prev) => ({ ...prev, lastName: e.target.value }));
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="vin-mob-input-group">
+                <label className="vin-mob-input-label">MIDDLE NAME</label>
+                <input
+                  type="text"
+                  className="vin-mob-select"
+                  placeholder="Middle name (optional)"
+                  value={memberDraft.middleName}
+                  onChange={(e) => setMemberDraft((prev) => ({ ...prev, middleName: e.target.value }))}
+                />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.3fr', gap: 8 }}>
+                <div className="vin-mob-input-group">
+                  <label className="vin-mob-input-label">AGE *</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="120"
+                    className="vin-mob-select"
+                    placeholder="Age"
+                    value={memberDraft.age}
+                    onChange={(e) => {
+                      setMemberDraftError('');
+                      setMemberDraft((prev) => ({ ...prev, age: e.target.value }));
+                    }}
+                  />
+                </div>
+                <div className="vin-mob-input-group">
+                  <label className="vin-mob-input-label">SEX</label>
+                  <select
+                    className="vin-mob-select"
+                    value={memberDraft.sex}
+                    onChange={(e) => setMemberDraft((prev) => ({ ...prev, sex: e.target.value }))}
+                  >
+                    <option value="Female">Female</option>
+                    <option value="Male">Male</option>
+                  </select>
+                </div>
+                <div className="vin-mob-input-group">
+                  <label className="vin-mob-input-label">VULNERABILITY</label>
+                  <div
+                    className="vin-mob-select"
+                    style={{
+                      padding: '8px 10px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      cursor: 'pointer',
+                      boxSizing: 'border-box',
+                      minHeight: 38,
+                    }}
+                    onClick={() => setShowFormCategoryPicker({ target: 'memberDraft' })}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => e.key === 'Enter' && setShowFormCategoryPicker({ target: 'memberDraft' })}
+                  >
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '0.82rem' }}>
+                      {Array.isArray(memberDraft.vulnerabilities) && memberDraft.vulnerabilities.length > 0
+                        ? memberDraft.vulnerabilities.join(', ')
+                        : 'None'}
+                    </span>
+                    <ChevronDown size={14} style={{ color: '#64748b', flexShrink: 0 }} />
+                  </div>
+                </div>
+              </div>
+
+              <div className="vin-mob-input-group">
+                <label className="vin-mob-input-label">RELATIONSHIP TO HOUSEHOLD HEAD</label>
+                <select
+                  className="vin-mob-select"
+                  value={memberDraft.relationship}
+                  onChange={(e) => setMemberDraft((prev) => ({ ...prev, relationship: e.target.value }))}
+                >
+                  {HOUSEHOLD_RELATIONSHIPS.map((rel) => (
+                    <option key={rel} value={rel}>{rel}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="vin-mob-input-group">
+                <label className="vin-mob-input-label">OCCUPATION</label>
+                <select
+                  className="vin-mob-select"
+                  value={memberDraft.occupation}
+                  onChange={(e) => setMemberDraft((prev) => ({ ...prev, occupation: e.target.value }))}
+                >
+                  <option value="">Select occupation (optional)</option>
+                  {OCCUPATION_OPTIONS.map((occ) => (
+                    <option key={occ} value={occ}>{occ}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 4 }}>
+                <span className="vin-mob-input-label">MEMBER PROFILE</span>
+                <div className="vin-mob-input-group">
+                  <label className="vin-mob-input-label">MONTHLY INCOME</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="99999999.99"
+                    step="0.01"
+                    placeholder="0.00"
+                    className="vin-mob-select"
+                    value={memberDraft.monthlyIncome ?? ''}
+                    onChange={(e) => setMemberDraft((prev) => ({ ...prev, monthlyIncome: e.target.value }))}
+                  />
+                </div>
+
+                <div className="vin-mob-input-group">
+                  <label className="vin-mob-input-label">WORKED IN DOLE BEFORE?</label>
+                  <select
+                    className="vin-mob-select"
+                    value={memberDraft.hasWorkedDole == null ? '' : memberDraft.hasWorkedDole ? 'yes' : 'no'}
+                    onChange={(e) => {
+                      const val = e.target.value === '' ? null : e.target.value === 'yes';
+                      setMemberDraft((prev) => ({
+                        ...prev,
+                        hasWorkedDole: val,
+                        doleEmploymentYear: val ? prev.doleEmploymentYear : '',
+                      }));
+                    }}
+                  >
+                    <option value="">Select yes or no</option>
+                    <option value="yes">Yes</option>
+                    <option value="no">No</option>
+                  </select>
+                </div>
+
+                {memberDraft.hasWorkedDole === true && (
+                  <div className="vin-mob-input-group">
+                    <label className="vin-mob-input-label">WHEN? (YEAR)</label>
+                    <input
+                      type="number"
+                      min="1900"
+                      max={new Date().getFullYear()}
+                      step="1"
+                      placeholder="Year"
+                      className="vin-mob-select"
+                      value={memberDraft.doleEmploymentYear ?? ''}
+                      onChange={(e) => setMemberDraft((prev) => ({ ...prev, doleEmploymentYear: e.target.value }))}
+                    />
+                  </div>
+                )}
+
+                <div className="vin-mob-input-group">
+                  <label className="vin-mob-input-label">GOVERNMENT ASSISTANCE RECEIVED?</label>
+                  <select
+                    className="vin-mob-select"
+                    value={memberDraft.hasReceivedGovernmentAssistance == null ? '' : memberDraft.hasReceivedGovernmentAssistance ? 'yes' : 'no'}
+                    onChange={(e) => {
+                      const val = e.target.value === '' ? null : e.target.value === 'yes';
+                      setMemberDraft((prev) => ({
+                        ...prev,
+                        hasReceivedGovernmentAssistance: val,
+                        govAssistanceAvailed: val ? prev.govAssistanceAvailed : [],
+                        governmentAssistanceYear: val ? prev.governmentAssistanceYear : '',
+                      }));
+                    }}
+                  >
+                    <option value="">Select yes or no</option>
+                    <option value="yes">Yes</option>
+                    <option value="no">No</option>
+                  </select>
+                </div>
+
+                {memberDraft.hasReceivedGovernmentAssistance === true && (
+                  <div className="vin-mob-input-group">
+                    <label className="vin-mob-input-label">YEAR ACQUIRED</label>
+                    <input
+                      type="number"
+                      min="1900"
+                      max={new Date().getFullYear()}
+                      step="1"
+                      placeholder="Year"
+                      className="vin-mob-select"
+                      value={memberDraft.governmentAssistanceYear ?? ''}
+                      onChange={(e) => setMemberDraft((prev) => ({ ...prev, governmentAssistanceYear: e.target.value }))}
+                    />
+                  </div>
+                )}
+
+                <div className="vin-mob-input-group">
+                  <label className="vin-mob-input-label">RECEIVED ANY RELIEF ASSISTANCE?</label>
+                  <select
+                    className="vin-mob-select"
+                    value={memberDraft.hasReceivedReliefAssistance == null ? '' : memberDraft.hasReceivedReliefAssistance ? 'yes' : 'no'}
+                    onChange={(e) => {
+                      const val = e.target.value === '' ? null : e.target.value === 'yes';
+                      setMemberDraft((prev) => ({ ...prev, hasReceivedReliefAssistance: val }));
+                    }}
+                  >
+                    <option value="">Select yes or no</option>
+                    <option value="yes">Yes</option>
+                    <option value="no">No</option>
+                  </select>
+                </div>
+
+                <div className="vin-mob-input-group">
+                  <label className="vin-mob-input-label">OTHER SOURCE OF INCOME</label>
+                  <input
+                    type="text"
+                    maxLength={200}
+                    placeholder="Other source of income"
+                    className="vin-mob-select"
+                    value={memberDraft.otherIncomeSource ?? ''}
+                    onChange={(e) => setMemberDraft((prev) => ({ ...prev, otherIncomeSource: e.target.value }))}
+                  />
+                </div>
+
+                <div className="vin-mob-input-group">
+                  <label className="vin-mob-input-label">FLOOD DEPTH</label>
+                  <select
+                    className="vin-mob-select"
+                    value={memberDraft.floodDepthLevel ?? ''}
+                    onChange={(e) => setMemberDraft((prev) => ({ ...prev, floodDepthLevel: e.target.value }))}
+                  >
+                    <option value="">Select flood depth</option>
+                    {(HOUSEHOLD_PROFILE_OPTIONS.floodDepthLevel || []).map((opt) => (
+                      <option key={opt} value={opt}>{opt}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="vin-mob-input-group">
+                  <label className="vin-mob-input-label">CHARACTERISTICS / REMARKS</label>
+                  <input
+                    type="text"
+                    maxLength={200}
+                    placeholder="Characteristics / remarks (optional)"
+                    className="vin-mob-select"
+                    value={memberDraft.characteristicsRemarks ?? ''}
+                    onChange={(e) => setMemberDraft((prev) => ({ ...prev, characteristicsRemarks: e.target.value }))}
+                  />
+                </div>
+              </div>
+
+              {memberDraftError && (
+                <div style={{ color: '#dc2626', fontSize: '0.82rem', fontWeight: 600 }}>
+                  {memberDraftError}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: 10, marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="vin-hh-filter-pill"
+                  style={{ flex: 1, justifyContent: 'center' }}
+                  onClick={() => setMemberDraft(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="vin-hh-filter-sheet-apply"
+                  style={{ flex: 1, marginTop: 0 }}
+                  onClick={handleConfirmAddMember}
+                >
+                  Add Member
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showHouseholdReview && modalMode && (
         <HouseholdReviewModal
           form={activeForm}
@@ -2230,13 +3110,10 @@ export default function MobileHouseholds() {
           showAllOption={false}
           allCentersSub="Select the evacuation center for this household"
           onSelect={(c) => {
-            const selectedCenter = centers.find(
-              (item) => item.displayName === c || item.name === c
-            );
             setActiveForm((prev) => ({
               ...prev,
               center: c,
-              room: selectedCenter?.rooms?.[0]?.name || 'Unassigned',
+              room: prev.center !== c ? 'Unassigned' : (prev.room || 'Unassigned'),
             }));
             setShowFormCenterPicker(false);
           }}
@@ -2265,17 +3142,23 @@ export default function MobileHouseholds() {
       {showFormCategoryPicker && (
         <CategorySelectSheet
           selected={
-            showFormCategoryPicker.target === 'member'
-              ? activeForm.members[showFormCategoryPicker.index]?.vulnerabilities || []
-              : activeForm.vulnerabilities || []
+            showFormCategoryPicker.target === 'memberDraft'
+              ? memberDraft?.vulnerabilities || []
+              : showFormCategoryPicker.target === 'member'
+                ? activeForm.members[showFormCategoryPicker.index]?.vulnerabilities || []
+                : activeForm.vulnerabilities || []
           }
           title={
-            showFormCategoryPicker.target === 'member'
-              ? `Vulnerabilities for ${activeForm.members[showFormCategoryPicker.index]?.name || `Member #${showFormCategoryPicker.index + 1}`}`
-              : 'Household Head Vulnerabilities'
+            showFormCategoryPicker.target === 'memberDraft'
+              ? 'New Member Vulnerabilities'
+              : showFormCategoryPicker.target === 'member'
+                ? `Vulnerabilities for ${activeForm.members[showFormCategoryPicker.index]?.name || `Member #${showFormCategoryPicker.index + 1}`}`
+                : 'Household Head Vulnerabilities'
           }
           onSelect={(cats) => {
-            if (showFormCategoryPicker.target === 'member') {
+            if (showFormCategoryPicker.target === 'memberDraft') {
+              setMemberDraft((prev) => (prev ? { ...prev, vulnerabilities: cats } : prev));
+            } else if (showFormCategoryPicker.target === 'member') {
               const u = [...activeForm.members];
               u[showFormCategoryPicker.index].vulnerabilities = cats;
               setActiveForm((prev) => ({ ...prev, members: u }));

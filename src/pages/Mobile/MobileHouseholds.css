@@ -278,6 +278,7 @@
   margin-right: 4px;
 }
 .vin-hh-legend-dot.issued    { background: #15803d; }
+.vin-hh-legend-dot.needsroom { background: #d97706; }
 .vin-hh-legend-dot.notissued { background: #b91c1c; }
 
 /* ── Grid of tiles ── */
@@ -365,6 +366,19 @@
   background: #dcfce7;
   color: #166534;
   border: 1px solid #86efac;
+  border-radius: 20px;
+  padding: 3px 9px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.vin-hh-badge-needsroom {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #fef3c7;
+  color: #b45309;
+  border: 1px solid #fcd34d;
   border-radius: 20px;
   padding: 3px 9px;
   font-size: 0.72rem;
@@ -1575,4 +1589,131 @@
   padding: 1px 6px;
   border-radius: 4px;
   font-size: 0.72rem;
+}
+
+/* ── Row Transfer Icon Button ── */
+.vin-mob-row-transfer {
+  background: #f5f3ff;
+  border: 1px solid #ddd6fe;
+  border-radius: 7px;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  padding: 6px;
+  color: #6b21a8;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+}
+.vin-mob-row-transfer:hover {
+  background: #ede9fe;
+  border-color: #c4b5fd;
+}
+@media (min-width: 640px) {
+  .vin-mob-row-transfer {
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+  }
+}
+
+.vin-room-switch-center-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #f5f3ff;
+  color: #6b21a8;
+  border: 1px solid #d8b4fe;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.vin-room-switch-center-btn:hover {
+  background: #ede9fe;
+}
+
+/* ── Optional Room Toggle in Transfer Center Sheet ── */
+.vin-transfer-optional-room {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  background: #f8fafc;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 11px 12px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.vin-transfer-optional-room:hover {
+  border-color: #c4b5fd;
+  background: #faf5ff;
+}
+.vin-transfer-optional-room.active {
+  border-color: #7c3aed;
+  background: #f5f3ff;
+}
+.vin-transfer-optional-room input[type="checkbox"] {
+  margin-top: 2px;
+  width: 16px;
+  height: 16px;
+  accent-color: #7c3aed;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.vin-transfer-optional-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.vin-transfer-optional-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #1e293b;
+}
+.vin-transfer-optional-room.active .vin-transfer-optional-title {
+  color: #6b21a8;
+}
+.vin-transfer-optional-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #64748b;
+  background: #e2e8f0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.vin-transfer-optional-room.active .vin-transfer-optional-badge {
+  background: #ddd6fe;
+  color: #6b21a8;
+}
+.vin-transfer-optional-sub {
+  font-size: 0.74rem;
+  color: #64748b;
+  line-height: 1.35;
+}
+
+.vin-room-card-box.selected {
+  border-color: #7c3aed;
+  background: #faf5ff;
+  box-shadow: 0 0 0 2px rgba(124, 58, 237, 0.15);
+}
+.vin-room-select-btn.btn-selected {
+  background: #6b21a8;
+  color: #ffffff;
+  border-color: #6b21a8;
+}
+
+.vin-transfer-sheet-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 4px;
 }

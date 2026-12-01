@@ -1853,3 +1853,126 @@
   gap: 10px;
   margin-top: 6px;
 }
+
+.vin-transfer-later-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1.5px solid #e2e8f0;
+  background: #f8fafc;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.vin-transfer-later-card:hover {
+  border-color: #c4b5fd;
+  background: #faf5ff;
+}
+.vin-transfer-later-card.active {
+  border-color: #7c3aed;
+  background: #f5f3ff;
+}
+.vin-transfer-later-card input[type="checkbox"] {
+  margin-top: 3px;
+  accent-color: #7c3aed;
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+.vin-transfer-later-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.vin-transfer-later-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: #1e293b;
+}
+.vin-transfer-later-card.active .vin-transfer-later-title {
+  color: #6b21a8;
+}
+.vin-transfer-later-desc {
+  font-size: 0.78rem;
+  color: #64748b;
+}
+
+.vin-awaiting-room-panel {
+  background: #fffbeb;
+  border: 1.5px solid #fde68a;
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+}
+.vin-awaiting-room-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.vin-awaiting-room-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: #92400e;
+}
+.vin-awaiting-room-sub {
+  font-size: 0.78rem;
+  color: #b45309;
+}
+.vin-awaiting-room-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.vin-awaiting-room-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: #ffffff;
+  border: 1px solid #fcd34d;
+  border-radius: 10px;
+  padding: 8px 12px;
+  min-width: 240px;
+  flex: 1 1 260px;
+}
+.vin-awaiting-room-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.vin-awaiting-room-info strong {
+  font-size: 0.85rem;
+  color: #0f172a;
+}
+.vin-awaiting-room-info span {
+  font-size: 0.75rem;
+  color: #64748b;
+}
+.vin-awaiting-assign-btn {
+  background: #d97706;
+  color: #ffffff;
+  border: none;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.vin-awaiting-assign-btn:hover:not(:disabled) {
+  background: #b45309;
+}
+.vin-awaiting-assign-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

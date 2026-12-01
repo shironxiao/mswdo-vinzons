@@ -45,10 +45,11 @@
 .vin-mobile-topbar {
   background: #581c87;
   color: #ffffff;
-  padding: 14px 18px;
+  padding: 12px 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   position: sticky;
   top: 0;
   z-index: 30;
@@ -61,25 +62,28 @@
 .vin-mobile-brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
+  flex: 1;
 }
 
 .vin-mobile-brand-logo {
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   object-fit: contain;
   flex-shrink: 0;
   border-radius: 6px;
 }
 
 .vin-mobile-brand-title {
-  font-size: 1.15rem;
+  font-size: clamp(0.95rem, 3.8vw, 1.15rem);
   font-weight: 800;
   color: #ffffff;
   letter-spacing: -0.01em;
   margin: 0;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .vin-mobile-brand-text {
@@ -92,20 +96,23 @@
 .vin-mobile-topbar-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 /* Offline/Online status pill */
 .vin-mobile-status-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   background-color: #ffffff;
-  padding: 5px 12px;
+  padding: 5px 10px;
   border-radius: 9999px;
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 700;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  flex-shrink: 0;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
   user-select: none;
   transition: all 0.2s ease;
