@@ -276,6 +276,15 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  position: sticky;
+  top: -24px;
+  z-index: 20;
+  background-color: #ffffff;
+  margin: -24px -20px 0;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid #f1f5f9;
+  border-top-left-radius: 24px;
+  border-top-right-radius: 24px;
 }
 
 .vin-mob-sheet-title {
