@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { FileText, Download } from 'lucide-react';
+import { ConfirmModal } from '../../components/ConfirmModal.jsx';
 import './MobileCommon.css';
 import './MobileSubpages.css';
 
@@ -7,13 +8,15 @@ export default function MobileReports() {
   const [reportType, setReportType] = useState('Household');
   const [center, setCenter] = useState('All Centers');
   const [room, setRoom] = useState('All Rooms');
+  const [message, setMessage] = useState('');
 
   const handleGenerate = (e) => {
     e.preventDefault();
-    alert(`Generating ${reportType} report for ${center} (UI only)`);
+    setMessage(`Generating ${reportType} report for ${center} (UI only).`);
   };
 
   return (
+    <>
     <div className="vin-mob-page">
       <header className="vin-mob-header">
         <div className="vin-mob-header-info">
@@ -89,5 +92,16 @@ export default function MobileReports() {
         </button>
       </form>
     </div>
+    <ConfirmModal
+      isOpen={Boolean(message)}
+      title="Report preview"
+      message={message}
+      confirmLabel="OK"
+      variant="info"
+      showCancelButton={false}
+      onConfirm={() => setMessage('')}
+      onCancel={() => setMessage('')}
+    />
+    </>
   );
 }

@@ -826,8 +826,15 @@ export async function searchHouseholdsFromDatabase(query, centersList = [], limi
  * Hook to consume households returned by Supabase with realtime updates.
  * Progressively streams all households in batches and accurately tracks the total count.
  */
-export function useHouseholds(centersList = [], { centerId = null, fetchAll = false } = {}) {
-  const cacheKey = centerId || (fetchAll ? 'all' : 'first-page');
+export function useHouseholds(centersList = [], {
+  centerId = null,
+  fetchAll = false,
+  pollingIntervalMs = 30000,
+  evacueeStatus = null,
+  progressiveLoading = true,
+} = {}) {
+  const cacheScope = centerId || (fetchAll ? 'all' : 'first-page');
+  const cacheKey = evacueeStatus ? `${cacheScope}:status:${evacueeStatus}` : cacheScope;
   const cachedHouseholds = householdRowsCache.get(cacheKey);
   const [households, setHouseholds] = useState(() => (
     cachedHouseholds
@@ -840,14 +847,21 @@ export function useHouseholds(centersList = [], { centerId = null, fetchAll = fa
   const [error, setError] = useState(null);
   const fetchSequence = useRef(0);
 
+  const fetchOfflineRows = useCallback(async () => {
+    const rows = centerId
+      ? await db.households.where('centerId').equals(centerId).toArray()
+      : await db.households.toArray();
+    return evacueeStatus
+      ? rows.filter((row) => row.evacueeStatus === evacueeStatus)
+      : rows;
+  }, [centerId, evacueeStatus]);
+
   // Instant render from local Dexie database for offline / low-data usage
   useEffect(() => {
     let isMounted = true;
     (async () => {
       try {
-        const offlineRows = centerId
-          ? await db.households.where('centerId').equals(centerId).toArray()
-          : await db.households.toArray();
+        const offlineRows = await fetchOfflineRows();
         if (offlineRows.length > 0 && isMounted) {
           setHouseholds((curr) => (curr.length === 0 ? offlineRows : curr));
           setTotalCount((curr) => (curr === 0 ? offlineRows.length : curr));
@@ -858,18 +872,20 @@ export function useHouseholds(centersList = [], { centerId = null, fetchAll = fa
       }
     })();
     return () => { isMounted = false; };
-  }, [centerId]);
+  }, [fetchOfflineRows]);
 
   const fetchHouseholds = useCallback(async (force = false) => {
     const requestId = ++fetchSequence.current;
     if (!isOnline()) {
       try {
-        const offlineRows = centerId
-          ? await db.households.where('centerId').equals(centerId).toArray()
-          : await db.households.toArray();
+        const offlineRows = await fetchOfflineRows();
         if (requestId === fetchSequence.current) {
-          setHouseholds(offlineRows);
-          setTotalCount(offlineRows.length);
+          setHouseholds((current) => (
+            offlineRows.length > 0 || current.length === 0 ? offlineRows : current
+          ));
+          setTotalCount((current) => (
+            offlineRows.length > 0 || current === 0 ? offlineRows.length : current
+          ));
           setLoading(false);
           setIsLoadingMore(false);
           setError(null);
@@ -905,6 +921,7 @@ export function useHouseholds(centersList = [], { centerId = null, fetchAll = fa
         .from('households')
         .select('*', { count: 'exact', head: true });
       if (centerId) countQuery = countQuery.eq('center_id', centerId);
+      if (evacueeStatus) countQuery = countQuery.eq('evacuee_status', evacueeStatus);
       const { count, error: countErr } = await countQuery;
 
       if (!countErr && typeof count === 'number') {
@@ -921,6 +938,7 @@ export function useHouseholds(centersList = [], { centerId = null, fetchAll = fa
           .select(HOUSEHOLD_SUMMARY_SELECT)
           .order('created_at', { ascending: false });
         if (centerId) householdsQuery = householdsQuery.eq('center_id', centerId);
+        if (evacueeStatus) householdsQuery = householdsQuery.eq('evacuee_status', evacueeStatus);
         const { data, error } = await householdsQuery.range(from, from + BATCH_SIZE - 1);
         if (error) throw error;
         return data || [];
@@ -939,7 +957,7 @@ export function useHouseholds(centersList = [], { centerId = null, fetchAll = fa
         setHouseholds(householdRows.map((row) => normalizeHousehold(row, centersList)).filter(Boolean));
       };
 
-      if (!cached?.rows?.length) publishRows();
+      if (!cached?.rows?.length && progressiveLoading) publishRows();
 
       if (centerId || fetchAll) {
         if (typeof count === 'number') {
@@ -952,14 +970,14 @@ export function useHouseholds(centersList = [], { centerId = null, fetchAll = fa
             const batches = await Promise.all(offsets.map(fetchHouseholdBatch));
             if (requestId !== fetchSequence.current) return;
             batches.forEach((batch) => householdRows.push(...batch));
-            if (!cached?.rows?.length) publishRows();
+            if (!cached?.rows?.length && progressiveLoading) publishRows();
           }
         } else {
           for (let offset = BATCH_SIZE; ; offset += BATCH_SIZE) {
             if (requestId !== fetchSequence.current) return;
             const batch = await fetchHouseholdBatch(offset);
             householdRows.push(...batch);
-            if (!cached?.rows?.length) publishRows();
+            if (!cached?.rows?.length && progressiveLoading) publishRows();
             if (batch.length < BATCH_SIZE) break;
           }
         }
@@ -992,9 +1010,7 @@ export function useHouseholds(centersList = [], { centerId = null, fetchAll = fa
       if (requestId !== fetchSequence.current) return;
       console.warn('Network issue in fetchHouseholds, checking Dexie cache:', err?.message || err);
       try {
-        const offlineRows = centerId
-          ? await db.households.where('centerId').equals(centerId).toArray()
-          : await db.households.toArray();
+        const offlineRows = await fetchOfflineRows();
         if (offlineRows.length > 0) {
           setHouseholds(offlineRows);
           setTotalCount(offlineRows.length);
@@ -1010,7 +1026,15 @@ export function useHouseholds(centersList = [], { centerId = null, fetchAll = fa
         setIsLoadingMore(false);
       }
     }
-  }, [centersList, centerId, fetchAll, cacheKey]);
+  }, [
+    centersList,
+    centerId,
+    fetchAll,
+    cacheKey,
+    evacueeStatus,
+    fetchOfflineRows,
+    progressiveLoading,
+  ]);
 
   useEffect(() => {
     let refreshTimeout;
@@ -1046,9 +1070,11 @@ export function useHouseholds(centersList = [], { centerId = null, fetchAll = fa
     const refreshWhenVisible = () => {
       if (document.visibilityState === 'visible') scheduleRefresh();
     };
-    const refreshInterval = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && navigator.onLine) scheduleRefresh();
-    }, 30000);
+    const refreshInterval = pollingIntervalMs > 0
+      ? window.setInterval(() => {
+        if (document.visibilityState === 'visible' && navigator.onLine) scheduleRefresh();
+      }, pollingIntervalMs)
+      : null;
 
     window.addEventListener('online', refreshWhenOnline);
     window.addEventListener('focus', refreshWhenOnline);
@@ -1069,7 +1095,7 @@ export function useHouseholds(centersList = [], { centerId = null, fetchAll = fa
       householdSyncChannel?.removeEventListener('message', scheduleRefresh);
       supabase.removeChannel(channel);
     };
-  }, [fetchHouseholds, centerId]);
+  }, [fetchHouseholds, centerId, pollingIntervalMs]);
 
   const refreshHouseholds = useCallback(() => fetchHouseholds(true), [fetchHouseholds]);
 
@@ -1084,7 +1110,11 @@ export function useHouseholds(centersList = [], { centerId = null, fetchAll = fa
   };
 }
 
-export function useEventRoomPlacements(eventId, { includeMemberAgeDetails = false, centerId = null } = {}) {
+export function useEventRoomPlacements(eventId, {
+  includeMemberAgeDetails = false,
+  centerId = null,
+  pollingIntervalMs = 30000,
+} = {}) {
   const householdSelect = includeMemberAgeDetails
     ? HOUSEHOLD_DETAIL_SELECT
     : HOUSEHOLD_SUMMARY_SELECT;
@@ -1189,9 +1219,11 @@ export function useEventRoomPlacements(eventId, { includeMemberAgeDetails = fals
     const refreshWhenVisible = () => {
       if (document.visibilityState === 'visible') scheduleRefresh();
     };
-    const refreshInterval = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && navigator.onLine) scheduleRefresh();
-    }, 30000);
+    const refreshInterval = pollingIntervalMs > 0
+      ? window.setInterval(() => {
+        if (document.visibilityState === 'visible' && navigator.onLine) scheduleRefresh();
+      }, pollingIntervalMs)
+      : null;
 
     window.addEventListener('online', refreshWhenOnline);
     window.addEventListener('focus', refreshWhenOnline);
@@ -1210,7 +1242,7 @@ export function useEventRoomPlacements(eventId, { includeMemberAgeDetails = fals
       householdSyncChannel?.removeEventListener('message', scheduleRefresh);
       supabase.removeChannel(channel);
     };
-  }, [eventId, centerId, fetchPlacements, cacheKey]);
+  }, [eventId, centerId, fetchPlacements, cacheKey, pollingIntervalMs]);
 
   const refreshPlacements = useCallback(() => fetchPlacements(true), [fetchPlacements]);
   return { placements, refresh: refreshPlacements };

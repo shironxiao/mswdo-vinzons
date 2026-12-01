@@ -29,6 +29,7 @@ import {
   VINZONS_BARANGAYS,
 } from '../lib/householdService.js';
 import { fetchBarangayEvacuationAssignments } from '../lib/barangayEvacuationAssignments.js';
+import { ConfirmModal } from './ConfirmModal.jsx';
 import './PrintStubModal.css';
 
 const STANDARD_PUROKS = [
@@ -68,6 +69,7 @@ export function PrintStubModal({
   const [centerAssignments, setCenterAssignments] = useState([]);
   const [isGeneratingPrint, setIsGeneratingPrint] = useState(false);
   const [generationProgress, setGenerationProgress] = useState('');
+  const [printError, setPrintError] = useState('');
 
   // Single Household Server-Side Search & Pagination States
   const [searchHousehold, setSearchHousehold] = useState('');
@@ -282,9 +284,11 @@ export function PrintStubModal({
         autoPrint: true,
       });
 
-      openPrintWindow(html);
+      if (!openPrintWindow(html)) {
+        setPrintError('Allow pop-ups for this site to open the print window.');
+      }
     } catch (err) {
-      alert(`Could not generate stubs for printing: ${err.message || 'Error'}`);
+      setPrintError(`Could not generate stubs for printing: ${err.message || 'Unknown error'}`);
     } finally {
       setIsGeneratingPrint(false);
       setGenerationProgress('');
@@ -299,21 +303,28 @@ export function PrintStubModal({
   // Print single household stub
   const handlePrintSingle = () => {
     if (!selectedSingleHh) return;
-    const html = buildStubsHtml({
-      eventName,
-      centerName: selectedSingleHh.centerName || selectedCenter,
-      barangay: selectedSingleHh.barangay || 'Unassigned',
-      purok: selectedSingleHh.purok || 'Unassigned',
-      households: [selectedSingleHh],
-      isSingle: true,
-      autoPrint: true,
-    });
-    openPrintWindow(html);
+    try {
+      const html = buildStubsHtml({
+        eventName,
+        centerName: selectedSingleHh.centerName || selectedCenter,
+        barangay: selectedSingleHh.barangay || 'Unassigned',
+        purok: selectedSingleHh.purok || 'Unassigned',
+        households: [selectedSingleHh],
+        isSingle: true,
+        autoPrint: true,
+      });
+      if (!openPrintWindow(html)) {
+        setPrintError('Allow pop-ups for this site to open the print window.');
+      }
+    } catch (err) {
+      setPrintError(`Could not generate the household stub: ${err.message || 'Unknown error'}`);
+    }
   };
 
   if (!isOpen) return null;
 
   return (
+    <>
     <div className="vin-print-modal-overlay" onClick={onClose}>
       <div className="vin-print-modal-card" onClick={(e) => e.stopPropagation()}>
         {/* Loading Overlay */}
@@ -712,5 +723,16 @@ export function PrintStubModal({
         </div>
       </div>
     </div>
+    <ConfirmModal
+      isOpen={Boolean(printError)}
+      title="Unable to open print preview"
+      message={printError}
+      confirmLabel="OK"
+      variant="info"
+      showCancelButton={false}
+      onConfirm={() => setPrintError('')}
+      onCancel={() => setPrintError('')}
+    />
+    </>
   );
 }

@@ -3,6 +3,7 @@
 
 import { useContext, useEffect, useRef, useState } from 'react';
 import { EventContext } from '../context/eventContext.js';
+import { ConfirmModal } from './ConfirmModal.jsx';
 import { Check, AlertCircle, X, CalendarDays, History, ChevronDown, Search, LoaderCircle } from 'lucide-react';
 
 const DISASTER_TYPES = [
@@ -34,6 +35,7 @@ export default function EventSelector() {
   const [historySearch, setHistorySearch] = useState('');
   const [actionError, setActionError] = useState('');
   const [pendingAction, setPendingAction] = useState(null);
+  const [showConcludeConfirm, setShowConcludeConfirm] = useState(false);
   const triggerRef = useRef(null);
   const menuDialogRef = useRef(null);
   const historyDialogRef = useRef(null);
@@ -43,6 +45,7 @@ export default function EventSelector() {
   useEffect(() => {
     if (!showMenu) return undefined;
     const handleKeyDown = (event) => {
+      if (event.key === 'Escape' && showConcludeConfirm) return;
       if (event.key === 'Escape' && !isSubmitting && showHistory) setShowHistory(false);
       else if (event.key === 'Escape' && !isSubmitting) setShowMenu(false);
       else if (event.key === 'Tab') {
@@ -70,7 +73,7 @@ export default function EventSelector() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showMenu, showHistory, isSubmitting]);
+  }, [showMenu, showHistory, isSubmitting, showConcludeConfirm]);
 
   useEffect(() => {
     if (showMenu) {
@@ -125,8 +128,13 @@ export default function EventSelector() {
     }
   };
 
-  const handleConclude = async () => {
-    if (!window.confirm(`Conclude ${selectedEvent.event_name}?`)) return;
+  const handleConclude = () => {
+    setShowConcludeConfirm(true);
+  };
+
+  const confirmConclude = async () => {
+    if (!selectedEvent) return;
+    setShowConcludeConfirm(false);
     setActionError('');
     setPendingAction('conclude');
     try {
@@ -438,6 +446,15 @@ export default function EventSelector() {
           </section>
         </div>
       )}
+      <ConfirmModal
+        isOpen={showConcludeConfirm}
+        title="Conclude this operation?"
+        message={`Concluding ${selectedEvent?.event_name || 'this operation'} will mark it as historical and prevent further changes.`}
+        confirmLabel="Conclude Operation"
+        variant="warning"
+        onConfirm={confirmConclude}
+        onCancel={() => setShowConcludeConfirm(false)}
+      />
     </div>
   );
 }

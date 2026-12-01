@@ -19,6 +19,10 @@ function readCachedActiveEvent() {
   }
 }
 
+export function getCachedActiveEvent() {
+  return readCachedActiveEvent();
+}
+
 function writeCachedActiveEvent(event) {
   try {
     if (event) {

@@ -372,7 +372,7 @@ export function isCenterMatch(recordCenter, filterCenter, centersList = []) {
 /**
  * React hook for dynamic evacuation centers
  */
-export function useEvacuationCenters() {
+export function useEvacuationCenters({ pollingIntervalMs = 30000 } = {}) {
   const [centers, setCenters] = useState(() => getCachedCenters());
   const [loading, setLoading] = useState(true);
   const requestId = useRef(0);
@@ -381,7 +381,9 @@ export function useEvacuationCenters() {
     const currentRequest = ++requestId.current;
     const data = await fetchEvacuationCenters();
     if (currentRequest !== requestId.current) return;
-    setCenters(data);
+    setCenters((currentCenters) => (
+      JSON.stringify(currentCenters) === JSON.stringify(data) ? currentCenters : data
+    ));
     setLoading(false);
   }, []);
 
@@ -402,17 +404,17 @@ export function useEvacuationCenters() {
         scheduleRefresh
       )
       .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms' }, scheduleRefresh)
-      .subscribe((status) => {
-        if (status === 'SUBSCRIBED') scheduleRefresh();
-      });
+      .subscribe();
 
     const refreshWhenOnline = () => scheduleRefresh();
     const refreshWhenVisible = () => {
       if (document.visibilityState === 'visible') scheduleRefresh();
     };
-    const refreshInterval = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && navigator.onLine) scheduleRefresh();
-    }, 30000);
+    const refreshInterval = pollingIntervalMs > 0
+      ? window.setInterval(() => {
+        if (document.visibilityState === 'visible' && navigator.onLine) scheduleRefresh();
+      }, pollingIntervalMs)
+      : null;
 
     window.addEventListener('online', refreshWhenOnline);
     window.addEventListener('focus', refreshWhenOnline);
@@ -429,7 +431,7 @@ export function useEvacuationCenters() {
       document.removeEventListener('visibilitychange', refreshWhenVisible);
       supabase.removeChannel(channel);
     };
-  }, [loadData]);
+  }, [loadData, pollingIntervalMs]);
 
   return { centers, loading, refetch: loadData };
 }

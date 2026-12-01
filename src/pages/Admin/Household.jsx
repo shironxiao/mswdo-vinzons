@@ -49,6 +49,7 @@ import { importMasterlist } from '../../lib/masterlistImport.js';
 import AdminSearchInput from '../../components/AdminSearchInput.jsx';
 import HouseholdReviewModal from '../../components/HouseholdReviewModal.jsx';
 import { PrintStubModal } from '../../components/PrintStubModal.jsx';
+import { ConfirmModal } from '../../components/ConfirmModal.jsx';
 import {
   buildStubsHtml,
   openPrintWindow,
@@ -176,19 +177,19 @@ function findDuplicateHolder(households, targetHHId, memberName) {
    Print ALL issued stubs (delegates to stubPrintService)
    ────────────────────────────────────────────── */
 function printAllStubs(issuedList, eventName = 'Relief Operation') {
-  if (!issuedList || issuedList.length === 0) return;
+  if (!issuedList || issuedList.length === 0) return true;
   const html = buildStubsHtml({
     eventName,
     households: issuedList,
     isSingle: false,
     autoPrint: true,
   });
-  openPrintWindow(html);
+  return Boolean(openPrintWindow(html));
 }
 
 /* Print single stub (delegates to stubPrintService with full header & QR) */
 function printStub(household, eventName = 'Relief Operation') {
-  if (!household) return;
+  if (!household) return true;
   const html = buildStubsHtml({
     eventName,
     centerName: household.centerName || household.center || 'Unassigned Center',
@@ -198,13 +199,13 @@ function printStub(household, eventName = 'Relief Operation') {
     isSingle: true,
     autoPrint: true,
   });
-  openPrintWindow(html);
+  return Boolean(openPrintWindow(html));
 }
 
 /* ──────────────────────────────────────────────
    Stub Issuance Modal
    ────────────────────────────────────────────── */
-function StubIssuanceModal({ household, households, onIssue, onDecamp, readOnly = false, onClose }) {
+function StubIssuanceModal({ household, households, onIssue, onDecamp, onPrint, readOnly = false, onClose }) {
   const duplicates = household.members
     .map((m) => ({ member: m.name, holder: findDuplicateHolder(households, household.id, m.name) }))
     .filter((d) => d.holder);
@@ -350,7 +351,7 @@ function StubIssuanceModal({ household, households, onIssue, onDecamp, readOnly 
             <button
               type="button"
               className="vin-admin-print-stub-btn"
-              onClick={() => printStub(household)}
+              onClick={() => onPrint(household)}
             >
               <Printer size={16} /> Print This Stub
             </button>
@@ -474,6 +475,8 @@ export default function Household() {
   });
 
   const [selectedHousehold, setSelectedHousehold] = useState(null);
+  const [decampTarget, setDecampTarget] = useState(null);
+  const [printMessage, setPrintMessage] = useState('');
   const displayedSelectedHousehold = selectedHousehold
     ? households.find((item) => item.id === selectedHousehold.id) || selectedHousehold
     : null;
@@ -789,11 +792,22 @@ export default function Household() {
   };
 
   /* ── Decamp household ── */
-  const handleDecamp = async (hhId) => {
+  const handleDecamp = (hhId) => {
     if (isReadOnly || !selectedEvent?.id) return;
-    if (!window.confirm('Decamp this family from the selected evacuation operation?')) return;
+    const household = households.find((item) => item.id === hhId);
+    setActionError('');
+    setDecampTarget({
+      id: hhId,
+      name: household?.name || 'this household',
+    });
+  };
+
+  const confirmDecamp = async () => {
+    if (!decampTarget || isReadOnly || !selectedEvent?.id) return;
+    const target = decampTarget;
+    setDecampTarget(null);
     try {
-      await decampHousehold(hhId, selectedEvent.id);
+      await decampHousehold(target.id, selectedEvent.id);
       setSelectedHousehold(null);
       await Promise.all([refreshHouseholds(), refreshPlacements()]);
     } catch (err) {
@@ -1772,6 +1786,11 @@ export default function Household() {
           households={households}
           onIssue={issueStub}
           onDecamp={handleDecamp}
+          onPrint={(household) => {
+            if (!printStub(household, selectedEvent?.event_name)) {
+              setPrintMessage('Allow pop-ups for this site to open the print window.');
+            }
+          }}
           readOnly={isReadOnly}
           onClose={() => setSelectedHousehold(null)}
         />
@@ -2841,6 +2860,27 @@ export default function Household() {
         centers={centers}
         initialCenter={filterCenter !== 'All Centers' ? filterCenter : 'All Centers'}
         initialHousehold={printModalInitialHh}
+      />
+
+      <ConfirmModal
+        isOpen={Boolean(decampTarget)}
+        title="Check out this household?"
+        message={`This will check out ${decampTarget?.name || 'this household'} from ${selectedEvent?.event_name || 'the selected operation'} and mark the household as decamped.`}
+        confirmLabel="Check Out"
+        variant="warning"
+        onConfirm={confirmDecamp}
+        onCancel={() => setDecampTarget(null)}
+      />
+
+      <ConfirmModal
+        isOpen={Boolean(printMessage)}
+        title="Print window blocked"
+        message={printMessage}
+        confirmLabel="OK"
+        variant="info"
+        showCancelButton={false}
+        onConfirm={() => setPrintMessage('')}
+        onCancel={() => setPrintMessage('')}
       />
 
       {/* ── Delete Confirmation Modal ── */}

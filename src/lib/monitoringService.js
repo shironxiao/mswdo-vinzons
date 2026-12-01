@@ -64,7 +64,12 @@ export function normalizeMonitoringLog(row, centersList = []) {
 /**
  * Hook to consume live monitoring logs with Supabase realtime updates and offline cache
  */
-export function useMonitoringLogs(centersList = [], centerId = null, centerIds = null) {
+export function useMonitoringLogs(
+  centersList = [],
+  centerId = null,
+  centerIds = null,
+  { pollingIntervalMs = 30000 } = {}
+) {
   const scopedCenterIds = useMemo(
     () => Array.isArray(centerIds) ? [...new Set(centerIds.filter(Boolean))].sort() : null,
     [centerIds]
@@ -247,9 +252,11 @@ export function useMonitoringLogs(centersList = [], centerId = null, centerIds =
     const refreshWhenVisible = () => {
       if (document.visibilityState === 'visible') scheduleRefresh(true);
     };
-    const refreshInterval = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && navigator.onLine) scheduleRefresh(true);
-    }, 30000);
+    const refreshInterval = pollingIntervalMs > 0
+      ? window.setInterval(() => {
+        if (document.visibilityState === 'visible' && navigator.onLine) scheduleRefresh(true);
+      }, pollingIntervalMs)
+      : null;
 
     window.addEventListener('online', refreshWhenOnline);
     window.addEventListener('focus', refreshWhenOnline);
@@ -268,7 +275,7 @@ export function useMonitoringLogs(centersList = [], centerId = null, centerIds =
       crossTabChannel?.close();
       supabase.removeChannel(channel);
     };
-  }, [fetchLogs, cacheKey, centerId, centerIdsKey, scopedCenterIds]);
+  }, [fetchLogs, cacheKey, centerId, centerIdsKey, scopedCenterIds, pollingIntervalMs]);
 
   const setLogs = useCallback((nextLogs) => {
     setLogState((previous) => {

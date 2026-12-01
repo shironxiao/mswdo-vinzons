@@ -501,10 +501,7 @@ export function buildStubsHtml({
  */
 export function openPrintWindow(html) {
   const win = window.open('', '_blank');
-  if (!win) {
-    alert('Please allow popups for this site so the print window can open.');
-    return null;
-  }
+  if (!win) return null;
   win.document.open();
   win.document.write(html);
   win.document.close();

@@ -1,4 +1,5 @@
-import { AlertTriangle, LogOut, Trash2, X, Check } from 'lucide-react';
+import { useEffect, useRef } from 'react';
+import { AlertTriangle, Info, LogOut, Trash2, X } from 'lucide-react';
 
 export function ConfirmModal({
   isOpen,
@@ -6,10 +7,62 @@ export function ConfirmModal({
   message = 'Are you sure you want to proceed?',
   confirmLabel = 'Confirm',
   cancelLabel = 'Cancel',
-  variant = 'danger', // 'danger' | 'warning' | 'primary'
+  variant = 'danger',
+  showCancelButton = true,
   onConfirm,
   onCancel,
 }) {
+  const dialogRef = useRef(null);
+  const cancelButtonRef = useRef(null);
+  const confirmButtonRef = useRef(null);
+  const onCancelRef = useRef(onCancel);
+  const previouslyFocusedRef = useRef(null);
+
+  useEffect(() => {
+    onCancelRef.current = onCancel;
+  }, [onCancel]);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+
+    previouslyFocusedRef.current = document.activeElement;
+    (showCancelButton ? cancelButtonRef.current : confirmButtonRef.current)?.focus();
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCancelRef.current?.();
+        return;
+      }
+
+      if (event.key !== 'Tab') return;
+      if (!dialogRef.current) return;
+      const focusableElements = Array.from(
+        dialogRef.current?.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])') || []
+      );
+      const firstElement = focusableElements[0];
+      const lastElement = focusableElements[focusableElements.length - 1];
+
+      if (!firstElement) return;
+      if (!dialogRef.current.contains(document.activeElement)) {
+        event.preventDefault();
+        (event.shiftKey ? lastElement : firstElement).focus();
+      } else if (event.shiftKey && document.activeElement === firstElement) {
+        event.preventDefault();
+        lastElement.focus();
+      } else if (!event.shiftKey && document.activeElement === lastElement) {
+        event.preventDefault();
+        firstElement.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      if (previouslyFocusedRef.current?.isConnected) previouslyFocusedRef.current.focus();
+    };
+  }, [isOpen, showCancelButton]);
+
   if (!isOpen) return null;
 
   const getIcon = () => {
@@ -18,6 +71,8 @@ export function ConfirmModal({
         return <Trash2 size={24} color="#dc2626" />;
       case 'warning':
         return <LogOut size={24} color="#d97706" />;
+      case 'info':
+        return <Info size={24} color="#2563eb" />;
       case 'primary':
       default:
         return <AlertTriangle size={24} color="#7c3aed" />;
@@ -30,6 +85,8 @@ export function ConfirmModal({
         return '#fee2e2';
       case 'warning':
         return '#fef3c7';
+      case 'info':
+        return '#dbeafe';
       case 'primary':
       default:
         return '#f3e8ff';
@@ -47,6 +104,12 @@ export function ConfirmModal({
       case 'warning':
         return {
           background: '#7c3aed',
+          color: '#ffffff',
+          border: 'none',
+        };
+      case 'info':
+        return {
+          background: '#2563eb',
           color: '#ffffff',
           border: 'none',
         };
@@ -75,9 +138,14 @@ export function ConfirmModal({
         padding: '16px',
         animation: 'fadeIn 0.15s ease',
       }}
-      onClick={onCancel}
+      onClick={() => onCancel?.()}
     >
       <div
+        ref={dialogRef}
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="confirm-modal-title"
+        aria-describedby="confirm-modal-message"
         style={{
           background: '#ffffff',
           borderRadius: '18px',
@@ -107,6 +175,7 @@ export function ConfirmModal({
           </div>
           <div style={{ flex: 1, minWidth: 0 }}>
             <h3
+              id="confirm-modal-title"
               style={{
                 fontSize: '1.15rem',
                 fontWeight: 800,
@@ -118,6 +187,7 @@ export function ConfirmModal({
               {title}
             </h3>
             <p
+              id="confirm-modal-message"
               style={{
                 fontSize: '0.88rem',
                 color: '#475569',
@@ -130,13 +200,18 @@ export function ConfirmModal({
           </div>
           <button
             type="button"
-            onClick={onCancel}
+            aria-label="Close dialog"
+            onClick={() => onCancel?.()}
             style={{
               background: 'none',
               border: 'none',
               color: '#94a3b8',
               cursor: 'pointer',
-              padding: '4px',
+              width: '44px',
+              height: '44px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
               borderRadius: '6px',
             }}
           >
@@ -145,28 +220,34 @@ export function ConfirmModal({
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '20px' }}>
+          {showCancelButton && (
+            <button
+              type="button"
+              ref={cancelButtonRef}
+              onClick={() => onCancel?.()}
+              style={{
+                padding: '11px 18px',
+                minHeight: '44px',
+                borderRadius: '10px',
+                border: '1.5px solid #cbd5e1',
+                background: '#ffffff',
+                color: '#334155',
+                fontSize: '0.88rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                transition: 'background-color 0.15s ease',
+              }}
+            >
+              {cancelLabel}
+            </button>
+          )}
           <button
             type="button"
-            onClick={onCancel}
-            style={{
-              padding: '9px 18px',
-              borderRadius: '10px',
-              border: '1.5px solid #cbd5e1',
-              background: '#ffffff',
-              color: '#334155',
-              fontSize: '0.88rem',
-              fontWeight: 700,
-              cursor: 'pointer',
-              transition: 'background-color 0.15s ease',
-            }}
-          >
-            {cancelLabel}
-          </button>
-          <button
-            type="button"
+            ref={confirmButtonRef}
             onClick={onConfirm}
             style={{
               padding: '9px 20px',
+              minHeight: '44px',
               borderRadius: '10px',
               fontSize: '0.88rem',
               fontWeight: 700,

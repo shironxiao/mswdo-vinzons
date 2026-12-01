@@ -12,6 +12,7 @@ import {
 import { isCenterMatch } from '../lib/evacuationCenters.js';
 import { fetchBarangayEvacuationAssignments } from '../lib/barangayEvacuationAssignments.js';
 import { openMonitorLogWindow } from '../lib/monitorLogPrintService.js';
+import { ConfirmModal } from './ConfirmModal.jsx';
 import './PrintStubModal.css';
 
 const STANDARD_PUROKS = [
@@ -53,6 +54,7 @@ export function PrintMonitorLogModal({
   const [selectedCenter, setSelectedCenter] = useState(defaultCenter);
   const [selectedBarangay, setSelectedBarangay] = useState('');
   const [selectedPurok, setSelectedPurok] = useState('');
+  const [printError, setPrintError] = useState('');
   const [centerAssignments, setCenterAssignments] = useState([]);
 
   useEffect(() => {
@@ -176,7 +178,7 @@ export function PrintMonitorLogModal({
 
   const handleOpenDocument = (autoPrint) => {
     if (filteredRecords.length === 0) return;
-    openMonitorLogWindow({
+    const printWindow = openMonitorLogWindow({
       eventName,
       centerName: activeCenter,
       barangay: effectiveBarangay,
@@ -184,11 +186,15 @@ export function PrintMonitorLogModal({
       records: filteredRecords,
       autoPrint,
     });
+    if (!printWindow) {
+      setPrintError('Allow pop-ups for this site to open the print window.');
+    }
   };
 
   if (!isOpen) return null;
 
   return (
+    <>
     <div className="vin-print-modal-overlay" onClick={onClose}>
       <div className="vin-print-modal-card" onClick={(e) => e.stopPropagation()}>
         {/* Header */}
@@ -346,5 +352,16 @@ export function PrintMonitorLogModal({
         </div>
       </div>
     </div>
+    <ConfirmModal
+      isOpen={Boolean(printError)}
+      title="Unable to open print preview"
+      message={printError}
+      confirmLabel="OK"
+      variant="info"
+      showCancelButton={false}
+      onConfirm={() => setPrintError('')}
+      onCancel={() => setPrintError('')}
+    />
+    </>
   );
 }

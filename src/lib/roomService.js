@@ -49,7 +49,7 @@ export function normalizeRoom(row, centersList = []) {
 /**
  * Hook to consume live rooms with Supabase realtime updates and offline cache
  */
-export function useRooms(centersList = []) {
+export function useRooms(centersList = [], { pollingIntervalMs = 30000 } = {}) {
   const [rooms, setRooms] = useState(() => {
     if (roomsCache.rooms) return roomsCache.rooms;
     try {
@@ -130,9 +130,11 @@ export function useRooms(centersList = []) {
     const refreshWhenVisible = () => {
       if (document.visibilityState === 'visible') scheduleRefresh();
     };
-    const refreshInterval = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && navigator.onLine) scheduleRefresh();
-    }, 30000);
+    const refreshInterval = pollingIntervalMs > 0
+      ? window.setInterval(() => {
+        if (document.visibilityState === 'visible' && navigator.onLine) scheduleRefresh();
+      }, pollingIntervalMs)
+      : null;
 
     window.addEventListener('online', refreshWhenOnline);
     window.addEventListener('focus', refreshWhenOnline);
@@ -149,7 +151,7 @@ export function useRooms(centersList = []) {
       document.removeEventListener('visibilitychange', refreshWhenVisible);
       supabase.removeChannel(channel);
     };
-  }, [fetchRooms]);
+  }, [fetchRooms, pollingIntervalMs]);
 
   const refreshRooms = useCallback(() => fetchRooms(true), [fetchRooms]);
   return { rooms, setRooms, loading, refresh: refreshRooms };

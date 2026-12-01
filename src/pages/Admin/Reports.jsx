@@ -11,6 +11,7 @@ import XLSX from 'xlsx-js-style';
 import './Reports.css';
 import { EventContext } from '../../context/eventContext.js';
 import { useEvacuationCenters, isCenterMatch } from '../../lib/evacuationCenters.js';
+import { ConfirmModal } from '../../components/ConfirmModal.jsx';
 import { fetchBarangayEvacuationAssignments } from '../../lib/barangayEvacuationAssignments.js';
 import {
   normalizeHousehold,
@@ -506,6 +507,7 @@ export default function Reports() {
     return `${y}-${m}-${d}`;
   }, []);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+  const [printError, setPrintError] = useState('');
   const [reportPage, setReportPage] = useState(1);
   const [reportPageSize, setReportPageSize] = useState(25);
 
@@ -720,7 +722,7 @@ export default function Reports() {
     if (!selectedCenter) return;
     const previewWindow = window.open('', '_blank');
     if (!previewWindow) {
-      window.alert('Please allow pop-ups to open the DROMIC print preview.');
+      setPrintError('Allow pop-ups for this site to open the DROMIC print preview.');
       return;
     }
 
@@ -1057,6 +1059,16 @@ export default function Reports() {
         </button>
       </section>
 
+      <ConfirmModal
+        isOpen={Boolean(printError)}
+        title="Unable to open print preview"
+        message={printError}
+        confirmLabel="OK"
+        variant="info"
+        showCancelButton={false}
+        onConfirm={() => setPrintError('')}
+        onCancel={() => setPrintError('')}
+      />
     </div>
   );
 }

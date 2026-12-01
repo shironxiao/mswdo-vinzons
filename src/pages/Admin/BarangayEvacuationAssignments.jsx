@@ -9,6 +9,7 @@ import {
   saveBarangayEvacuationAssignment,
 } from '../../lib/barangayEvacuationAssignments.js';
 import { fetchHouseholdBarangays, fetchHouseholdPuroks } from '../../lib/householdService.js';
+import { ConfirmModal } from '../../components/ConfirmModal.jsx';
 import './BarangayEvacuationAssignments.css';
 
 const EMPTY_FORM = {
@@ -42,6 +43,7 @@ export default function BarangayEvacuationAssignments() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [formError, setFormError] = useState('');
   const [notice, setNotice] = useState('');
@@ -217,10 +219,14 @@ export default function BarangayEvacuationAssignments() {
     }
   };
 
-  const handleDelete = async (assignment) => {
-    const label = `${assignment.barangay} / ${assignment.purok === 'ALL' ? 'All Puroks' : assignment.purok}`;
-    if (!window.confirm(`Remove the evacuation-center assignment for ${label}?`)) return;
+  const handleDelete = (assignment) => {
+    setDeleteTarget(assignment);
+  };
 
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    const assignment = deleteTarget;
+    setDeleteTarget(null);
     setDeletingId(assignment.id);
     setFormError('');
     setNotice('');
@@ -511,6 +517,15 @@ export default function BarangayEvacuationAssignments() {
           )}
         </section>
       </div>
+      <ConfirmModal
+        isOpen={Boolean(deleteTarget)}
+        title="Remove this assignment?"
+        message={`Remove the evacuation-center assignment for ${deleteTarget?.barangay || ''} / ${deleteTarget?.purok === 'ALL' ? 'All Puroks' : deleteTarget?.purok || ''}?`}
+        confirmLabel="Remove Assignment"
+        variant="danger"
+        onConfirm={confirmDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </main>
   );
 }
