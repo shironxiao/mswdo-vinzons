@@ -225,10 +225,7 @@ export function buildStubsHtml({
           <div class="stub-head-box">
             <div class="stub-head-label">Household Head</div>
             <div class="stub-head-name">${h.name || 'Resident'}</div>
-            <div class="stub-meta-info">
-              ${h.roomName ? `<strong>Room:</strong> ${h.roomName} • ` : ''}
-              <strong>Family Size:</strong> ${h.familyCount || 1} members
-            </div>
+            ${h.roomName ? `<div class="stub-meta-info"><strong>Room:</strong> ${h.roomName}</div>` : ''}
           </div>
         </div>
         ${autoPrint ? `
@@ -501,10 +498,7 @@ export function buildStubsHtml({
  */
 export function openPrintWindow(html) {
   const win = window.open('', '_blank');
-  if (!win) {
-    alert('Please allow popups for this site so the print window can open.');
-    return null;
-  }
+  if (!win) return null;
   win.document.open();
   win.document.write(html);
   win.document.close();

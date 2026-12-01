@@ -29,6 +29,7 @@ import {
   VINZONS_BARANGAYS,
 } from '../lib/householdService.js';
 import { fetchBarangayEvacuationAssignments } from '../lib/barangayEvacuationAssignments.js';
+import { ConfirmModal } from './ConfirmModal.jsx';
 import './PrintStubModal.css';
 
 const STANDARD_PUROKS = [
@@ -54,8 +55,7 @@ export function PrintStubModal({
 }) {
   const [mode, setMode] = useState(initialHousehold ? 'single' : 'batch');
 
-  // Default center to first center in list if none provided
-  const defaultCenter = initialCenter || (centers.length > 0 ? (centers[0].displayName || centers[0].name) : '');
+  const defaultCenter = initialCenter && initialCenter !== 'All Centers' ? initialCenter : '';
   const [selectedCenter, setSelectedCenter] = useState(defaultCenter);
   const [selectedBarangay, setSelectedBarangay] = useState(initialBarangay || '');
   const [selectedPurok, setSelectedPurok] = useState('');
@@ -68,6 +68,7 @@ export function PrintStubModal({
   const [centerAssignments, setCenterAssignments] = useState([]);
   const [isGeneratingPrint, setIsGeneratingPrint] = useState(false);
   const [generationProgress, setGenerationProgress] = useState('');
+  const [printError, setPrintError] = useState('');
 
   // Single Household Server-Side Search & Pagination States
   const [searchHousehold, setSearchHousehold] = useState('');
@@ -185,13 +186,15 @@ export function PrintStubModal({
   // Query live database count for Batch Mode whenever filters change
   useEffect(() => {
     if (!isOpen) return;
-    if (!selectedBarangay) {
+    if (!selectedCenterObj?.id || !selectedBarangay) {
       setBatchDbCount(0);
       setSelectedBatchPage(1);
       setLoadingBatchCount(false);
       return;
     }
     let isCancelled = false;
+    setBatchDbCount(0);
+    setSelectedBatchPage(1);
     setLoadingBatchCount(true);
 
     countHouseholdsForPrint({
@@ -212,7 +215,7 @@ export function PrintStubModal({
       });
 
     return () => { isCancelled = true; };
-  }, [isOpen, selectedCenter, selectedBarangay, selectedPurok, centers]);
+  }, [isOpen, selectedCenterObj, selectedBarangay, selectedPurok]);
 
   // Query live paginated households from database for Single Mode
   useEffect(() => {
@@ -253,7 +256,7 @@ export function PrintStubModal({
 
   // Handle direct print for the batch
   const handlePrintBatch = async () => {
-    if (batchDbCount === 0 || isGeneratingPrint) return;
+    if (!selectedCenterObj?.id || !selectedBarangay || batchDbCount === 0 || isGeneratingPrint) return;
     setIsGeneratingPrint(true);
     setGenerationProgress(`Fetching households from database...`);
 
@@ -270,6 +273,11 @@ export function PrintStubModal({
         centersList: centers,
       });
 
+      if (householdsToPrint.length === 0) {
+        setPrintError('No households were found for the selected barangay and purok.');
+        return;
+      }
+
       setGenerationProgress(`Rendering QR codes for ${householdsToPrint.length} stubs...`);
 
       const html = buildStubsHtml({
@@ -282,9 +290,11 @@ export function PrintStubModal({
         autoPrint: true,
       });
 
-      openPrintWindow(html);
+      if (!openPrintWindow(html)) {
+        setPrintError('Allow pop-ups for this site to open the print window.');
+      }
     } catch (err) {
-      alert(`Could not generate stubs for printing: ${err.message || 'Error'}`);
+      setPrintError(`Could not generate stubs for printing: ${err.message || 'Unknown error'}`);
     } finally {
       setIsGeneratingPrint(false);
       setGenerationProgress('');
@@ -299,21 +309,28 @@ export function PrintStubModal({
   // Print single household stub
   const handlePrintSingle = () => {
     if (!selectedSingleHh) return;
-    const html = buildStubsHtml({
-      eventName,
-      centerName: selectedSingleHh.centerName || selectedCenter,
-      barangay: selectedSingleHh.barangay || 'Unassigned',
-      purok: selectedSingleHh.purok || 'Unassigned',
-      households: [selectedSingleHh],
-      isSingle: true,
-      autoPrint: true,
-    });
-    openPrintWindow(html);
+    try {
+      const html = buildStubsHtml({
+        eventName,
+        centerName: selectedSingleHh.centerName || selectedCenter,
+        barangay: selectedSingleHh.barangay || 'Unassigned',
+        purok: selectedSingleHh.purok || 'Unassigned',
+        households: [selectedSingleHh],
+        isSingle: true,
+        autoPrint: true,
+      });
+      if (!openPrintWindow(html)) {
+        setPrintError('Allow pop-ups for this site to open the print window.');
+      }
+    } catch (err) {
+      setPrintError(`Could not generate the household stub: ${err.message || 'Unknown error'}`);
+    }
   };
 
   if (!isOpen) return null;
 
   return (
+    <>
     <div className="vin-print-modal-overlay" onClick={onClose}>
       <div className="vin-print-modal-card" onClick={(e) => e.stopPropagation()}>
         {/* Loading Overlay */}
@@ -388,6 +405,7 @@ export function PrintStubModal({
                       setSelectedPurok('');
                     }}
                   >
+                    <option value="">Select an evacuation center</option>
                     {centers.map((c) => (
                       <option key={c.id || c.displayName} value={c.displayName || c.name}>
                         {c.displayName || c.name}
@@ -452,7 +470,9 @@ export function PrintStubModal({
               <div className="vin-print-summary-box">
                 <div className="vin-print-summary-left">
                   <div className="vin-print-summary-title">
-                    {selectedBarangay
+                    {!selectedCenter
+                      ? 'Select an evacuation center to view its assigned households.'
+                      : selectedBarangay
                       ? `${selectedCenter} • Barangay ${selectedBarangay} (${selectedPurok || 'All Puroks'})`
                       : `${selectedCenter} • No assigned barangay`}
                   </div>
@@ -471,7 +491,9 @@ export function PrintStubModal({
                       {batchDbCount.toLocaleString()} Households Found
                     </>
                   ) : (
-                    <span style={{ color: '#ffffff', fontWeight: 700 }}>No available households</span>
+                    <span style={{ color: '#ffffff', fontWeight: 700 }}>
+                      {selectedCenter ? 'No available households' : 'Choose a center to load households'}
+                    </span>
                   )}
                 </div>
               </div>
@@ -654,8 +676,7 @@ export function PrintStubModal({
                       📍 <strong>Barangay:</strong> {selectedSingleHh.barangay || 'Unassigned'} •{' '}
                       <strong>Purok:</strong> {selectedSingleHh.purok || 'Unassigned'}<br />
                       🏢 <strong>Center:</strong> {selectedSingleHh.centerName || selectedCenter}
-                      {selectedSingleHh.roomName ? ` • Room: ${selectedSingleHh.roomName}` : ''} •{' '}
-                      <strong>Family Size:</strong> {selectedSingleHh.familyCount || 1} members
+                      {selectedSingleHh.roomName ? ` • Room: ${selectedSingleHh.roomName}` : ''}
                     </span>
                   </div>
                 </div>
@@ -712,5 +733,16 @@ export function PrintStubModal({
         </div>
       </div>
     </div>
+    <ConfirmModal
+      isOpen={Boolean(printError)}
+      title="Unable to open print preview"
+      message={printError}
+      confirmLabel="OK"
+      variant="info"
+      showCancelButton={false}
+      onConfirm={() => setPrintError('')}
+      onCancel={() => setPrintError('')}
+    />
+    </>
   );
 }

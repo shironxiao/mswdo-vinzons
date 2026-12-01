@@ -3,11 +3,17 @@
 // Utilizes evacuationEventService to fetch active event and list of all events.
 
 import { useState, useEffect, useCallback } from 'react';
-import { getActiveEvent, getAllEvents, createEvent, concludeEvent } from '../lib/evacuationEventService';
+import {
+  getActiveEvent,
+  getAllEvents,
+  getCachedActiveEvent,
+  createEvent,
+  concludeEvent,
+} from '../lib/evacuationEventService';
 import { EventContext } from './eventContext.js';
 
 export const EventProvider = ({ children }) => {
-  const [selectedEvent, setSelectedEvent] = useState(null);
+  const [selectedEvent, setSelectedEvent] = useState(getCachedActiveEvent);
   const [allEvents, setAllEvents] = useState([]);
 
   const fetchEvents = useCallback(async () => {
@@ -15,7 +21,10 @@ export const EventProvider = ({ children }) => {
     const past = await getAllEvents();
     const sorted = [active, ...past.filter((event) => event.id !== active.id)];
     setAllEvents(sorted);
-    setSelectedEvent((selected) => sorted.find((event) => event.id === selected?.id) || active);
+    setSelectedEvent((selected) => {
+      if (!selected || selected.status === 'Active') return active;
+      return sorted.find((event) => event.id === selected.id) || active;
+    });
   }, []);
 
   useEffect(() => {

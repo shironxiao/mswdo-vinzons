@@ -13,9 +13,15 @@ import { Link } from 'react-router-dom';
 import './Dashboard.css';
 import { EventContext } from '../../context/eventContext.js';
 import { useEvacuationCenters } from '../../lib/evacuationCenters.js';
-import { useEventRoomPlacements, useHouseholds } from '../../lib/householdService.js';
+import {
+  normalizeHousehold,
+  useEventRoomPlacements,
+  useHouseholds,
+} from '../../lib/householdService.js';
 import { useRooms } from '../../lib/roomService.js';
 import { useMonitoringLogs } from '../../lib/monitoringService.js';
+
+const DASHBOARD_PREVIEW_LIMIT = 5;
 
 function isLogForPlacement(log, placement) {
   if (log.householdId !== placement.household_id || !log.createdAt) return false;
@@ -33,10 +39,15 @@ function formatTime(date) {
 
 export default function Dashboard() {
   const { selectedEvent, isReadOnly } = useContext(EventContext);
-  const { centers } = useEvacuationCenters();
-  const { households } = useHouseholds(centers, { fetchAll: true });
-  const { rooms } = useRooms(centers);
-  const { placements } = useEventRoomPlacements(selectedEvent?.id);
+  const { centers } = useEvacuationCenters({ pollingIntervalMs: 0 });
+  const { households } = useHouseholds(centers, {
+    fetchAll: true,
+    evacueeStatus: 'Active',
+    progressiveLoading: false,
+    pollingIntervalMs: 0,
+  });
+  const { rooms } = useRooms(centers, { pollingIntervalMs: 0 });
+  const { placements } = useEventRoomPlacements(selectedEvent?.id, { pollingIntervalMs: 0 });
   const eventCenterIds = useMemo(() => [...new Set([
     ...placements
       .filter((placement) => placement.event_id === selectedEvent?.id)
@@ -45,7 +56,7 @@ export default function Dashboard() {
       ? households.filter((household) => household.evacueeStatus === 'Active').map((household) => household.centerId)
       : []),
   ].filter(Boolean))].sort(), [placements, households, selectedEvent?.id, selectedEvent?.status]);
-  const { logs } = useMonitoringLogs(centers, null, eventCenterIds);
+  const { logs } = useMonitoringLogs(centers, null, eventCenterIds, { pollingIntervalMs: 0 });
 
   const eventPlacements = useMemo(() => {
     const selectedPlacements = placements.filter((placement) => (
@@ -73,18 +84,44 @@ export default function Dashboard() {
 
     return [...selectedPlacements, ...unplacedActiveHouseholds];
   }, [placements, selectedEvent, isReadOnly, households]);
+  const householdsById = useMemo(() => {
+    const byId = new Map();
+    placements.forEach((placement) => {
+      const household = normalizeHousehold(placement.household, centers);
+      if (household) byId.set(household.id, household);
+    });
+    households.forEach((household) => byId.set(household.id, household));
+    return byId;
+  }, [placements, centers, households]);
   const eventHouseholds = useMemo(() => eventPlacements.map((placement) => {
-    const household = households.find((item) => item.id === placement.household_id);
+    const household = householdsById.get(placement.household_id);
     return household ? { ...household, placement } : null;
-  }).filter(Boolean), [eventPlacements, households]);
+  }).filter(Boolean), [eventPlacements, householdsById]);
 
-  const recentLogs = useMemo(() => logs
-    .filter((log) => eventPlacements.some((placement) => isLogForPlacement(log, placement)))
-    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
-  [logs, eventPlacements]);
+  const recentLogs = useMemo(() => {
+    const placementsByHousehold = new Map();
+    eventPlacements.forEach((placement) => {
+      const householdPlacements = placementsByHousehold.get(placement.household_id) || [];
+      householdPlacements.push(placement);
+      placementsByHousehold.set(placement.household_id, householdPlacements);
+    });
+
+    return logs
+      .filter((log) => (
+        placementsByHousehold.get(log.householdId)?.some((placement) => isLogForPlacement(log, placement))
+      ))
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }, [logs, eventPlacements]);
 
   const centerSummaries = useMemo(() => {
     const placementByCenter = new Map();
+    const latestLogByHousehold = new Map();
+    recentLogs.forEach((log) => {
+      if (!latestLogByHousehold.has(log.householdId)) {
+        latestLogByHousehold.set(log.householdId, log);
+      }
+    });
+
     eventHouseholds.forEach((household) => {
       const centerId = household.placement.center_id;
       const summary = placementByCenter.get(centerId) || {
@@ -99,16 +136,23 @@ export default function Dashboard() {
 
     return [...placementByCenter.values()].map((summary) => {
       const center = centers.find((item) => item.id === summary.centerId);
-      const householdIds = new Set(summary.households.map((household) => household.id));
-      const centerLogs = recentLogs.filter((log) => householdIds.has(log.householdId));
-      const latestLog = centerLogs[0];
-      const checkedHouseholds = new Set(centerLogs.map((log) => log.householdId)).size;
+      const checkedHouseholdIds = new Set();
+      let latestLog = null;
+      summary.households.forEach((household) => {
+        const householdLog = latestLogByHousehold.get(household.id);
+        if (householdLog) {
+          checkedHouseholdIds.add(household.id);
+          if (!latestLog || new Date(householdLog.createdAt) > new Date(latestLog.createdAt)) {
+            latestLog = householdLog;
+          }
+        }
+      });
       return {
         ...summary,
         name: center?.displayName || center?.name || 'Evacuation Center',
         location: center?.location || '',
-        checkedHouseholds,
-        status: checkedHouseholds >= summary.households.length ? 'Complete' : 'In progress',
+        checkedHouseholds: checkedHouseholdIds.size,
+        status: checkedHouseholdIds.size >= summary.households.length ? 'Complete' : 'In progress',
         latestLog,
       };
     }).sort((a, b) =>
@@ -120,6 +164,10 @@ export default function Dashboard() {
   const occupiedRoomIds = new Set(eventPlacements.map((placement) => placement.room_id).filter(Boolean));
   const totalRooms = rooms.length || centers.reduce((sum, center) => sum + (center.total_rooms || 0), 0);
   const issuedStubs = eventHouseholds.filter((household) => household.stubIssued).length;
+  const visibleRecentLogs = recentLogs.slice(
+    0,
+    Math.max(0, DASHBOARD_PREVIEW_LIMIT - (issuedStubs > 0 ? 1 : 0))
+  );
   const occupancyPercent = totalRooms ? Math.round((occupiedRoomIds.size / totalRooms) * 100) : 0;
 
   return (
@@ -173,7 +221,7 @@ export default function Dashboard() {
               <h2 className="vin-card-title">Evacuee monitoring</h2>
             </div>
             <Link to="/admin/evacuee-monitoring" className="vin-card-link">
-              Open monitoring <ArrowUpRight size={14} />
+              See more <ArrowUpRight size={14} />
             </Link>
           </div>
 
@@ -182,7 +230,7 @@ export default function Dashboard() {
               <div className="vin-table-row">
                 <div className="vin-row-info">No families are recorded for this operation yet.</div>
               </div>
-            ) : centerSummaries.map((center) => (
+            ) : centerSummaries.slice(0, DASHBOARD_PREVIEW_LIMIT).map((center) => (
               <div className="vin-table-row" key={center.centerId}>
                 <div className="vin-row-left">
                   <div className="vin-badge-code">{center.name.replace(/[^a-z]/gi, '').slice(0, 4).toUpperCase()}</div>
@@ -208,6 +256,9 @@ export default function Dashboard() {
               <span className="vin-card-eyebrow">ACTIVITY LOG</span>
               <h2 className="vin-card-title">Recent monitoring rounds</h2>
             </div>
+            <Link to="/admin/evacuee-monitoring" className="vin-card-link">
+              See more <ArrowUpRight size={14} />
+            </Link>
           </div>
           <div className="vin-activity-list">
             {recentLogs.length === 0 ? (
@@ -218,7 +269,7 @@ export default function Dashboard() {
                   <div className="vin-activity-sub">Rounds for this operation will appear here.</div>
                 </div>
               </div>
-            ) : recentLogs.slice(0, 5).map((log) => (
+            ) : visibleRecentLogs.map((log) => (
               <div className="vin-activity-item" key={log.id}>
                 <div className="vin-activity-icon icon-box-green"><CheckCircle2 size={18} /></div>
                 <div className="vin-activity-details">

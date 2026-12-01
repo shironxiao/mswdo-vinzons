@@ -49,6 +49,7 @@ import { importMasterlist } from '../../lib/masterlistImport.js';
 import AdminSearchInput from '../../components/AdminSearchInput.jsx';
 import HouseholdReviewModal from '../../components/HouseholdReviewModal.jsx';
 import { PrintStubModal } from '../../components/PrintStubModal.jsx';
+import { ConfirmModal } from '../../components/ConfirmModal.jsx';
 import {
   buildStubsHtml,
   openPrintWindow,
@@ -172,23 +173,32 @@ function findDuplicateHolder(households, targetHHId, memberName) {
   );
 }
 
+function isHouseholdHeadMember(member, householdHeadName) {
+  const normalizeName = (name) => String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const headName = normalizeName(householdHeadName);
+  const memberName = normalizeName(typeof member === 'string' ? member : member?.name);
+  const relationship = String(member?.relationship || '').trim().toLowerCase();
+
+  return Boolean(member?.isHead || relationship === 'head' || (headName && memberName === headName));
+}
+
 /* ──────────────────────────────────────────────
    Print ALL issued stubs (delegates to stubPrintService)
    ────────────────────────────────────────────── */
 function printAllStubs(issuedList, eventName = 'Relief Operation') {
-  if (!issuedList || issuedList.length === 0) return;
+  if (!issuedList || issuedList.length === 0) return true;
   const html = buildStubsHtml({
     eventName,
     households: issuedList,
     isSingle: false,
     autoPrint: true,
   });
-  openPrintWindow(html);
+  return Boolean(openPrintWindow(html));
 }
 
 /* Print single stub (delegates to stubPrintService with full header & QR) */
 function printStub(household, eventName = 'Relief Operation') {
-  if (!household) return;
+  if (!household) return true;
   const html = buildStubsHtml({
     eventName,
     centerName: household.centerName || household.center || 'Unassigned Center',
@@ -198,14 +208,16 @@ function printStub(household, eventName = 'Relief Operation') {
     isSingle: true,
     autoPrint: true,
   });
-  openPrintWindow(html);
+  return Boolean(openPrintWindow(html));
 }
 
 /* ──────────────────────────────────────────────
    Stub Issuance Modal
    ────────────────────────────────────────────── */
-function StubIssuanceModal({ household, households, onIssue, onDecamp, readOnly = false, onClose }) {
-  const duplicates = household.members
+function StubIssuanceModal({ household, households, onIssue, onDecamp, onPrint, readOnly = false, onClose }) {
+  const familyMembers = (Array.isArray(household.members) ? household.members : [])
+    .filter((member) => !isHouseholdHeadMember(member, household.name));
+  const duplicates = familyMembers
     .map((m) => ({ member: m.name, holder: findDuplicateHolder(households, household.id, m.name) }))
     .filter((d) => d.holder);
 
@@ -248,7 +260,7 @@ function StubIssuanceModal({ household, households, onIssue, onDecamp, readOnly 
                   alt=""
                   className="vin-badge-img-icon"
                 />
-                <span>{alreadyIssued ? 'Issued' : 'Not Issued'}</span>
+                <span>{alreadyIssued ? 'Relief Received' : 'Not Received'}</span>
               </span>
             </div>
 
@@ -282,8 +294,8 @@ function StubIssuanceModal({ household, households, onIssue, onDecamp, readOnly 
               FAMILY MEMBERS REGISTERED
             </div>
             <div className="vin-admin-members-list">
-              {household.members && household.members.length > 0 ? (
-                household.members.map((m, idx) => (
+              {familyMembers.length > 0 ? (
+                familyMembers.map((m, idx) => (
                   <div key={idx} className="vin-admin-member-pill">
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                       <User size={15} color="#64748b" />
@@ -350,7 +362,7 @@ function StubIssuanceModal({ household, households, onIssue, onDecamp, readOnly 
             <button
               type="button"
               className="vin-admin-print-stub-btn"
-              onClick={() => printStub(household)}
+              onClick={() => onPrint(household)}
             >
               <Printer size={16} /> Print This Stub
             </button>
@@ -474,6 +486,8 @@ export default function Household() {
   });
 
   const [selectedHousehold, setSelectedHousehold] = useState(null);
+  const [decampTarget, setDecampTarget] = useState(null);
+  const [printMessage, setPrintMessage] = useState('');
   const displayedSelectedHousehold = selectedHousehold
     ? households.find((item) => item.id === selectedHousehold.id) || selectedHousehold
     : null;
@@ -789,11 +803,22 @@ export default function Household() {
   };
 
   /* ── Decamp household ── */
-  const handleDecamp = async (hhId) => {
+  const handleDecamp = (hhId) => {
     if (isReadOnly || !selectedEvent?.id) return;
-    if (!window.confirm('Decamp this family from the selected evacuation operation?')) return;
+    const household = households.find((item) => item.id === hhId);
+    setActionError('');
+    setDecampTarget({
+      id: hhId,
+      name: household?.name || 'this household',
+    });
+  };
+
+  const confirmDecamp = async () => {
+    if (!decampTarget || isReadOnly || !selectedEvent?.id) return;
+    const target = decampTarget;
+    setDecampTarget(null);
     try {
-      await decampHousehold(hhId, selectedEvent.id);
+      await decampHousehold(target.id, selectedEvent.id);
       setSelectedHousehold(null);
       await Promise.all([refreshHouseholds(), refreshPlacements()]);
     } catch (err) {
@@ -1423,7 +1448,7 @@ export default function Household() {
 
         <div className="vin-admin-hh-stat-card">
           <div className="vin-admin-hh-stat-info">
-            <span className="vin-admin-hh-stat-label">Stubs Issued</span>
+            <span className="vin-admin-hh-stat-label">Relief Received</span>
             <span className="vin-admin-hh-stat-value" style={{ color: '#6b21a8' }}>{issuedCount.toLocaleString()}</span>
           </div>
           <div className="vin-admin-hh-stat-icon issued">
@@ -1433,7 +1458,7 @@ export default function Household() {
 
         <div className="vin-admin-hh-stat-card">
           <div className="vin-admin-hh-stat-info">
-            <span className="vin-admin-hh-stat-label">Pending Stubs</span>
+            <span className="vin-admin-hh-stat-label">Not Received</span>
             <span className="vin-admin-hh-stat-value" style={{ color: '#dc2626' }}>{pendingCount.toLocaleString()}</span>
           </div>
           <div className="vin-admin-hh-stat-icon pending">
@@ -1483,7 +1508,7 @@ export default function Household() {
               filterStub !== 'All' && {
                 key: 'stub',
                 label: 'Status',
-                value: filterStub,
+                value: filterStub === 'Issued' ? 'Relief Received' : 'Not Received',
                 onRemove: () => {
                   setFilterStub('All');
                   setCurrentPage(1);
@@ -1498,10 +1523,10 @@ export default function Household() {
         <div className="vin-admin-hh-legend-row">
           <div className="vin-admin-hh-legend-items">
             <span className="vin-admin-hh-legend-item">
-              <span className="vin-admin-filter-dot issued" /> Issued (Relief Stub Granted)
+              <span className="vin-admin-filter-dot issued" /> Relief Received
             </span>
             <span className="vin-admin-hh-legend-item">
-              <span className="vin-admin-filter-dot notissued" /> Not Issued (Pending Claim Pass)
+              <span className="vin-admin-filter-dot notissued" /> Not Received
             </span>
           </div>
 
@@ -1513,6 +1538,12 @@ export default function Household() {
 
       {/* ── HOUSEHOLD DATA TABLE ── */}
       <div className="vin-feature-content-card" style={{ padding: 0, overflow: 'hidden' }}>
+        <div
+          className="vin-feature-table-wrap"
+          role="region"
+          aria-label="Household records"
+          tabIndex={0}
+        >
         <table className="vin-feature-table" style={{ margin: 0 }}>
           <thead>
             <tr>
@@ -1523,7 +1554,7 @@ export default function Household() {
                   <th>ROOM</th>
                   <th>MEMBERS</th>
                   <th>STUB CODE</th>
-                  <th>STUB STATUS</th>
+                  <th>RELIEF STATUS</th>
                 </>
               ) : (
                 <>
@@ -1582,7 +1613,7 @@ export default function Household() {
                         ) : (
                           <span className={item.stubIssued ? 'vin-admin-hh-badge-issued' : 'vin-admin-hh-badge-notissued'}>
                             <img src={item.stubIssued ? checkIcon : removeIcon} alt="" className="vin-badge-img-icon" />
-                            <span>{item.stubIssued ? 'Issued' : 'Not Issued'}</span>
+                            <span>{item.stubIssued ? 'Relief Received' : 'Not Received'}</span>
                           </span>
                         )}
                       </td>
@@ -1656,6 +1687,7 @@ export default function Household() {
             )}
           </tbody>
         </table>
+        </div>
       </div>
 
       {/* ── Pagination Controls ── */}
@@ -1765,6 +1797,11 @@ export default function Household() {
           households={households}
           onIssue={issueStub}
           onDecamp={handleDecamp}
+          onPrint={(household) => {
+            if (!printStub(household, selectedEvent?.event_name)) {
+              setPrintMessage('Allow pop-ups for this site to open the print window.');
+            }
+          }}
           readOnly={isReadOnly}
           onClose={() => setSelectedHousehold(null)}
         />
@@ -2097,7 +2134,7 @@ export default function Household() {
                   <ValidatedField aria-label="First name" type="text" placeholder="First name" className="vin-admin-form-input"
                     field="headFirstName" errors={validationErrors}
                     value={activeForm.headFirstName} onChange={(e) => setHeadNamePart('headFirstName', e.target.value)} />
-                  <input aria-label="Middle name" type="text" placeholder="Middle name (optional)" className="vin-admin-form-input"
+                  <input aria-label="Middle name" type="text" placeholder="Middle name" className="vin-admin-form-input"
                     value={activeForm.headMiddleName} onChange={(e) => setHeadNamePart('headMiddleName', e.target.value)} />
                   <ValidatedField aria-label="Last name" type="text" placeholder="Last name" className="vin-admin-form-input"
                     field="headLastName" errors={validationErrors}
@@ -2344,7 +2381,12 @@ export default function Household() {
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  {activeForm.members.map((m, idx) => (
+                  {activeForm.members
+                    .map((member, index) => ({ member, index }))
+                    .filter(({ member }) => (
+                      modalMode !== 'edit' || !isHouseholdHeadMember(member, activeForm.head)
+                    ))
+                    .map(({ member: m, index: idx }) => (
                     <div key={idx} className="vin-admin-member-form-box">
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr)) auto', gap: 8, alignItems: 'center' }}>
                         <ValidatedField
@@ -2680,8 +2722,8 @@ export default function Household() {
         title="Filter Households"
         statusOptions={[
           { id: 'All', label: 'All Status' },
-          { id: 'Issued', label: 'Issued (Green)' },
-          { id: 'Not Issued', label: 'Not Issued (Red)' },
+          { id: 'Issued', label: 'Relief Received (Green)' },
+          { id: 'Not Issued', label: 'Not Received (Red)' },
         ]}
         statusValue={filterStub}
         centerValue={filterCenter}
@@ -2834,6 +2876,27 @@ export default function Household() {
         centers={centers}
         initialCenter={filterCenter !== 'All Centers' ? filterCenter : 'All Centers'}
         initialHousehold={printModalInitialHh}
+      />
+
+      <ConfirmModal
+        isOpen={Boolean(decampTarget)}
+        title="Check out this household?"
+        message={`This will check out ${decampTarget?.name || 'this household'} from ${selectedEvent?.event_name || 'the selected operation'} and mark the household as decamped.`}
+        confirmLabel="Check Out"
+        variant="warning"
+        onConfirm={confirmDecamp}
+        onCancel={() => setDecampTarget(null)}
+      />
+
+      <ConfirmModal
+        isOpen={Boolean(printMessage)}
+        title="Print window blocked"
+        message={printMessage}
+        confirmLabel="OK"
+        variant="info"
+        showCancelButton={false}
+        onConfirm={() => setPrintMessage('')}
+        onCancel={() => setPrintMessage('')}
       />
 
       {/* ── Delete Confirmation Modal ── */}

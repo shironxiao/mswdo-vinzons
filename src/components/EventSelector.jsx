@@ -1,10 +1,10 @@
 // EventSelector.jsx
 // Dropdown to display current active event, switch to past events (read‑only), and start/conclude events.
 
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { EventContext } from '../context/eventContext.js';
-import { Check, AlertCircle, X, CalendarDays, History, ChevronDown, Search } from 'lucide-react';
-import { ChoiceSelectSheet } from './CenterSelectSheet.jsx';
+import { ConfirmModal } from './ConfirmModal.jsx';
+import { Check, AlertCircle, X, CalendarDays, History, ChevronDown, Search, LoaderCircle } from 'lucide-react';
 
 const DISASTER_TYPES = [
   'Typhoon',
@@ -32,21 +32,61 @@ export default function EventSelector() {
   const [newEventType, setNewEventType] = useState('Typhoon');
   const [customEventType, setCustomEventType] = useState('');
   const [showHistory, setShowHistory] = useState(false);
-  const [showEventTypePicker, setShowEventTypePicker] = useState(false);
   const [historySearch, setHistorySearch] = useState('');
   const [actionError, setActionError] = useState('');
+  const [pendingAction, setPendingAction] = useState(null);
+  const [showConcludeConfirm, setShowConcludeConfirm] = useState(false);
+  const triggerRef = useRef(null);
+  const menuDialogRef = useRef(null);
+  const historyDialogRef = useRef(null);
+  const wasOpenRef = useRef(false);
+  const isSubmitting = pendingAction !== null;
+
   useEffect(() => {
     if (!showMenu) return undefined;
     const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
-        if (showEventTypePicker) setShowEventTypePicker(false);
-        else if (showHistory) setShowHistory(false);
-        else setShowMenu(false);
+      if (event.key === 'Escape' && showConcludeConfirm) return;
+      if (event.key === 'Escape' && !isSubmitting && showHistory) setShowHistory(false);
+      else if (event.key === 'Escape' && !isSubmitting) setShowMenu(false);
+      else if (event.key === 'Tab') {
+        const activeDialog = showHistory ? historyDialogRef.current : menuDialogRef.current;
+        const focusableElements = Array.from(
+          activeDialog?.querySelectorAll(
+            'button:not([disabled]), input:not([disabled]), select:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'
+          ) || []
+        ).filter((element) => element.getClientRects().length > 0);
+        const firstElement = focusableElements[0];
+        const lastElement = focusableElements[focusableElements.length - 1];
+
+        if (!firstElement) return;
+        if (!activeDialog.contains(document.activeElement)) {
+          event.preventDefault();
+          (event.shiftKey ? lastElement : firstElement).focus();
+        } else if (event.shiftKey && document.activeElement === firstElement) {
+          event.preventDefault();
+          lastElement.focus();
+        } else if (!event.shiftKey && document.activeElement === lastElement) {
+          event.preventDefault();
+          firstElement.focus();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showMenu, showHistory, showEventTypePicker]);
+  }, [showMenu, showHistory, isSubmitting, showConcludeConfirm]);
+
+  useEffect(() => {
+    if (showMenu) {
+      const dialogCloseButton = showHistory
+        ? historyDialogRef.current?.querySelector('.event-modal-close')
+        : menuDialogRef.current?.querySelector('.event-modal-close');
+      dialogCloseButton?.focus();
+    } else if (wasOpenRef.current) {
+      triggerRef.current?.focus();
+    }
+
+    wasOpenRef.current = showMenu;
+  }, [showMenu, showHistory]);
 
   const hasActiveEvent = allEvents.some(
     (event) => event.status === 'Active' && event.id !== 'default-active-event'
@@ -73,6 +113,7 @@ export default function EventSelector() {
   const handleStartNew = async () => {
     if (!newEventName.trim()) return;
     setActionError('');
+    setPendingAction('start');
     try {
       const eventType = newEventType === 'Other' ? customEventType.trim() : newEventType;
       await startNewEvent(newEventName.trim(), eventType);
@@ -82,18 +123,28 @@ export default function EventSelector() {
       setShowMenu(false);
     } catch (error) {
       setActionError(error.message || 'Could not start the evacuation operation.');
+    } finally {
+      setPendingAction(null);
     }
   };
 
-  const handleConclude = async () => {
-    if (!window.confirm(`Conclude ${selectedEvent.event_name}?`)) return;
+  const handleConclude = () => {
+    setShowConcludeConfirm(true);
+  };
+
+  const confirmConclude = async () => {
+    if (!selectedEvent) return;
+    setShowConcludeConfirm(false);
     setActionError('');
+    setPendingAction('conclude');
     try {
       await concludeCurrentEvent();
       await refreshEvents();
       setShowMenu(false);
     } catch (error) {
       setActionError(error.message || 'Could not conclude the evacuation operation.');
+    } finally {
+      setPendingAction(null);
     }
   };
 
@@ -102,6 +153,7 @@ export default function EventSelector() {
       <button
         type="button"
         className="event-btn"
+        ref={triggerRef}
         onClick={() => setShowMenu(!showMenu)}
         aria-label={selectedEvent ? `Selected operation: ${selectedEvent.event_name}` : 'Select operation'}
         aria-haspopup="dialog"
@@ -122,11 +174,14 @@ export default function EventSelector() {
         <ChevronDown size={16} className="event-btn-chevron" aria-hidden="true" />
       </button>
       {showMenu && (
-        <div className="event-modal-backdrop" onClick={() => setShowMenu(false)}>
+        <div className="event-modal-backdrop" onClick={() => !isSubmitting && setShowMenu(false)}>
           <section
             className="event-menu"
+            id="event-operation-dialog"
+            ref={menuDialogRef}
             role="dialog"
-            aria-modal="true"
+            aria-modal={!showHistory}
+            aria-hidden={showHistory}
             aria-labelledby="event-modal-title"
             onClick={(event) => event.stopPropagation()}
           >
@@ -142,6 +197,7 @@ export default function EventSelector() {
                 type="button"
                 className="event-modal-close"
                 onClick={() => setShowMenu(false)}
+                disabled={isSubmitting}
                 aria-label="Close event selector"
               >
                 <X size={20} />
@@ -161,6 +217,7 @@ export default function EventSelector() {
                       key={ev.id}
                       type="button"
                       onClick={() => handleSelect(ev)}
+                      disabled={isSubmitting}
                       className={`event-option ${isSelected ? 'selected' : ''}`}
                     >
                       <span className={`event-status-indicator ${ev.status === 'Active' ? 'active' : 'historical'}`} />
@@ -182,6 +239,7 @@ export default function EventSelector() {
               <button
                 type="button"
                 className="event-history-toggle"
+                disabled={isSubmitting}
                 onClick={() => {
                   setHistorySearch('');
                   setShowHistory(true);
@@ -199,53 +257,73 @@ export default function EventSelector() {
               )}
 
               <div className="event-create-section">
-                <div className="event-modal-section-heading">
-                  <span>Start a new operation</span>
+                <div className="event-create-heading">
+                  <div>
+                    <h3>Start a new operation</h3>
+                    <p>Create an operation to begin recording evacuation activity.</p>
+                  </div>
                 </div>
+                <label className="event-field-label" htmlFor="new-event-name">Operation name</label>
                 <input
+                  id="new-event-name"
                   type="text"
-                  placeholder="Enter operation name"
+                  placeholder="e.g. Typhoon Uwan"
                   value={newEventName}
                   onChange={(e) => setNewEventName(e.target.value)}
-                  aria-label="New event name"
                   maxLength={150}
+                  disabled={isSubmitting}
                 />
-                <button
-                  type="button"
-                  className="event-type-picker-trigger"
-                  onClick={() => setShowEventTypePicker(true)}
-                  aria-label="Disaster type"
-                  aria-haspopup="dialog"
-                  aria-expanded={showEventTypePicker}
-                >
-                  <span>{newEventType}</span>
-                  <ChevronDown size={18} />
-                </button>
+                <label className="event-field-label" htmlFor="new-event-type">Disaster type</label>
+                <div className="event-type-select-wrap">
+                  <select
+                    id="new-event-type"
+                    className="event-type-select"
+                    value={newEventType}
+                    onChange={(event) => setNewEventType(event.target.value)}
+                    disabled={isSubmitting}
+                  >
+                    {DISASTER_TYPES.map((type) => (
+                      <option key={type} value={type}>{type}</option>
+                    ))}
+                  </select>
+                  <ChevronDown size={18} aria-hidden="true" />
+                </div>
                 {newEventType === 'Other' && (
-                  <input
-                    type="text"
-                    placeholder="Specify disaster type"
-                    value={customEventType}
-                    onChange={(e) => setCustomEventType(e.target.value)}
-                    aria-label="Specify disaster type"
-                    maxLength={50}
-                    required
-                  />
+                  <>
+                    <label className="event-field-label" htmlFor="custom-event-type">
+                      Specify disaster type
+                    </label>
+                    <input
+                      id="custom-event-type"
+                      type="text"
+                      placeholder="Enter disaster type"
+                      value={customEventType}
+                      onChange={(e) => setCustomEventType(e.target.value)}
+                      maxLength={50}
+                      required
+                      disabled={isSubmitting}
+                    />
+                  </>
                 )}
                 <button
                   type="button"
                   className="event-primary-action"
+                  aria-describedby={hasActiveEvent ? 'event-action-hint' : undefined}
                   onClick={handleStartNew}
                   disabled={
+                    isSubmitting ||
                     !newEventName.trim() ||
                     hasActiveEvent ||
                     (newEventType === 'Other' && !customEventType.trim())
                   }
                 >
-                  Start New Evacuation Operation
+                  {pendingAction === 'start' && <LoaderCircle className="event-action-spinner" size={17} aria-hidden="true" />}
+                  {pendingAction === 'start' ? 'Starting operation…' : 'Start New Evacuation Operation'}
                 </button>
                 {hasActiveEvent && (
-                  <small className="event-action-hint">Conclude the active operation before starting another.</small>
+                  <small className="event-action-hint" id="event-action-hint">
+                    Conclude the active operation before starting another.
+                  </small>
                 )}
               </div>
 
@@ -254,9 +332,19 @@ export default function EventSelector() {
                   type="button"
                   className="event-conclude-action"
                   onClick={handleConclude}
+                  disabled={isSubmitting}
                 >
-                  Conclude Active Operation
+                  {pendingAction === 'conclude' && <LoaderCircle className="event-action-spinner" size={17} aria-hidden="true" />}
+                  {pendingAction === 'conclude' ? 'Concluding operation…' : 'Conclude Active Operation'}
                 </button>
+              )}
+
+              {pendingAction && (
+                <p className="event-operation-progress" role="status">
+                  {pendingAction === 'start'
+                    ? 'Starting the evacuation operation…'
+                    : 'Concluding the active evacuation operation…'}
+                </p>
               )}
 
               {actionError && (
@@ -272,6 +360,7 @@ export default function EventSelector() {
         <div className="event-modal-backdrop event-history-backdrop" onClick={() => setShowHistory(false)}>
           <section
             className="event-menu event-history-panel"
+            ref={historyDialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="event-history-title"
@@ -357,16 +446,15 @@ export default function EventSelector() {
           </section>
         </div>
       )}
-      {showEventTypePicker && showMenu && (
-        <ChoiceSelectSheet
-          selected={newEventType}
-          options={DISASTER_TYPES}
-          title="Select disaster type"
-          onSelect={setNewEventType}
-          onClose={() => setShowEventTypePicker(false)}
-          allowEmpty={false}
-        />
-      )}
+      <ConfirmModal
+        isOpen={showConcludeConfirm}
+        title="Conclude this operation?"
+        message={`Concluding ${selectedEvent?.event_name || 'this operation'} will mark it as historical and prevent further changes.`}
+        confirmLabel="Conclude Operation"
+        variant="warning"
+        onConfirm={confirmConclude}
+        onCancel={() => setShowConcludeConfirm(false)}
+      />
     </div>
   );
 }

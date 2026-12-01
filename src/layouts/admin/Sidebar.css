@@ -98,6 +98,8 @@
 
 .vin-sidebar-close-btn {
   display: none;
+  width: 44px;
+  height: 44px;
   background: transparent;
   border: none;
   color: #ddd6fe;
@@ -791,7 +793,7 @@
     min-width: 260px;
     max-width: 260px;
     position: fixed;
-    inset: 0 0 0 auto;
+    inset: 0 auto 0 0;
     transform: translateX(-100%);
     transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
     z-index: 2000;
@@ -808,13 +810,13 @@
 }
 
 @media (max-width: 640px) {
-  /* Full‑width sidebar on mobile */
   .vin-sidebar {
-    width: 100%;
-    min-width: 100%;
-    max-width: 100%;
+    width: min(320px, 88vw);
+    min-width: 0;
+    max-width: min(320px, 88vw);
     height: 100vh;
-    transform: translateX(0);
+    height: 100dvh;
+    transform: translateX(-100%);
   }
   .vin-user-card {
     flex-direction: column;

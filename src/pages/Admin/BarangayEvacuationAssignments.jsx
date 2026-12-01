@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Building2, ChevronDown, MapPin, Pencil, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react';
+import {
+  Building2, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight,
+  MapPin, Pencil, Plus, RotateCcw, Search, Trash2, X,
+} from 'lucide-react';
 import { useEvacuationCenters } from '../../lib/evacuationCenters.js';
 import { supabase } from '../../lib/supabase.js';
 import {
@@ -9,6 +12,7 @@ import {
   saveBarangayEvacuationAssignment,
 } from '../../lib/barangayEvacuationAssignments.js';
 import { fetchHouseholdBarangays, fetchHouseholdPuroks } from '../../lib/householdService.js';
+import { ConfirmModal } from '../../components/ConfirmModal.jsx';
 import './BarangayEvacuationAssignments.css';
 
 const EMPTY_FORM = {
@@ -29,6 +33,19 @@ function assignmentCenterIds(assignment) {
     : [assignment.center_id].filter(Boolean);
 }
 
+function getPaginationItems(currentPage, totalPages) {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, index) => index + 1);
+  }
+  if (currentPage <= 4) {
+    return [1, 2, 3, 4, 5, '...', totalPages];
+  }
+  if (currentPage >= totalPages - 3) {
+    return [1, '...', totalPages - 4, totalPages - 3, totalPages - 2, totalPages - 1, totalPages];
+  }
+  return [1, '...', currentPage - 1, currentPage, currentPage + 1, '...', totalPages];
+}
+
 export default function BarangayEvacuationAssignments() {
   const { centers } = useEvacuationCenters();
   const [assignments, setAssignments] = useState([]);
@@ -39,9 +56,11 @@ export default function BarangayEvacuationAssignments() {
   const [centerSearch, setCenterSearch] = useState('');
   const [form, setForm] = useState(EMPTY_FORM);
   const [search, setSearch] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [formError, setFormError] = useState('');
   const [notice, setNotice] = useState('');
@@ -170,6 +189,11 @@ export default function BarangayEvacuationAssignments() {
         .some((value) => value.toLowerCase().includes(query));
     });
   }, [assignments, centersById, search]);
+  const pageSize = 20;
+  const totalPages = Math.ceil(filteredAssignments.length / pageSize) || 1;
+  const visiblePage = Math.min(currentPage, totalPages);
+  const startIndex = (visiblePage - 1) * pageSize;
+  const paginatedAssignments = filteredAssignments.slice(startIndex, startIndex + pageSize);
 
   const editAssignment = (assignment) => {
     setShowCentersPanel(false);
@@ -206,6 +230,7 @@ export default function BarangayEvacuationAssignments() {
         centerIds: form.centerIds,
       });
       resetForm();
+      setCurrentPage(1);
       setNotice('Evacuation center assignment saved.');
       setShowCentersPanel(false);
       await loadAssignments();
@@ -217,10 +242,14 @@ export default function BarangayEvacuationAssignments() {
     }
   };
 
-  const handleDelete = async (assignment) => {
-    const label = `${assignment.barangay} / ${assignment.purok === 'ALL' ? 'All Puroks' : assignment.purok}`;
-    if (!window.confirm(`Remove the evacuation-center assignment for ${label}?`)) return;
+  const handleDelete = (assignment) => {
+    setDeleteTarget(assignment);
+  };
 
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    const assignment = deleteTarget;
+    setDeleteTarget(null);
     setDeletingId(assignment.id);
     setFormError('');
     setNotice('');
@@ -442,7 +471,10 @@ export default function BarangayEvacuationAssignments() {
               <input
                 type="search"
                 value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setCurrentPage(1);
+                }}
                 placeholder="Search assignments"
               />
             </label>
@@ -473,7 +505,7 @@ export default function BarangayEvacuationAssignments() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredAssignments.map((assignment) => (
+                  {paginatedAssignments.map((assignment) => (
                     <tr key={assignment.id}>
                       <td data-label="Barangay">{assignment.barangay}</td>
                       <td data-label="Purok">
@@ -509,8 +541,84 @@ export default function BarangayEvacuationAssignments() {
               </table>
             </div>
           )}
+
+          {!isLoading && filteredAssignments.length > pageSize && (
+            <div className="vin-bga-pagination">
+              <span className="vin-bga-pagination-info">
+                Showing <strong>{(startIndex + 1).toLocaleString()}</strong>–<strong>{Math.min(startIndex + pageSize, filteredAssignments.length).toLocaleString()}</strong> of <strong>{filteredAssignments.length.toLocaleString()}</strong> assignments
+              </span>
+
+              <nav className="vin-bga-pagination-controls" aria-label="Assignment pages">
+                <button
+                  type="button"
+                  disabled={visiblePage === 1}
+                  onClick={() => setCurrentPage(1)}
+                  title="First Page"
+                  aria-label="First page"
+                >
+                  <ChevronsLeft size={16} />
+                </button>
+                <button
+                  type="button"
+                  disabled={visiblePage === 1}
+                  onClick={() => setCurrentPage(Math.max(1, visiblePage - 1))}
+                  title="Previous Page"
+                  aria-label="Previous page"
+                >
+                  <ChevronLeft size={16} />
+                </button>
+
+                {getPaginationItems(visiblePage, totalPages).map((item, index) => {
+                  if (item === '...') {
+                    return <span key={`dots-${index}`} className="vin-bga-page-ellipsis" aria-hidden="true">…</span>;
+                  }
+                  const pageNumber = Number(item);
+                  return (
+                    <button
+                      key={pageNumber}
+                      type="button"
+                      className={pageNumber === visiblePage ? 'active' : ''}
+                      aria-current={pageNumber === visiblePage ? 'page' : undefined}
+                      aria-label={`Page ${pageNumber}`}
+                      onClick={() => setCurrentPage(pageNumber)}
+                    >
+                      {pageNumber}
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  disabled={visiblePage === totalPages}
+                  onClick={() => setCurrentPage(Math.min(totalPages, visiblePage + 1))}
+                  title="Next Page"
+                  aria-label="Next page"
+                >
+                  <ChevronRight size={16} />
+                </button>
+                <button
+                  type="button"
+                  disabled={visiblePage === totalPages}
+                  onClick={() => setCurrentPage(totalPages)}
+                  title="Last Page"
+                  aria-label="Last page"
+                >
+                  <ChevronsRight size={16} />
+                </button>
+              </nav>
+            </div>
+          )}
         </section>
       </div>
+      <ConfirmModal
+        isOpen={Boolean(deleteTarget)}
+        title="Remove this assignment?"
+        message={`Remove the evacuation-center assignment for ${deleteTarget?.barangay || ''} / ${deleteTarget?.purok === 'ALL' ? 'All Puroks' : deleteTarget?.purok || ''}?`}
+        confirmLabel="Remove Assignment"
+        variant="danger"
+        onConfirm={confirmDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </main>
   );
 }
