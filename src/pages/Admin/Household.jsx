@@ -206,7 +206,16 @@ function printStub(household, eventName = 'Relief Operation') {
    Stub Issuance Modal
    ────────────────────────────────────────────── */
 function StubIssuanceModal({ household, households, onIssue, onDecamp, onPrint, readOnly = false, onClose }) {
-  const duplicates = household.members
+  const headName = String(household.name || '').trim().toLowerCase();
+  const familyMembers = (Array.isArray(household.members) ? household.members : [])
+    .filter((member) => {
+      const memberName = String(member?.name || '').trim().toLowerCase();
+      const relationship = String(member?.relationship || '').trim().toLowerCase();
+      return !member?.isHead &&
+        relationship !== 'head' &&
+        !(headName && memberName === headName);
+    });
+  const duplicates = familyMembers
     .map((m) => ({ member: m.name, holder: findDuplicateHolder(households, household.id, m.name) }))
     .filter((d) => d.holder);
 
@@ -249,7 +258,7 @@ function StubIssuanceModal({ household, households, onIssue, onDecamp, onPrint, 
                   alt=""
                   className="vin-badge-img-icon"
                 />
-                <span>{alreadyIssued ? 'Issued' : 'Not Issued'}</span>
+                <span>{alreadyIssued ? 'Relief Received' : 'Not Received'}</span>
               </span>
             </div>
 
@@ -283,8 +292,8 @@ function StubIssuanceModal({ household, households, onIssue, onDecamp, onPrint, 
               FAMILY MEMBERS REGISTERED
             </div>
             <div className="vin-admin-members-list">
-              {household.members && household.members.length > 0 ? (
-                household.members.map((m, idx) => (
+              {familyMembers.length > 0 ? (
+                familyMembers.map((m, idx) => (
                   <div key={idx} className="vin-admin-member-pill">
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                       <User size={15} color="#64748b" />
@@ -1437,7 +1446,7 @@ export default function Household() {
 
         <div className="vin-admin-hh-stat-card">
           <div className="vin-admin-hh-stat-info">
-            <span className="vin-admin-hh-stat-label">Stubs Issued</span>
+            <span className="vin-admin-hh-stat-label">Relief Received</span>
             <span className="vin-admin-hh-stat-value" style={{ color: '#6b21a8' }}>{issuedCount.toLocaleString()}</span>
           </div>
           <div className="vin-admin-hh-stat-icon issued">
@@ -1447,7 +1456,7 @@ export default function Household() {
 
         <div className="vin-admin-hh-stat-card">
           <div className="vin-admin-hh-stat-info">
-            <span className="vin-admin-hh-stat-label">Pending Stubs</span>
+            <span className="vin-admin-hh-stat-label">Not Received</span>
             <span className="vin-admin-hh-stat-value" style={{ color: '#dc2626' }}>{pendingCount.toLocaleString()}</span>
           </div>
           <div className="vin-admin-hh-stat-icon pending">
@@ -1497,7 +1506,7 @@ export default function Household() {
               filterStub !== 'All' && {
                 key: 'stub',
                 label: 'Status',
-                value: filterStub,
+                value: filterStub === 'Issued' ? 'Relief Received' : 'Not Received',
                 onRemove: () => {
                   setFilterStub('All');
                   setCurrentPage(1);
@@ -1512,10 +1521,10 @@ export default function Household() {
         <div className="vin-admin-hh-legend-row">
           <div className="vin-admin-hh-legend-items">
             <span className="vin-admin-hh-legend-item">
-              <span className="vin-admin-filter-dot issued" /> Issued (Relief Stub Granted)
+              <span className="vin-admin-filter-dot issued" /> Relief Received
             </span>
             <span className="vin-admin-hh-legend-item">
-              <span className="vin-admin-filter-dot notissued" /> Not Issued (Pending Claim Pass)
+              <span className="vin-admin-filter-dot notissued" /> Not Received
             </span>
           </div>
 
@@ -1543,7 +1552,7 @@ export default function Household() {
                   <th>ROOM</th>
                   <th>MEMBERS</th>
                   <th>STUB CODE</th>
-                  <th>STUB STATUS</th>
+                  <th>RELIEF STATUS</th>
                 </>
               ) : (
                 <>
@@ -1602,7 +1611,7 @@ export default function Household() {
                         ) : (
                           <span className={item.stubIssued ? 'vin-admin-hh-badge-issued' : 'vin-admin-hh-badge-notissued'}>
                             <img src={item.stubIssued ? checkIcon : removeIcon} alt="" className="vin-badge-img-icon" />
-                            <span>{item.stubIssued ? 'Issued' : 'Not Issued'}</span>
+                            <span>{item.stubIssued ? 'Relief Received' : 'Not Received'}</span>
                           </span>
                         )}
                       </td>
@@ -2706,8 +2715,8 @@ export default function Household() {
         title="Filter Households"
         statusOptions={[
           { id: 'All', label: 'All Status' },
-          { id: 'Issued', label: 'Issued (Green)' },
-          { id: 'Not Issued', label: 'Not Issued (Red)' },
+          { id: 'Issued', label: 'Relief Received (Green)' },
+          { id: 'Not Issued', label: 'Not Received (Red)' },
         ]}
         statusValue={filterStub}
         centerValue={filterCenter}

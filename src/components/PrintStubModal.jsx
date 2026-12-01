@@ -55,8 +55,7 @@ export function PrintStubModal({
 }) {
   const [mode, setMode] = useState(initialHousehold ? 'single' : 'batch');
 
-  // Default center to first center in list if none provided
-  const defaultCenter = initialCenter || (centers.length > 0 ? (centers[0].displayName || centers[0].name) : '');
+  const defaultCenter = initialCenter && initialCenter !== 'All Centers' ? initialCenter : '';
   const [selectedCenter, setSelectedCenter] = useState(defaultCenter);
   const [selectedBarangay, setSelectedBarangay] = useState(initialBarangay || '');
   const [selectedPurok, setSelectedPurok] = useState('');
@@ -187,13 +186,15 @@ export function PrintStubModal({
   // Query live database count for Batch Mode whenever filters change
   useEffect(() => {
     if (!isOpen) return;
-    if (!selectedBarangay) {
+    if (!selectedCenterObj?.id || !selectedBarangay) {
       setBatchDbCount(0);
       setSelectedBatchPage(1);
       setLoadingBatchCount(false);
       return;
     }
     let isCancelled = false;
+    setBatchDbCount(0);
+    setSelectedBatchPage(1);
     setLoadingBatchCount(true);
 
     countHouseholdsForPrint({
@@ -214,7 +215,7 @@ export function PrintStubModal({
       });
 
     return () => { isCancelled = true; };
-  }, [isOpen, selectedCenter, selectedBarangay, selectedPurok, centers]);
+  }, [isOpen, selectedCenterObj, selectedBarangay, selectedPurok]);
 
   // Query live paginated households from database for Single Mode
   useEffect(() => {
@@ -255,7 +256,7 @@ export function PrintStubModal({
 
   // Handle direct print for the batch
   const handlePrintBatch = async () => {
-    if (batchDbCount === 0 || isGeneratingPrint) return;
+    if (!selectedCenterObj?.id || !selectedBarangay || batchDbCount === 0 || isGeneratingPrint) return;
     setIsGeneratingPrint(true);
     setGenerationProgress(`Fetching households from database...`);
 
@@ -271,6 +272,11 @@ export function PrintStubModal({
         limit,
         centersList: centers,
       });
+
+      if (householdsToPrint.length === 0) {
+        setPrintError('No households were found for the selected barangay and purok.');
+        return;
+      }
 
       setGenerationProgress(`Rendering QR codes for ${householdsToPrint.length} stubs...`);
 
@@ -399,6 +405,7 @@ export function PrintStubModal({
                       setSelectedPurok('');
                     }}
                   >
+                    <option value="">Select an evacuation center</option>
                     {centers.map((c) => (
                       <option key={c.id || c.displayName} value={c.displayName || c.name}>
                         {c.displayName || c.name}
@@ -463,7 +470,9 @@ export function PrintStubModal({
               <div className="vin-print-summary-box">
                 <div className="vin-print-summary-left">
                   <div className="vin-print-summary-title">
-                    {selectedBarangay
+                    {!selectedCenter
+                      ? 'Select an evacuation center to view its assigned households.'
+                      : selectedBarangay
                       ? `${selectedCenter} • Barangay ${selectedBarangay} (${selectedPurok || 'All Puroks'})`
                       : `${selectedCenter} • No assigned barangay`}
                   </div>
@@ -482,7 +491,9 @@ export function PrintStubModal({
                       {batchDbCount.toLocaleString()} Households Found
                     </>
                   ) : (
-                    <span style={{ color: '#ffffff', fontWeight: 700 }}>No available households</span>
+                    <span style={{ color: '#ffffff', fontWeight: 700 }}>
+                      {selectedCenter ? 'No available households' : 'Choose a center to load households'}
+                    </span>
                   )}
                 </div>
               </div>
@@ -665,8 +676,7 @@ export function PrintStubModal({
                       📍 <strong>Barangay:</strong> {selectedSingleHh.barangay || 'Unassigned'} •{' '}
                       <strong>Purok:</strong> {selectedSingleHh.purok || 'Unassigned'}<br />
                       🏢 <strong>Center:</strong> {selectedSingleHh.centerName || selectedCenter}
-                      {selectedSingleHh.roomName ? ` • Room: ${selectedSingleHh.roomName}` : ''} •{' '}
-                      <strong>Family Size:</strong> {selectedSingleHh.familyCount || 1} members
+                      {selectedSingleHh.roomName ? ` • Room: ${selectedSingleHh.roomName}` : ''}
                     </span>
                   </div>
                 </div>
