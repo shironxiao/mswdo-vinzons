@@ -173,6 +173,15 @@ function findDuplicateHolder(households, targetHHId, memberName) {
   );
 }
 
+function isHouseholdHeadMember(member, householdHeadName) {
+  const normalizeName = (name) => String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const headName = normalizeName(householdHeadName);
+  const memberName = normalizeName(typeof member === 'string' ? member : member?.name);
+  const relationship = String(member?.relationship || '').trim().toLowerCase();
+
+  return Boolean(member?.isHead || relationship === 'head' || (headName && memberName === headName));
+}
+
 /* ──────────────────────────────────────────────
    Print ALL issued stubs (delegates to stubPrintService)
    ────────────────────────────────────────────── */
@@ -206,15 +215,8 @@ function printStub(household, eventName = 'Relief Operation') {
    Stub Issuance Modal
    ────────────────────────────────────────────── */
 function StubIssuanceModal({ household, households, onIssue, onDecamp, onPrint, readOnly = false, onClose }) {
-  const headName = String(household.name || '').trim().toLowerCase();
   const familyMembers = (Array.isArray(household.members) ? household.members : [])
-    .filter((member) => {
-      const memberName = String(member?.name || '').trim().toLowerCase();
-      const relationship = String(member?.relationship || '').trim().toLowerCase();
-      return !member?.isHead &&
-        relationship !== 'head' &&
-        !(headName && memberName === headName);
-    });
+    .filter((member) => !isHouseholdHeadMember(member, household.name));
   const duplicates = familyMembers
     .map((m) => ({ member: m.name, holder: findDuplicateHolder(households, household.id, m.name) }))
     .filter((d) => d.holder);
@@ -2132,7 +2134,7 @@ export default function Household() {
                   <ValidatedField aria-label="First name" type="text" placeholder="First name" className="vin-admin-form-input"
                     field="headFirstName" errors={validationErrors}
                     value={activeForm.headFirstName} onChange={(e) => setHeadNamePart('headFirstName', e.target.value)} />
-                  <input aria-label="Middle name" type="text" placeholder="Middle name (optional)" className="vin-admin-form-input"
+                  <input aria-label="Middle name" type="text" placeholder="Middle name" className="vin-admin-form-input"
                     value={activeForm.headMiddleName} onChange={(e) => setHeadNamePart('headMiddleName', e.target.value)} />
                   <ValidatedField aria-label="Last name" type="text" placeholder="Last name" className="vin-admin-form-input"
                     field="headLastName" errors={validationErrors}
@@ -2379,7 +2381,12 @@ export default function Household() {
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  {activeForm.members.map((m, idx) => (
+                  {activeForm.members
+                    .map((member, index) => ({ member, index }))
+                    .filter(({ member }) => (
+                      modalMode !== 'edit' || !isHouseholdHeadMember(member, activeForm.head)
+                    ))
+                    .map(({ member: m, index: idx }) => (
                     <div key={idx} className="vin-admin-member-form-box">
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr)) auto', gap: 8, alignItems: 'center' }}>
                         <ValidatedField
