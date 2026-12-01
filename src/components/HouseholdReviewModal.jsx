@@ -1,53 +1,18 @@
 import { ArrowLeft, ClipboardCheck, Save, Users, X } from 'lucide-react';
+import {
+  formatHouseholdDetailValue,
+  getHouseholdDetailRows,
+  getHouseholdPersonDetails,
+} from '../lib/householdDetails.js';
 import './HouseholdReviewModal.css';
 
-function formatValue(value) {
-  if (Array.isArray(value)) return value.length > 0 ? value.join(', ') : '';
-  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
-  return value == null ? '' : String(value).trim();
-}
-
-function detailsForPerson(person, includeHouseholdVulnerabilities = false) {
-  const details = [
-    ['Age', person.ageValue ?? person.age],
-    ['Sex', person.sex],
-    ['Relationship', person.relationship],
-    ['Occupation', person.occupation || person.headOccupation],
-    ['Monthly income', person.monthlyIncome],
-    ['Vulnerabilities', person.vulnerabilities],
-    ['Worked in DOLE before', person.hasWorkedDole],
-    ['DOLE employment year', person.doleEmploymentYear],
-    ['Received government assistance', person.hasReceivedGovernmentAssistance],
-    ['Government assistance', person.govAssistanceAvailed],
-    ['Government assistance year', person.governmentAssistanceYear],
-    ['Received relief assistance', person.hasReceivedReliefAssistance],
-    ['Other income source', person.otherIncomeSource],
-    ['Flood depth', person.floodDepthLevel],
-    [
-      includeHouseholdVulnerabilities ? 'Characteristics of the House' : 'Additional remarks',
-      person.characteristicsRemarks,
-    ],
-  ];
-
-  if (person.ageUnit) {
-    const ageIndex = details.findIndex(([label]) => label === 'Age');
-    if (ageIndex >= 0 && formatValue(details[ageIndex][1])) {
-      details[ageIndex][1] = `${formatValue(details[ageIndex][1])} ${person.ageUnit}`;
-    }
-  }
-
-  return details.filter(([label, value]) => (
-    (includeHouseholdVulnerabilities || label !== 'Vulnerabilities') && formatValue(value)
-  ));
-}
-
-function ReviewDetails({ details }) {
+export function HouseholdReviewDetails({ details }) {
   return (
     <dl className="vin-household-review-details">
       {details.map(([label, value]) => (
         <div className="vin-household-review-detail" key={label}>
           <dt>{label}</dt>
-          <dd>{formatValue(value)}</dd>
+          <dd>{formatHouseholdDetailValue(value)}</dd>
         </div>
       ))}
     </dl>
@@ -63,19 +28,7 @@ export default function HouseholdReviewModal({
 }) {
   const members = Array.isArray(form.members) ? form.members : [];
   const headName = form.head || 'Unnamed household head';
-  const householdDetails = [
-    ['Age', form.age],
-    ['Sex', form.sex],
-    ['Occupation', form.headOccupation],
-    ['Barangay', form.barangay],
-    ['Purok / Sitio', form.purok],
-    ['Evacuation center', form.center],
-    ['Room', form.room],
-    ['Vulnerabilities', form.vulnerabilities],
-    ...detailsForPerson(form, true).filter(([label]) => ![
-      'Age', 'Sex', 'Occupation', 'Vulnerabilities',
-    ].includes(label)),
-  ].filter(([, value]) => formatValue(value));
+  const householdDetails = getHouseholdDetailRows(form);
 
   return (
     <div className="vin-household-review-overlay" onClick={onEdit}>
@@ -100,7 +53,7 @@ export default function HouseholdReviewModal({
         <div className="vin-household-review-body">
           <section className="vin-household-review-section">
             <h3>{headName}</h3>
-            <ReviewDetails details={householdDetails} />
+            <HouseholdReviewDetails details={householdDetails} />
           </section>
 
           <section className="vin-household-review-section">
@@ -113,7 +66,13 @@ export default function HouseholdReviewModal({
                 {members.map((member, index) => (
                   <article className="vin-household-review-member" key={member.id || index}>
                     <h4>{member.name || `Member ${index + 1}`}</h4>
-                    <ReviewDetails details={detailsForPerson(member)} />
+                    <HouseholdReviewDetails
+                      details={getHouseholdPersonDetails(member, {
+                        includeVulnerabilities: true,
+                        includeHouseholdCharacteristics: true,
+                        household: form,
+                      })}
+                    />
                   </article>
                 ))}
               </div>

@@ -1,7 +1,7 @@
 import { createElement, useState, useEffect, useMemo, useContext, useRef } from 'react';
 import {
   Plus, User, Edit, X, Trash2,
-  AlertTriangle, Ticket, Printer, Building,
+  AlertTriangle, Ticket, Building,
   CheckCircle2, Clock, Users, ChevronLeft, ChevronRight,
   ChevronsLeft, ChevronsRight,
   ChevronDown, LogOut, FileSpreadsheet, Download,
@@ -47,7 +47,11 @@ import { useRooms } from '../../lib/roomService.js';
 import { EventContext } from '../../context/eventContext.js';
 import { importMasterlist } from '../../lib/masterlistImport.js';
 import AdminSearchInput from '../../components/AdminSearchInput.jsx';
-import HouseholdReviewModal from '../../components/HouseholdReviewModal.jsx';
+import HouseholdReviewModal, { HouseholdReviewDetails } from '../../components/HouseholdReviewModal.jsx';
+import {
+  getHouseholdDetailRows,
+  getHouseholdPersonDetails,
+} from '../../lib/householdDetails.js';
 import { PrintStubModal } from '../../components/PrintStubModal.jsx';
 import { ConfirmModal } from '../../components/ConfirmModal.jsx';
 import {
@@ -196,28 +200,23 @@ function printAllStubs(issuedList, eventName = 'Relief Operation') {
   return Boolean(openPrintWindow(html));
 }
 
-/* Print single stub (delegates to stubPrintService with full header & QR) */
-function printStub(household, eventName = 'Relief Operation') {
-  if (!household) return true;
-  const html = buildStubsHtml({
-    eventName,
-    centerName: household.centerName || household.center || 'Unassigned Center',
-    barangay: household.barangay || 'Unassigned',
-    purok: household.purok || 'Unassigned',
-    households: [household],
-    isSingle: true,
-    autoPrint: true,
-  });
-  return Boolean(openPrintWindow(html));
-}
-
 /* ──────────────────────────────────────────────
    Stub Issuance Modal
    ────────────────────────────────────────────── */
-function StubIssuanceModal({ household, households, onIssue, onDecamp, onPrint, readOnly = false, onClose }) {
-  const familyMembers = (Array.isArray(household.members) ? household.members : [])
+function StubIssuanceModal({
+  household,
+  households,
+  onIssue,
+  onDecamp,
+  readOnly = false,
+  detailsOnly = false,
+  isLoadingDetails = false,
+  detailsError = '',
+  onClose,
+}) {
+  const householdMembers = (Array.isArray(household.members) ? household.members : [])
     .filter((member) => !isHouseholdHeadMember(member, household.name));
-  const duplicates = familyMembers
+  const duplicates = householdMembers
     .map((m) => ({ member: m.name, holder: findDuplicateHolder(households, household.id, m.name) }))
     .filter((d) => d.holder);
 
@@ -232,8 +231,7 @@ function StubIssuanceModal({ household, households, onIssue, onDecamp, onPrint, 
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <Ticket size={22} color="#7c3aed" />
             <div>
-              <h2 className="vin-admin-modal-title">Relief Stub Issuance & Verification</h2>
-              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Household ID: {household.id}</span>
+              <h2 className="vin-admin-modal-title">Household Details</h2>
             </div>
           </div>
           <button type="button" className="vin-admin-modal-close-btn" onClick={onClose}>
@@ -264,58 +262,40 @@ function StubIssuanceModal({ household, households, onIssue, onDecamp, onPrint, 
               </span>
             </div>
 
-            <div className="vin-admin-stub-meta-grid" style={{ marginTop: 6 }}>
-              <div className="vin-admin-stub-meta-item">
-                <span className="vin-admin-stub-meta-label">ROOM</span>
-                <span className="vin-admin-stub-meta-val">{household.room}</span>
-              </div>
-              <div className="vin-admin-stub-meta-item">
-                <span className="vin-admin-stub-meta-label">EVACUATION CENTER</span>
-                <span className="vin-admin-stub-meta-val" style={{ fontSize: '0.82rem' }}>{household.center}</span>
-              </div>
-              <div className="vin-admin-stub-meta-item">
-                <span className="vin-admin-stub-meta-label">SPECIAL CATEGORY</span>
-                <span className="vin-admin-stub-meta-val">
-                  {Array.isArray(household.vulnerabilities) && household.vulnerabilities.length > 0
-                    ? household.vulnerabilities.join(', ')
-                    : (household.vulnerabilities || 'None')}
-                </span>
-              </div>
-              <div className="vin-admin-stub-meta-item">
-                <span className="vin-admin-stub-meta-label">AGE / SEX</span>
-                <span className="vin-admin-stub-meta-val">{household.age || 40} • {household.sex || 'Male'}</span>
-              </div>
-            </div>
+            <HouseholdReviewDetails details={getHouseholdDetailRows(household)} />
           </div>
 
-          {/* Family members section */}
-          <div>
-            <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', marginBottom: 6 }}>
-              FAMILY MEMBERS REGISTERED
-            </div>
-            <div className="vin-admin-members-list">
-              {familyMembers.length > 0 ? (
-                familyMembers.map((m, idx) => (
-                  <div key={idx} className="vin-admin-member-pill">
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                      <User size={15} color="#64748b" />
-                      {m.name}
-                    </span>
-                    <span style={{ fontSize: '0.8rem', color: '#64748b' }}>
-                      {m.age} yrs • {m.sex} •{' '}
-                      {Array.isArray(m.vulnerabilities) && m.vulnerabilities.length > 0
-                        ? m.vulnerabilities.join(', ')
-                        : 'None'}
-                    </span>
-                  </div>
-                ))
-              ) : (
-                <div style={{ fontSize: '0.84rem', color: '#94a3b8', fontStyle: 'italic', padding: '6px 0' }}>
-                  No additional family members registered.
-                </div>
-              )}
-            </div>
-          </div>
+          {isLoadingDetails && (
+            <p className="vin-household-review-empty" role="status">Loading full household details…</p>
+          )}
+          {detailsError && (
+            <p className="vin-household-review-empty" role="alert">{detailsError}</p>
+          )}
+
+          <section className="vin-household-review-section">
+            <h3 className="vin-household-review-members-title">
+              <Users size={17} />
+              Household members ({householdMembers.length})
+            </h3>
+            {householdMembers.length > 0 ? (
+              <div className="vin-household-review-members">
+                {householdMembers.map((member, index) => (
+                  <article className="vin-household-review-member" key={member.id || index}>
+                    <h4>{member.name || `Member ${index + 1}`}</h4>
+                    <HouseholdReviewDetails
+                      details={getHouseholdPersonDetails(member, {
+                        includeVulnerabilities: true,
+                        includeHouseholdCharacteristics: true,
+                        household,
+                      })}
+                    />
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <p className="vin-household-review-empty">No additional household members.</p>
+            )}
+          </section>
 
           {/* Duplicate Claim Warning Banner */}
           {duplicates.length > 0 && (
@@ -359,32 +339,27 @@ function StubIssuanceModal({ household, households, onIssue, onDecamp, onPrint, 
               />
             </div>
 
-            <button
-              type="button"
-              className="vin-admin-print-stub-btn"
-              onClick={() => onPrint(household)}
-            >
-              <Printer size={16} /> Print This Stub
-            </button>
           </div>
 
           {/* Big action button */}
-          <button
-            type="button"
-            className="vin-admin-big-issue-btn"
-            disabled={alreadyIssued || readOnly}
-            onClick={() => !alreadyIssued && !readOnly && onIssue(household.id)}
-          >
-            <Ticket size={20} />
-            {readOnly
-              ? 'Historical Event — Read Only'
-              : alreadyIssued
-              ? 'Relief Stub Already Issued'
-              : 'Issue Relief Stub Now'}
-          </button>
+          {!detailsOnly && (
+            <button
+              type="button"
+              className="vin-admin-big-issue-btn"
+              disabled={alreadyIssued || readOnly}
+              onClick={() => !alreadyIssued && !readOnly && onIssue(household.id)}
+            >
+              <Ticket size={20} />
+              {readOnly
+                ? 'Historical Event — Read Only'
+                : alreadyIssued
+                ? 'Relief Stub Already Issued'
+                : 'Issue Relief Stub Now'}
+            </button>
+          )}
 
           {/* Decamp action */}
-          {!readOnly && !isDecamped && onDecamp && (
+          {!detailsOnly && !readOnly && !isDecamped && onDecamp && (
             <button
               type="button"
               style={{
@@ -410,7 +385,7 @@ function StubIssuanceModal({ household, households, onIssue, onDecamp, onPrint, 
             </button>
           )}
 
-          {isDecamped && (
+          {!detailsOnly && isDecamped && (
             <div
               style={{
                 marginTop: 10,
@@ -486,10 +461,16 @@ export default function Household() {
   });
 
   const [selectedHousehold, setSelectedHousehold] = useState(null);
+  const [selectedHouseholdDetails, setSelectedHouseholdDetails] = useState(null);
+  const [isLoadingHouseholdDetails, setIsLoadingHouseholdDetails] = useState(false);
+  const [householdDetailsError, setHouseholdDetailsError] = useState('');
+  const selectedHouseholdDetailsRequest = useRef(0);
   const [decampTarget, setDecampTarget] = useState(null);
-  const [printMessage, setPrintMessage] = useState('');
   const displayedSelectedHousehold = selectedHousehold
-    ? households.find((item) => item.id === selectedHousehold.id) || selectedHousehold
+    ? {
+        ...(households.find((item) => item.id === selectedHousehold.id) || selectedHousehold),
+        ...(selectedHouseholdDetails?.id === selectedHousehold.id ? selectedHouseholdDetails : {}),
+      }
     : null;
   const [checkInTarget, setCheckInTarget] = useState(null);
   const [checkInCenterId, setCheckInCenterId] = useState('');
@@ -507,6 +488,38 @@ export default function Household() {
   const [draftRestored, setDraftRestored] = useState(false);
   const [draftStorageError, setDraftStorageError] = useState(false);
   const [isSavingHousehold, setIsSavingHousehold] = useState(false);
+
+  const openHouseholdDetails = async (household) => {
+    const requestId = ++selectedHouseholdDetailsRequest.current;
+    setSelectedHousehold(household);
+    setSelectedHouseholdDetails(null);
+    setIsLoadingHouseholdDetails(true);
+    setHouseholdDetailsError('');
+
+    try {
+      const details = await fetchHouseholdDetails(household.id, centers);
+      if (requestId === selectedHouseholdDetailsRequest.current) {
+        setSelectedHouseholdDetails(details);
+      }
+    } catch (error) {
+      console.error('Could not load full household details:', error);
+      if (requestId === selectedHouseholdDetailsRequest.current) {
+        setHouseholdDetailsError(error.message || 'Could not load full household details.');
+      }
+    } finally {
+      if (requestId === selectedHouseholdDetailsRequest.current) {
+        setIsLoadingHouseholdDetails(false);
+      }
+    }
+  };
+
+  const closeHouseholdDetails = () => {
+    selectedHouseholdDetailsRequest.current += 1;
+    setSelectedHousehold(null);
+    setSelectedHouseholdDetails(null);
+    setIsLoadingHouseholdDetails(false);
+    setHouseholdDetailsError('');
+  };
 
   // Delete confirmation state
   const [deleteTarget, setDeleteTarget] = useState(null);   // household object to delete
@@ -819,7 +832,7 @@ export default function Household() {
     setDecampTarget(null);
     try {
       await decampHousehold(target.id, selectedEvent.id);
-      setSelectedHousehold(null);
+      closeHouseholdDetails();
       await Promise.all([refreshHouseholds(), refreshPlacements()]);
     } catch (err) {
       setActionError(`Could not decamp household: ${err.message || 'Unknown error'}`);
@@ -834,7 +847,7 @@ export default function Household() {
     try {
       await deleteHousehold(deleteTarget.id);
       setDeleteTarget(null);
-      setSelectedHousehold(null);
+      closeHouseholdDetails();
       await Promise.all([refreshHouseholds(), refreshPlacements()]);
     } catch (err) {
       setDeleteError(err.message || 'Could not delete household.');
@@ -1586,8 +1599,8 @@ export default function Household() {
               paginatedHouseholds.map((item) => (
                 <tr
                   key={item.id}
-                  onClick={activeTab === 'active' ? () => setSelectedHousehold(item) : undefined}
-                  style={{ cursor: activeTab === 'active' ? 'pointer' : 'default' }}
+                  onClick={() => openHouseholdDetails(item)}
+                  style={{ cursor: 'pointer' }}
                 >
                   <td style={{ fontWeight: 700 }}>{item.name}</td>
                   {activeTab === 'active' ? (
@@ -1661,13 +1674,13 @@ export default function Household() {
                         </button>
                       )}
 
-                      {/* ── SECONDARY: View ── */}
+                      {/* ── SECONDARY: Edit ── */}
                       <button
                         type="button"
                         className="vin-hh-btn vin-hh-btn--view"
                         onClick={(e) => { e.stopPropagation(); openEdit(item, e); }}
                       >
-                        <Edit size={18} /> View
+                        <Edit size={18} /> Edit
                       </button>
 
                       {/* ── DANGER: Delete — hidden while actively checked-in ── */}
@@ -1797,13 +1810,11 @@ export default function Household() {
           households={households}
           onIssue={issueStub}
           onDecamp={handleDecamp}
-          onPrint={(household) => {
-            if (!printStub(household, selectedEvent?.event_name)) {
-              setPrintMessage('Allow pop-ups for this site to open the print window.');
-            }
-          }}
           readOnly={isReadOnly}
-          onClose={() => setSelectedHousehold(null)}
+          detailsOnly={activeTab === 'masterlist'}
+          isLoadingDetails={isLoadingHouseholdDetails}
+          detailsError={householdDetailsError}
+          onClose={closeHouseholdDetails}
         />
       )}
 
@@ -2886,17 +2897,6 @@ export default function Household() {
         variant="warning"
         onConfirm={confirmDecamp}
         onCancel={() => setDecampTarget(null)}
-      />
-
-      <ConfirmModal
-        isOpen={Boolean(printMessage)}
-        title="Print window blocked"
-        message={printMessage}
-        confirmLabel="OK"
-        variant="info"
-        showCancelButton={false}
-        onConfirm={() => setPrintMessage('')}
-        onCancel={() => setPrintMessage('')}
       />
 
       {/* ── Delete Confirmation Modal ── */}
