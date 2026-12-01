@@ -318,6 +318,12 @@ export default function UserManagement() {
           />
         </div>
 
+        <div
+          className="vin-users-table-wrap"
+          role="region"
+          aria-label="User accounts"
+          tabIndex={0}
+        >
         <table className="vin-users-table">
           <thead>
             <tr>
@@ -385,6 +391,7 @@ export default function UserManagement() {
             )}
           </tbody>
         </table>
+        </div>
       </div>
 
       {/* ── ADD USER MODAL (With Form Validation) ── */}

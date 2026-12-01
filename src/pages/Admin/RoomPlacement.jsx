@@ -373,11 +373,6 @@ export default function RoomPlacement() {
           <p className="vin-feature-desc">
             Organize evacuee room allocations and designated spaces across evacuation centers.
           </p>
-          <p style={{ margin: '6px 0 0', color: isReadOnly ? '#92400e' : '#64748b', fontSize: '.82rem' }}>
-            {isReadOnly
-              ? `Viewing archived occupancy for ${selectedEvent?.event_name || 'the selected operation'}; room setup remains editable.`
-              : `Occupancy is based on active placements for ${selectedEvent?.event_name || 'the selected operation'}.`}
-          </p>
         </div>
       </header>
 

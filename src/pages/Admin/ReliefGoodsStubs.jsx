@@ -419,6 +419,12 @@ export default function ReliefGoodsStubs() {
           </AdminFilterBar>
         </div>
 
+        <div
+          className="vin-feature-table-wrap"
+          role="region"
+          aria-label="Relief goods stub records"
+          tabIndex={0}
+        >
         <table className="vin-feature-table">
           <thead>
             <tr>
@@ -551,6 +557,7 @@ export default function ReliefGoodsStubs() {
             )}
           </tbody>
         </table>
+        </div>
       </div>
 
       {/* Pagination Controls */}

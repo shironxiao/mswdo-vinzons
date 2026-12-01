@@ -1513,6 +1513,12 @@ export default function Household() {
 
       {/* ── HOUSEHOLD DATA TABLE ── */}
       <div className="vin-feature-content-card" style={{ padding: 0, overflow: 'hidden' }}>
+        <div
+          className="vin-feature-table-wrap"
+          role="region"
+          aria-label="Household records"
+          tabIndex={0}
+        >
         <table className="vin-feature-table" style={{ margin: 0 }}>
           <thead>
             <tr>
@@ -1656,6 +1662,7 @@ export default function Household() {
             )}
           </tbody>
         </table>
+        </div>
       </div>
 
       {/* ── Pagination Controls ── */}

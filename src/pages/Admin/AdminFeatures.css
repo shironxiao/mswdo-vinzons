@@ -65,11 +65,19 @@
 }
 
 .vin-feature-content-card {
+  min-width: 0;
   background: #ffffff;
   border: 1px solid #e7ece9;
   border-radius: 16px;
   padding: 24px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
+}
+
+.vin-feature-table-wrap {
+  width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
 }
 
 .vin-feature-toolbar {
@@ -152,6 +160,7 @@
 
 .vin-feature-table {
   width: 100%;
+  min-width: 820px;
   border-collapse: collapse;
 }
 
@@ -178,7 +187,10 @@
 }
 
 .vin-room-placement-table-wrap {
+  width: 100%;
+  min-width: 0;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
 }
 
 .vin-room-placement-table {
@@ -1606,7 +1618,8 @@
 .vin-history-table-wrap {
   border: 1px solid #e2e8f0;
   border-radius: 12px;
-  overflow: hidden;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
 }
 
 .vin-history-table {
@@ -1657,6 +1670,25 @@
   display: flex;
   justify-content: flex-end;
   background: #ffffff;
+}
+
+@media (max-width: 640px) {
+  .vin-feature-header {
+    flex-direction: column;
+  }
+
+  .vin-feature-title {
+    font-size: 1.7rem;
+  }
+
+  .vin-feature-action-btn {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .vin-feature-content-card {
+    padding: 16px;
+  }
 }
 
 @media (max-width: 640px) {

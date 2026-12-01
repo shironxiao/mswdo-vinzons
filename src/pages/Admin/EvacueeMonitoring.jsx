@@ -429,6 +429,12 @@ export default function EvacueeMonitoring() {
           </AdminFilterBar>
         </div>
 
+        <div
+          className="vin-feature-table-wrap"
+          role="region"
+          aria-label="Evacuee monitoring records"
+          tabIndex={0}
+        >
         <table className="vin-feature-table">
           <thead>
             <tr>
@@ -499,6 +505,7 @@ export default function EvacueeMonitoring() {
             )}
           </tbody>
         </table>
+        </div>
       </div>
 
       {/* Pagination Controls */}
