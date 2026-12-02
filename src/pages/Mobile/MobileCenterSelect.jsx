@@ -25,8 +25,12 @@ export default function MobileCenterSelect() {
   } = useMobileCenter();
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedVal, setSelectedVal] = useState(assignedCenter || '');
-  const [selectedId, setSelectedId] = useState(assignedCenterId || '');
+  const [selectedVal, setSelectedVal] = useState(
+    assignedCenter === 'All Centers' ? '' : assignedCenter || ''
+  );
+  const [selectedId, setSelectedId] = useState(
+    assignedCenter === 'All Centers' ? '' : assignedCenterId || ''
+  );
 
   // Filter centers dynamically based on search
   const filteredCenters = useMemo(() => {
@@ -45,13 +49,8 @@ export default function MobileCenterSelect() {
     setSelectedId(c.id || '');
   };
 
-  const handleSelectAll = () => {
-    setSelectedVal('All Centers');
-    setSelectedId('');
-  };
-
   const handleConfirm = () => {
-    if (!selectedVal) return;
+    if (!selectedVal || selectedVal === 'All Centers') return;
     setAssignedCenter(selectedVal, selectedId);
     navigate('/mobile/dashboard', { replace: true });
   };
@@ -102,36 +101,6 @@ export default function MobileCenterSelect() {
 
       {/* Centers List Container */}
       <div className="vin-mob-center-select-list">
-        {/* All Centers Option */}
-        {(!searchQuery || 'all centers'.includes(searchQuery.toLowerCase())) && (
-          <div
-            className={`vin-mob-center-card ${selectedVal === 'All Centers' ? 'active' : ''}`}
-            onClick={handleSelectAll}
-            role="button"
-            tabIndex={0}
-          >
-            <div className="vin-mob-center-card-radio">
-              {selectedVal === 'All Centers' ? (
-                <div className="vin-mob-center-card-radio-checked">
-                  <Check size={14} />
-                </div>
-              ) : (
-                <div className="vin-mob-center-card-radio-empty" />
-              )}
-            </div>
-
-            <div className="vin-mob-center-card-body">
-              <div className="vin-mob-center-card-title-row">
-                <span className="vin-mob-center-card-name">All Evacuation Centers</span>
-                <span className="vin-mob-center-card-tag all">Overview Mode</span>
-              </div>
-              <p className="vin-mob-center-card-location">
-                View combined town-wide data across all 27 evacuation centers (recommended for supervisors).
-              </p>
-            </div>
-          </div>
-        )}
-
         {/* 27 Centers */}
         {filteredCenters.map((c) => {
           const name = c.displayName || c.name;
