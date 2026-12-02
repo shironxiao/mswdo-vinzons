@@ -132,6 +132,7 @@ export default function MobileMonitor() {
   const [memberRoomPickerTarget, setMemberRoomPickerTarget] = useState(null);
   const [confirmDecampOpen, setConfirmDecampOpen] = useState(false);
   const [confirmReliefDepartOpen, setConfirmReliefDepartOpen] = useState(false);
+  const [returnedHomeDoneMsg, setReturnedHomeDoneMsg] = useState('');
   const [isDecamping, setIsDecamping] = useState(false);
   const [historyFamily, setHistoryFamily] = useState(null);
   const [historyTab, setHistoryTab] = useState('attendance'); // 'attendance' | 'relief'
@@ -464,14 +465,17 @@ export default function MobileMonitor() {
 
     // Auto-suggest household status based on member attendance
     const values = Object.values(updated);
-    const allDecamped = values.every((s) => s === 'Decamped');
-    const hasDecamped = values.some((s) => s === 'Decamped');
+    const allReturnedHome = values.length > 0 && values.every((s) => s === 'Returned Home');
+    const allDecampedOrReturned = values.length > 0 && values.every((s) => s === 'Decamped' || s === 'Returned Home');
+    const hasDecampedOrReturned = values.some((s) => s === 'Decamped' || s === 'Returned Home');
     const hasAbsent = values.some((s) => s === 'Absent');
     const hasLate = values.some((s) => s === 'Late');
 
-    if (allDecamped) {
+    if (allReturnedHome) {
+      setMonitorForm((prev) => ({ ...prev, householdStatus: 'Returned Home' }));
+    } else if (allDecampedOrReturned) {
       setMonitorForm((prev) => ({ ...prev, householdStatus: 'Decamped' }));
-    } else if (hasDecamped || hasAbsent || hasLate) {
+    } else if (hasDecampedOrReturned || hasAbsent || hasLate) {
       setMonitorForm((prev) => ({ ...prev, householdStatus: 'For Follow-up' }));
     } else {
       setMonitorForm((prev) => ({ ...prev, householdStatus: 'Present' }));
@@ -1082,7 +1086,7 @@ export default function MobileMonitor() {
                     borderRadius: 999,
                   }}
                 >
-                  Decamped
+                  Returned Home
                 </span>
               ) : (
                 <button
@@ -1100,7 +1104,7 @@ export default function MobileMonitor() {
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  Depart
+                  Returned Home
                 </button>
               )}
             </div>
@@ -1242,7 +1246,8 @@ export default function MobileMonitor() {
                     { key: 'Accounted For', label: 'Present',  cls: 'active-accounted' },
                     { key: 'Late',          label: 'Late',     cls: 'active-late'      },
                     { key: 'Absent',        label: 'Absent',   cls: 'active-absent'    },
-                    { key: 'Decamped',      label: 'Decamped', cls: 'active-decamped'  },
+                    { key: 'Decamped',      label: 'Decamped',      cls: 'active-decamped'  },
+                    { key: 'Returned Home', label: 'Returned Home', cls: 'active-decamped'  },
                   ].map(({ key, label, cls }) => (
                     <button
                       key={key}
@@ -1272,7 +1277,7 @@ export default function MobileMonitor() {
             <div className="vin-mob-input-group" style={{ marginTop: 12 }}>
               <label className="vin-mob-input-label">HOUSEHOLD STATUS</label>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                {['Present', 'For Follow-up', 'Transferred', 'Decamped'].map((s) => (
+                {['Present', 'For Follow-up', 'Transferred', 'Decamped', 'Returned Home'].map((s) => (
                   <button
                     key={s}
                     type="button"
@@ -1710,7 +1715,7 @@ export default function MobileMonitor() {
                     }}
                     onClick={() => setConfirmReliefDepartOpen(true)}
                   >
-                    {isDecamping ? 'Updating...' : 'Departed & Done'}
+                    {isDecamping ? 'Updating...' : 'Returned Home & Done'}
                   </button>
                   <button
                     type="button"
@@ -2095,6 +2100,57 @@ export default function MobileMonitor() {
           </div>
         </div>
       )}
+      {returnedHomeDoneMsg && (
+        <div
+          className="vin-mob-sheet-overlay"
+          style={{ zIndex: 1200, alignItems: 'center', padding: 16 }}
+          onClick={() => setReturnedHomeDoneMsg('')}
+        >
+          <div
+            className="vin-mob-sheet-content"
+            style={{ maxWidth: 380, borderRadius: 20, textAlign: 'center', padding: '24px 20px' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{
+              width: 56,
+              height: 56,
+              borderRadius: '50%',
+              background: '#dcfce7',
+              color: '#16a34a',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              margin: '0 auto 14px',
+            }}>
+              <CheckCircle2 size={30} />
+            </div>
+            <h3 style={{ margin: '0 0 8px', fontSize: '1.1rem', fontWeight: 800, color: '#0f172a' }}>
+              All Done!
+            </h3>
+            <p style={{ margin: '0 0 18px', fontSize: '.88rem', color: '#475569', lineHeight: 1.5 }}>
+              {returnedHomeDoneMsg}
+            </p>
+            <button
+              type="button"
+              onClick={() => setReturnedHomeDoneMsg('')}
+              style={{
+                width: '100%',
+                padding: '12px',
+                borderRadius: 12,
+                border: 'none',
+                backgroundColor: '#6d28d9',
+                color: '#ffffff',
+                fontWeight: 700,
+                fontSize: '.9rem',
+                cursor: 'pointer',
+              }}
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      )}
+
       {confirmReliefDepartOpen && reliefScanModal?.household && (
         <div
           className="vin-mob-sheet-overlay"
@@ -2108,7 +2164,7 @@ export default function MobileMonitor() {
           >
             <div className="vin-mob-sheet-header">
               <h2 className="vin-mob-sheet-title" style={{ fontSize: '1.05rem', color: '#dc2626' }}>
-                Confirm Departed
+                Confirm Returned Home
               </h2>
               <button
                 type="button"
@@ -2120,7 +2176,7 @@ export default function MobileMonitor() {
               </button>
             </div>
             <p style={{ margin: '0 0 16px', fontSize: '.9rem', color: '#334155', lineHeight: 1.5 }}>
-              Mark <strong>{reliefScanModal.household.name}</strong> as <strong>Decamped</strong>? This will set the household status to Decamped (not Active) in Households.
+              Mark <strong>{reliefScanModal.household.name}</strong> as <strong>Returned Home</strong>? This will set the household status to Returned Home (not Active) in Households.
             </p>
             <div style={{ display: 'flex', gap: 10 }}>
               <button
@@ -2142,13 +2198,20 @@ export default function MobileMonitor() {
                   if (!hh?.id) {
                     setConfirmReliefDepartOpen(false);
                     setReliefScanModal(null);
+                    setReturnedHomeDoneMsg(`${hh.name || 'Household'} has been marked as Returned Home (not Active) and their room has been freed.`);
                     return;
                   }
                   setIsDecamping(true);
                   try {
-                    await updateHousehold(hh.id, { ...hh, evacueeStatus: 'Decamped' });
+                    await updateHousehold(hh.id, {
+                      ...hh,
+                      evacueeStatus: 'Decamped',
+                      room: 'Unassigned',
+                      roomId: null,
+                    });
                     setConfirmReliefDepartOpen(false);
                     setReliefScanModal(null);
+                    setReturnedHomeDoneMsg(`${hh.name || 'Household'} has been marked as Returned Home (not Active) and their room has been freed.`);
                   } catch (err) {
                     console.warn('Could not depart/decamp household:', err);
                   } finally {
@@ -2167,7 +2230,7 @@ export default function MobileMonitor() {
                   cursor: 'pointer',
                 }}
               >
-                {isDecamping ? 'Updating...' : 'Confirm Depart'}
+                {isDecamping ? 'Updating...' : 'Confirm Returned Home'}
               </button>
             </div>
           </div>
@@ -2186,7 +2249,7 @@ export default function MobileMonitor() {
           >
             <div className="vin-mob-sheet-header">
               <h2 className="vin-mob-sheet-title" style={{ fontSize: '1.05rem', color: '#dc2626' }}>
-                Decamp Household
+                Returned Home
               </h2>
               <button
                 type="button"
@@ -2198,7 +2261,7 @@ export default function MobileMonitor() {
               </button>
             </div>
             <p style={{ margin: '0 0 16px', fontSize: '.9rem', color: '#334155', lineHeight: 1.5 }}>
-              Mark <strong>{activeFamily.name}</strong> as <strong>Decamped</strong>? This will set the household status to Decamped (not Active) in Households.
+              Mark <strong>{activeFamily.name}</strong> as <strong>Returned Home</strong>? This will set the household status to Returned Home (not Active) in Households.
             </p>
             <div style={{ display: 'flex', gap: 10 }}>
               <button
@@ -2219,16 +2282,22 @@ export default function MobileMonitor() {
                   const hh = centerHouseholds.find((h) => h.id === hhId);
                   try {
                     if (hh) {
-                      await updateHousehold(hh.id, { ...hh, evacueeStatus: 'Decamped' });
+                      await updateHousehold(hh.id, {
+                      ...hh,
+                      evacueeStatus: 'Decamped',
+                      room: 'Unassigned',
+                      roomId: null,
+                    });
                     }
                     const decampedMap = {};
                     (activeFamily.members || []).forEach((m) => {
                       const key = typeof m === 'object' ? m.key : m;
-                      if (key) decampedMap[key] = 'Decamped';
+                      if (key) decampedMap[key] = 'Returned Home';
                     });
                     setAttendance((prev) => ({ ...prev, ...decampedMap }));
                     setActiveFamily((prev) => (prev ? { ...prev, evacueeStatus: 'Decamped' } : prev));
                     setConfirmDecampOpen(false);
+                    setReturnedHomeDoneMsg(`${activeFamily.name || 'Household'} has been marked as Returned Home (not Active) and their room has been freed.`);
                   } catch (err) {
                     console.warn('Could not decamp household:', err);
                   } finally {
@@ -2247,7 +2316,7 @@ export default function MobileMonitor() {
                   cursor: 'pointer',
                 }}
               >
-                {isDecamping ? 'Decamping...' : 'Confirm Decamp'}
+                {isDecamping ? 'Updating...' : 'Confirm Returned Home'}
               </button>
             </div>
           </div>
