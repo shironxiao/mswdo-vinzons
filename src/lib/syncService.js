@@ -405,6 +405,7 @@ export async function flushPendingMutations() {
             room_id: logData.roomId || null,
             monitoring_interval: logData.monitoringInterval || 'Every 2-3 hours',
             checked_by: logData.checkedBy || 'MSWDO Staff',
+            checked_by_user_id: logData.checkedByUserId || null,
             household_status: logData.householdStatus || 'Present',
             members_attendance: logData.membersAttendance || [],
             total_members: Number(logData.totalMembers) || 1,

@@ -26,8 +26,10 @@ import {
 } from '../../lib/householdService.js';
 import { useActiveEvent } from '../../lib/evacuationEventService.js';
 import { useMobileCenter } from '../../context/MobileCenterContext.jsx';
-import { useMonitoringLogs, recordMonitoringLog } from '../../lib/monitoringService.js';
+import { getMobileUser } from '../../auth/userAuth.jsx';
+import { normalizeMonitoringLog, useMonitoringLogs, recordMonitoringLog } from '../../lib/monitoringService.js';
 import { RoomSelectSheet } from '../../components/CenterSelectSheet';
+import { ConfirmModal } from '../../components/ConfirmModal.jsx';
 
 const QrScannerModal = lazy(() => import('../../components/QrScannerModal'));
 
@@ -103,7 +105,8 @@ export default function MobileMonitor() {
   const { households, refresh: refreshHouseholds, setHouseholds } = useHouseholds(centers, { centerId: activeCenterId });
   const { activeEvent } = useActiveEvent();
   const { placements } = useEventRoomPlacements(activeEvent?.id);
-  const { logs, refresh: refreshLogs } = useMonitoringLogs(centers, activeCenterId);
+  const { logs, setLogs } = useMonitoringLogs(centers, activeCenterId);
+  const mobileUser = useMemo(() => getMobileUser(), []);
   const centerLogs = useMemo(
     () => activeCenterId ? logs.filter((log) => log.centerId === activeCenterId) : logs,
     [logs, activeCenterId]
@@ -137,6 +140,7 @@ export default function MobileMonitor() {
   const [reliefScanModal, setReliefScanModal] = useState(null);
   const [selectedLogDetails, setSelectedLogDetails] = useState(null);
   const [toastMsg, setToastMsg] = useState('');
+  const [monitorFeedback, setMonitorFeedback] = useState(null);
   const [isSavingMonitor, setIsSavingMonitor] = useState(false);
   const [monitorForm, setMonitorForm] = useState({
     householdStatus: 'Present',
@@ -477,6 +481,8 @@ export default function MobileMonitor() {
     const absentCount = Object.values(attendance).filter((s) => s === 'Absent').length;
     const totalCount = activeFamily.members.length;
     const familyToSave = activeFamily;
+    setToastMsg('');
+    setMonitorFeedback(null);
     setIsSavingMonitor(true);
 
     try {
@@ -507,7 +513,8 @@ export default function MobileMonitor() {
         centerId: familyToSave.centerId,
         roomId: familyToSave.roomId,
         monitoringInterval: 'Every 2-3 hours',
-        checkedBy: 'MSWDO Personnel',
+        checkedBy: mobileUser?.name || mobileUser?.email || 'MSWDO Personnel',
+        checkedByUserId: mobileUser?.id || null,
         householdStatus: monitorForm.householdStatus,
         membersAttendance: memberRooms.map(({ logRoomId, logRoomName, member }) => ({
           member_id: member.id,
@@ -523,6 +530,20 @@ export default function MobileMonitor() {
         lateCount,
         remarks: monitorForm.remarks,
       });
+      const newLog = savedLog.isOffline
+        ? savedLog
+        : normalizeMonitoringLog(savedLog, centers);
+      if (newLog) {
+        setLogs((currentLogs) => [
+          {
+            ...newLog,
+            headName: familyToSave.name,
+            center: familyToSave.center,
+            room: familyToSave.room,
+          },
+          ...currentLogs.filter((log) => log.id !== newLog.id),
+        ]);
+      }
       setAttendanceOverrides((prev) => ({
         ...prev,
         [familyToSave.id]: {
@@ -532,11 +553,13 @@ export default function MobileMonitor() {
         },
       }));
       setActiveFamily(null);
-      setToastMsg(savedLog.isOffline
-        ? 'Monitoring update saved offline and queued to sync.'
-        : 'Monitoring update saved.');
-      window.setTimeout(() => setToastMsg(''), 4000);
-      refreshLogs();
+      setMonitorFeedback({
+        title: 'Monitoring update saved',
+        message: savedLog.isOffline
+          ? 'The update was saved offline and queued to sync.'
+          : 'The household monitoring log was saved successfully.',
+        variant: 'success',
+      });
     } catch (err) {
       console.error('Could not save monitoring log:', err);
       const isRlsDenied = (
@@ -544,12 +567,16 @@ export default function MobileMonitor() {
         /row-level security/i.test(err.message || '')
       );
       const isMemberRoomRls = isRlsDenied && /member room assignment/i.test(err.message || '');
-      setToastMsg(isMemberRoomRls
+      const errorMessage = isMemberRoomRls
         ? 'RLS denied the member room update. Add an authorized UPDATE policy for household_members, then retry.'
         : isRlsDenied
           ? 'RLS denied this update. Check the active account, assigned center, household center, and Supabase project.'
-        : `Could not save monitoring update: ${err.message || 'Please try again.'}`);
-      window.setTimeout(() => setToastMsg(''), 6000);
+        : `Could not save monitoring update: ${err.message || 'Please try again.'}`;
+      setMonitorFeedback({
+        title: 'Could not save monitoring update',
+        message: errorMessage,
+        variant: 'error',
+      });
     } finally {
       setIsSavingMonitor(false);
     }
@@ -2075,6 +2102,16 @@ export default function MobileMonitor() {
           </div>
         </div>
       )}
+      <ConfirmModal
+        isOpen={Boolean(monitorFeedback)}
+        title={monitorFeedback?.title || 'Monitoring update'}
+        message={monitorFeedback?.message || ''}
+        confirmLabel="Close"
+        showCancelButton={false}
+        variant={monitorFeedback?.variant || 'info'}
+        onConfirm={() => setMonitorFeedback(null)}
+        onCancel={() => setMonitorFeedback(null)}
+      />
     </div>
   );
 }
