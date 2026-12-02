@@ -1,9 +1,11 @@
-import { Suspense, lazy } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { EventProvider } from './context/EventContext.jsx';
 import { MobileCenterProvider } from './context/MobileCenterContext.jsx';
 import { getMobilePostLoginRoute, isMobileLoggedIn } from './auth/userAuth.jsx';
 import PWAInstallBanner from './components/PWAInstallBanner';
+import { getCurrentAdminAccount } from './lib/userAccountService.js';
+import { supabase } from './lib/supabase.js';
 
 // Layouts (lazy-loaded so Mobile users never parse AdminLayout & vice versa)
 const AdminLayout = lazy(() => import('./layouts/admin/AdminLayout'));
@@ -61,6 +63,44 @@ function RequireMobileAuth({ children }) {
   if (!isMobileLoggedIn()) {
     return <Navigate to="/login" replace />;
   }
+  return children;
+}
+
+function RequireAdminAuth({ children }) {
+  const [access, setAccess] = useState('checking');
+
+  useEffect(() => {
+    let active = true;
+    const verifySession = async () => {
+      try {
+        const { data, error } = await supabase.auth.getSession();
+        if (error) throw error;
+        if (!data.session) {
+          if (active) setAccess('denied');
+          return;
+        }
+        await getCurrentAdminAccount();
+        if (active) setAccess('allowed');
+      } catch (error) {
+        console.error('Could not verify admin access:', error);
+        await supabase.auth.signOut();
+        if (active) setAccess('denied');
+      }
+    };
+
+    verifySession();
+    const { data: authListener } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_OUT' && active) setAccess('denied');
+    });
+
+    return () => {
+      active = false;
+      authListener.subscription.unsubscribe();
+    };
+  }, []);
+
+  if (access === 'checking') return <RouteLoader />;
+  if (access !== 'allowed') return <Navigate to="/admin/login" replace />;
   return children;
 }
 
@@ -123,7 +163,14 @@ export default function App() {
               ADMIN LAYOUT ROUTE:
               Single source of truth for all Admin views!
               ======================================================== */}
-          <Route path="/admin" element={<EventProvider><AdminLayout /></EventProvider>}>
+          <Route
+            path="/admin"
+            element={(
+              <RequireAdminAuth>
+                <EventProvider><AdminLayout /></EventProvider>
+              </RequireAdminAuth>
+            )}
+          >
             <Route path="dashboard" element={<Dashboard />} />
             <Route path="evacuation-center" element={<EvacuationCenter />} />
             <Route path="barangay-assignments" element={<BarangayEvacuationAssignments />} />

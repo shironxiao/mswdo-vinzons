@@ -18,51 +18,7 @@ import {
   updateUserAccount,
   deleteUserAccount,
   MSWDO_ROLES,
-  getRoleType,
 } from '../../lib/userAccountService.js';
-
-const INITIAL_USERS = [
-  {
-    id: 'USR-001',
-    initials: 'HM',
-    name: 'Ronald Augorio',
-    email: 'aaugorio@gmail.com',
-    role: 'MSWD Officer',
-    roleType: 'admin',
-    assignedCenter: 'All Centers (Command)',
-    status: 'Active',
-  },
-  {
-    id: 'USR-002',
-    initials: 'ME',
-    name: 'Maria Elena Santos',
-    email: 'melena@vinzons.gov.ph',
-    role: 'Social Welfare Officer II',
-    roleType: 'coordinator',
-    assignedCenter: 'Vinzons Central Elementary School',
-    status: 'Active',
-  },
-  {
-    id: 'USR-003',
-    initials: 'CM',
-    name: 'Carlos Mendoza',
-    email: 'cmendoza@vinzons.gov.ph',
-    role: 'Social Welfare Assistant',
-    roleType: 'staff',
-    assignedCenter: 'Vinzons Covered Court',
-    status: 'Active',
-  },
-  {
-    id: 'USR-004',
-    initials: 'AR',
-    name: 'Ana Reyes',
-    email: 'areyes@vinzons.gov.ph',
-    role: 'Child Development Worker II',
-    roleType: 'staff',
-    assignedCenter: 'Calaguas National High School',
-    status: 'Active',
-  },
-];
 
 const ROLES = [
   'All Roles',
@@ -84,7 +40,12 @@ function getPaginationItems(currentPage, totalPages) {
 
 export default function UserManagement() {
   const { centers } = useEvacuationCenters();
-  const { users, setUsers, refresh: refreshUsers } = useUserAccounts(centers);
+  const {
+    users,
+    loading: usersLoading,
+    error: usersError,
+    refresh: refreshUsers,
+  } = useUserAccounts(centers);
   const [filterRole, setFilterRole] = useState('All Roles');
   const [filterCenter, setFilterCenter] = useState('All Centers');
   const [showFilterModal, setShowFilterModal] = useState(false);
@@ -95,13 +56,16 @@ export default function UserManagement() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
   const [deletingUser, setDeletingUser] = useState(null);
-  const [toastMessage, setToastMessage] = useState(null);
+  const [dialog, setDialog] = useState(null);
+  const [isSavingUser, setIsSavingUser] = useState(false);
+  const [isDeletingUser, setIsDeletingUser] = useState(false);
 
   // Form states
   const [form, setForm] = useState({
     name: '',
     email: '',
     password: '',
+    phoneNumber: '',
     role: 'Social Welfare Officer II',
     assignedCenter: 'All Centers (Command)',
   });
@@ -110,6 +74,7 @@ export default function UserManagement() {
   const [editForm, setEditForm] = useState({
     name: '',
     email: '',
+    phoneNumber: '',
     role: 'Social Welfare Officer II',
     assignedCenter: 'All Centers (Command)',
     status: 'Active',
@@ -121,11 +86,6 @@ export default function UserManagement() {
   const [showCenterPicker, setShowCenterPicker] = useState(null);
   const [showStatusPicker, setShowStatusPicker] = useState(false);
 
-  const showToast = (msg) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3500);
-  };
-
   const validateForm = (data) => {
     const errors = {};
     if (!data.name || data.name.trim().length < 2) {
@@ -134,6 +94,9 @@ export default function UserManagement() {
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!data.email || !emailRegex.test(data.email.trim())) {
       errors.email = 'Please enter a valid email address (e.g., name@domain.com).';
+    }
+    if (data.phoneNumber && data.phoneNumber.trim().length > 40) {
+      errors.phoneNumber = 'Phone number must be 40 characters or fewer.';
     }
     return errors;
   };
@@ -157,48 +120,47 @@ export default function UserManagement() {
   const handleAddUser = async (e) => {
     e.preventDefault();
     const errs = validateForm(form);
+    if (form.password.length < 8) {
+      errs.password = 'Initial password must be at least 8 characters.';
+    }
     if (Object.keys(errs).length > 0) {
       setAddErrors(errs);
       return;
     }
 
-    const initials = form.name
-      .trim()
-      .split(' ')
-      .map((n) => n[0])
-      .join('')
-      .toUpperCase()
-      .slice(0, 2);
-
-    const tempId = `temp-${Date.now()}`;
-    const newUser = {
-      id: tempId,
-      initials: initials || 'US',
-      name: form.name.trim(),
-      email: form.email.trim(),
-      password: form.password.trim() || undefined,
-      role: form.role,
-      roleType: getRoleType(form.role),
-      assignedCenter: form.assignedCenter,
-      status: 'Active',
-    };
-
-    // Optimistic UI update
-    setUsers([newUser, ...users]);
-    setCurrentPage(1);
-    const addedName = form.name.trim();
-    setForm({ name: '', email: '', password: '', role: 'Social Welfare Officer II', assignedCenter: 'All Centers (Command)' });
-    setAddErrors({});
-    setIsModalOpen(false);
-    showToast(`User "${addedName}" added successfully.`);
-
-    // Sync to Supabase
+    setIsSavingUser(true);
     try {
-      await createUserAccount(newUser, centers);
-      refreshUsers();
-    } catch (err) {
-      console.warn('Could not create user account in Supabase:', err);
-      showToast(`Warning: User saved locally, Supabase auth: ${err?.message || 'Check connection'}`);
+      const created = await createUserAccount(form, centers);
+      setCurrentPage(1);
+      setForm({
+        name: '',
+        email: '',
+        password: '',
+        phoneNumber: '',
+        role: 'Social Welfare Officer II',
+        assignedCenter: 'All Centers (Command)',
+      });
+      setAddErrors({});
+      setIsModalOpen(false);
+      try {
+        await refreshUsers();
+        setDialog({
+          type: 'success',
+          title: 'User Registered',
+          message: `${created.name} was registered successfully.`,
+        });
+      } catch (refreshError) {
+        setDialog({
+          type: 'error',
+          title: 'User Registered, List Refresh Failed',
+          message: `The account was created, but the list could not refresh: ${refreshError.message}`,
+        });
+      }
+    } catch (error) {
+      console.error('Could not create user account:', error);
+      setDialog({ type: 'error', title: 'Registration Failed', message: error.message });
+    } finally {
+      setIsSavingUser(false);
     }
   };
 
@@ -207,6 +169,7 @@ export default function UserManagement() {
     setEditForm({
       name: user.name,
       email: user.email,
+      phoneNumber: user.phoneNumber || '',
       role: user.role,
       assignedCenter: user.assignedCenter,
       status: user.status || 'Active',
@@ -222,59 +185,58 @@ export default function UserManagement() {
       return;
     }
 
-    const initials = editForm.name
-      .trim()
-      .split(' ')
-      .map((n) => n[0])
-      .join('')
-      .toUpperCase()
-      .slice(0, 2);
-
-    // Optimistic UI update
-    setUsers(
-      users.map((u) =>
-        u.id === editingUser.id
-          ? {
-              ...u,
-              name: editForm.name.trim(),
-              email: editForm.email.trim(),
-              role: editForm.role,
-              roleType: getRoleType(editForm.role),
-              assignedCenter: editForm.assignedCenter,
-              status: editForm.status,
-              initials: initials || u.initials,
-            }
-          : u
-      )
-    );
-
-    const editedId = editingUser.id;
-    const editedName = editForm.name.trim();
-    setEditingUser(null);
-    showToast(`User "${editedName}" updated successfully.`);
-
-    // Sync to Supabase
+    setIsSavingUser(true);
     try {
-      await updateUserAccount(editedId, editForm, centers);
-      refreshUsers();
-    } catch (err) {
-      console.warn('Could not update user account in Supabase:', err);
+      const updated = await updateUserAccount(editingUser.id, editForm, centers);
+      setEditingUser(null);
+      try {
+        await refreshUsers();
+        setDialog({
+          type: 'success',
+          title: 'User Updated',
+          message: `${updated.name} was updated successfully.`,
+        });
+      } catch (refreshError) {
+        setDialog({
+          type: 'error',
+          title: 'User Updated, List Refresh Failed',
+          message: `The account was updated, but the list could not refresh: ${refreshError.message}`,
+        });
+      }
+    } catch (error) {
+      console.error('Could not update user account:', error);
+      setDialog({ type: 'error', title: 'Update Failed', message: error.message });
+    } finally {
+      setIsSavingUser(false);
     }
   };
 
   const handleConfirmDelete = async () => {
-    if (!deletingUser) return;
+    if (!deletingUser || isDeletingUser) return;
     const target = deletingUser;
-    setUsers(users.filter((u) => u.id !== target.id));
-    showToast(`User "${target.name}" has been deleted.`);
-    setDeletingUser(null);
-
-    // Sync to Supabase
+    setIsDeletingUser(true);
     try {
       await deleteUserAccount(target.id);
-      refreshUsers();
-    } catch (err) {
-      console.warn('Could not delete user from Supabase:', err);
+      setDeletingUser(null);
+      try {
+        await refreshUsers();
+        setDialog({
+          type: 'success',
+          title: 'User Deleted',
+          message: `${target.name} was deleted successfully.`,
+        });
+      } catch (refreshError) {
+        setDialog({
+          type: 'error',
+          title: 'User Deleted, List Refresh Failed',
+          message: `The account was deleted, but the list could not refresh: ${refreshError.message}`,
+        });
+      }
+    } catch (error) {
+      console.error('Could not delete user account:', error);
+      setDialog({ type: 'error', title: 'Delete Failed', message: error.message });
+    } finally {
+      setIsDeletingUser(false);
     }
   };
 
@@ -301,23 +263,6 @@ export default function UserManagement() {
           <span>Add New User</span>
         </button>
       </header>
-
-      {/* Success Notification Banner */}
-      {toastMessage && (
-        <div className="vin-toast-banner">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <CheckCircle2 size={18} color="#7c3aed" />
-            <span>{toastMessage}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setToastMessage(null)}
-            style={{ background: 'none', border: 'none', color: '#6b21a8', cursor: 'pointer', padding: 2 }}
-          >
-            <X size={16} />
-          </button>
-        </div>
-      )}
 
       {/* Table Card */}
       <div className="vin-users-table-card">
@@ -366,7 +311,28 @@ export default function UserManagement() {
             </tr>
           </thead>
           <tbody>
-            {filtered.length === 0 ? (
+            {usersLoading ? (
+              <tr>
+                <td colSpan={6} style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
+                  Loading user accounts…
+                </td>
+              </tr>
+            ) : usersError ? (
+              <tr>
+                <td colSpan={6} style={{ textAlign: 'center', padding: '40px', color: '#b91c1c' }}>
+                  <p role="alert">{usersError}</p>
+                  <button
+                    type="button"
+                    className="vin-btn-submit"
+                    onClick={() => refreshUsers().catch((error) => {
+                      setDialog({ type: 'error', title: 'Could Not Load Users', message: error.message });
+                    })}
+                  >
+                    Retry
+                  </button>
+                </td>
+              </tr>
+            ) : filtered.length === 0 ? (
               <tr>
                 <td colSpan={6} style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>
                   No users match the current filter criteria.
@@ -527,14 +493,15 @@ export default function UserManagement() {
 
       {/* ── ADD USER MODAL (With Form Validation) ── */}
       {isModalOpen && (
-        <div className="vin-modal-overlay" onClick={() => setIsModalOpen(false)}>
+        <div className="vin-modal-overlay" onClick={() => !isSavingUser && setIsModalOpen(false)}>
           <div className="vin-modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="vin-modal-head">
               <h2>Add New User</h2>
               <button
                 type="button"
                 className="vin-modal-close"
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => !isSavingUser && setIsModalOpen(false)}
+                disabled={isSavingUser}
               >
                 <X size={20} />
               </button>
@@ -574,14 +541,36 @@ export default function UserManagement() {
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginBottom: '14px' }}>
-                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: '#334155' }}>Password (optional)</label>
+                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: '#334155' }}>Initial Password *</label>
                 <input
                   type="password"
-                  placeholder="Default: MSWDOvinzons2026!"
+                  autoComplete="new-password"
+                  placeholder="At least 8 characters"
                   className="vin-form-input"
+                  style={addErrors.password ? { borderColor: '#dc2626' } : {}}
                   value={form.password}
-                  onChange={(e) => setForm({ ...form, password: e.target.value })}
+                  onChange={(e) => {
+                    setForm({ ...form, password: e.target.value });
+                    if (addErrors.password) setAddErrors({ ...addErrors, password: null });
+                  }}
                 />
+                {addErrors.password && <span className="vin-form-error">{addErrors.password}</span>}
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginBottom: '14px' }}>
+                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: '#334155' }}>Phone Number</label>
+                <input
+                  type="tel"
+                  autoComplete="tel"
+                  className="vin-form-input"
+                  style={addErrors.phoneNumber ? { borderColor: '#dc2626' } : {}}
+                  value={form.phoneNumber}
+                  onChange={(e) => {
+                    setForm({ ...form, phoneNumber: e.target.value });
+                    if (addErrors.phoneNumber) setAddErrors({ ...addErrors, phoneNumber: null });
+                  }}
+                />
+                {addErrors.phoneNumber && <span className="vin-form-error">{addErrors.phoneNumber}</span>}
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '14px' }}>
@@ -633,12 +622,13 @@ export default function UserManagement() {
                 <button
                   type="button"
                   className="vin-btn-cancel"
+                  disabled={isSavingUser}
                   onClick={() => setIsModalOpen(false)}
                 >
                   Cancel
                 </button>
-                <button type="submit" className="vin-btn-submit">
-                  Save User
+                <button type="submit" className="vin-btn-submit" disabled={isSavingUser}>
+                  {isSavingUser ? 'Registering…' : 'Save User'}
                 </button>
               </div>
             </form>
@@ -648,14 +638,15 @@ export default function UserManagement() {
 
       {/* ── EDIT USER MODAL (With Form Validation) ── */}
       {editingUser && (
-        <div className="vin-modal-overlay" onClick={() => setEditingUser(null)}>
+        <div className="vin-modal-overlay" onClick={() => !isSavingUser && setEditingUser(null)}>
           <div className="vin-modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="vin-modal-head">
               <h2>Edit User Details</h2>
               <button
                 type="button"
                 className="vin-modal-close"
-                onClick={() => setEditingUser(null)}
+                onClick={() => !isSavingUser && setEditingUser(null)}
+                disabled={isSavingUser}
               >
                 <X size={20} />
               </button>
@@ -690,6 +681,22 @@ export default function UserManagement() {
                   }}
                 />
                 {editErrors.email && <span className="vin-form-error">{editErrors.email}</span>}
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginBottom: '14px' }}>
+                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: '#334155' }}>Phone Number</label>
+                <input
+                  type="tel"
+                  autoComplete="tel"
+                  className="vin-form-input"
+                  style={editErrors.phoneNumber ? { borderColor: '#dc2626' } : {}}
+                  value={editForm.phoneNumber}
+                  onChange={(e) => {
+                    setEditForm({ ...editForm, phoneNumber: e.target.value });
+                    if (editErrors.phoneNumber) setEditErrors({ ...editErrors, phoneNumber: null });
+                  }}
+                />
+                {editErrors.phoneNumber && <span className="vin-form-error">{editErrors.phoneNumber}</span>}
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '14px' }}>
@@ -753,9 +760,9 @@ export default function UserManagement() {
                     backgroundColor: '#ffffff',
                     width: '100%',
                   }}
-                  onClick={() => setShowCenterPicker('add')}
+                  onClick={() => setShowCenterPicker('edit')}
                 >
-                  <span style={{ fontWeight: 600, color: '#0f172a' }}>{form.assignedCenter}</span>
+                  <span style={{ fontWeight: 600, color: '#0f172a' }}>{editForm.assignedCenter}</span>
                   <ChevronDown size={16} color="#64748b" />
                 </button>
               </div>
@@ -764,12 +771,13 @@ export default function UserManagement() {
                 <button
                   type="button"
                   className="vin-btn-cancel"
+                  disabled={isSavingUser}
                   onClick={() => setEditingUser(null)}
                 >
                   Cancel
                 </button>
-                <button type="submit" className="vin-btn-submit">
-                  Save Changes
+                <button type="submit" className="vin-btn-submit" disabled={isSavingUser}>
+                  {isSavingUser ? 'Saving…' : 'Save Changes'}
                 </button>
               </div>
             </form>
@@ -786,12 +794,39 @@ export default function UserManagement() {
             ? `Are you sure you want to delete user "${deletingUser.name}" (${deletingUser.email})? This user will permanently lose access to the system.`
             : ''
         }
-        confirmLabel="Delete User"
+        confirmLabel={isDeletingUser ? 'Deleting…' : 'Delete User'}
         cancelLabel="Cancel"
         variant="danger"
         onConfirm={handleConfirmDelete}
-        onCancel={() => setDeletingUser(null)}
+        onCancel={() => !isDeletingUser && setDeletingUser(null)}
       />
+
+      {dialog && (
+        <div className="vin-dialog-overlay" role="presentation" onClick={() => setDialog(null)}>
+          <div
+            className="vin-dialog-card"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="user-management-dialog-title"
+            aria-describedby="user-management-dialog-message"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className={`vin-dialog-icon-wrap ${dialog.type}`}>
+              {dialog.type === 'error' ? <AlertCircle size={32} /> : <CheckCircle2 size={32} />}
+            </div>
+            <h3 className="vin-dialog-title" id="user-management-dialog-title">{dialog.title}</h3>
+            <p className="vin-dialog-message" id="user-management-dialog-message">{dialog.message}</p>
+            <button
+              type="button"
+              className={`vin-dialog-btn ${dialog.type}`}
+              onClick={() => setDialog(null)}
+              autoFocus
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ── Mobile-Style Filter Modal (No room filter) ── */}
       <AdminFilterModal

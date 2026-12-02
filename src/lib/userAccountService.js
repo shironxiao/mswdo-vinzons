@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { supabase } from './supabase.js';
 
 export const MSWDO_ROLES = [
@@ -14,250 +14,154 @@ export const MSWDO_ROLES = [
   'Job Order',
 ];
 
+export const ADMIN_ACCOUNT_UPDATED_EVENT = 'mswdo-admin-account-updated';
+const USER_MANAGEMENT_FUNCTION = 'admin-user-management';
+
 export function getRoleType(role = '') {
-  if (role === 'MSWD Officer' || role === 'admin') {
-    return 'admin';
-  }
+  if (role === 'MSWD Officer' || role === 'admin') return 'admin';
   if (
     role === 'Public Services Officer II' ||
     role === 'Social Welfare Officer II' ||
     role === 'OSCA Head' ||
     role === 'PDAO Officer' ||
     role === 'coordinator'
-  ) {
-    return 'coordinator';
-  }
-  if (role === 'Job Order' || role === 'personnel') {
-    return 'personnel';
-  }
+  ) return 'coordinator';
+  if (role === 'Job Order' || role === 'personnel') return 'personnel';
   return 'staff';
 }
-
-export const FALLBACK_USERS = [
-  {
-    id: 'USR-001',
-    initials: 'HM',
-    name: 'Ronald Augorio',
-    email: 'aaugorio@gmail.com',
-    role: 'MSWD Officer',
-    roleType: 'admin',
-    assignedCenter: 'All Centers (Command)',
-    assignedCenterId: null,
-    status: 'Active',
-  },
-  {
-    id: 'USR-002',
-    initials: 'ME',
-    name: 'Maria Elena Santos',
-    email: 'melena@gmail.com',
-    role: 'Social Welfare Officer II',
-    roleType: 'coordinator',
-    assignedCenter: 'LGU EC (Mangcaway)',
-    assignedCenterId: null,
-    status: 'Active',
-  },
-  {
-    id: 'USR-003',
-    initials: 'CM',
-    name: 'Carlos Mendoza',
-    email: 'cmendoza@gmail.com',
-    role: 'Social Welfare Assistant',
-    roleType: 'staff',
-    assignedCenter: 'PLGU EC (Mat-I)',
-    assignedCenterId: null,
-    status: 'Active',
-  },
-];
-
-const LOCAL_STORAGE_KEY = 'vinzons_cached_user_accounts';
 
 export function normalizeUserAccount(row, centersList = []) {
   if (!row) return null;
 
-  let centerName = 'All Centers (Command)';
-  if (row.assigned_center_id && Array.isArray(centersList) && centersList.length > 0) {
-    const match = centersList.find((c) => c.id === row.assigned_center_id);
-    if (match) centerName = match.displayName || match.name || centerName;
-  } else if (row.center?.name) {
-    centerName = row.center.name;
-  }
-
+  const center = Array.isArray(row.center) ? row.center[0] : row.center;
+  const assignedCenter = row.assigned_center_id
+    ? centersList.find((item) => item.id === row.assigned_center_id)
+    : null;
   const name = row.full_name || 'Staff User';
-  const initials = name
-    .trim()
-    .split(' ')
-    .map((n) => n[0])
-    .join('')
-    .toUpperCase()
-    .slice(0, 2) || 'US';
-
-  // Role display label
-  let roleDisplay = row.role;
-  if (!MSWDO_ROLES.includes(roleDisplay)) {
-    if (row.role === 'admin') roleDisplay = 'MSWD Officer';
-    else if (row.role === 'personnel' || row.role === 'viewer') roleDisplay = 'Job Order';
-    else roleDisplay = 'Job Order';
-  }
-
-  const roleType = getRoleType(roleDisplay);
+  const initials = name.trim().split(/\s+/).map((part) => part[0]).join('').toUpperCase().slice(0, 2);
 
   return {
     id: row.id,
-    initials,
+    initials: initials || 'US',
     name,
     email: row.email,
     phoneNumber: row.phone_number || '',
-    role: roleDisplay,
-    roleType,
-    assignedCenter: centerName,
+    role: row.role,
+    roleType: getRoleType(row.role),
+    assignedCenter: assignedCenter?.displayName || assignedCenter?.name || center?.name || 'All Centers (Command)',
     assignedCenterId: row.assigned_center_id || null,
     status: row.status || 'Active',
     createdAt: row.created_at,
   };
 }
 
-export function useUserAccounts(centersList = []) {
-  const [users, setUsers] = useState(() => {
-    try {
-      const cached = localStorage.getItem(LOCAL_STORAGE_KEY);
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {
-      // ignore
-    }
-    return FALLBACK_USERS;
+async function invokeUserManagement(action, payload = {}) {
+  const { data, error } = await supabase.functions.invoke(USER_MANAGEMENT_FUNCTION, {
+    body: { action, ...payload },
   });
-  const [loading, setLoading] = useState(true);
 
-  const fetchUsers = useCallback(async () => {
-    try {
-      setLoading(true);
-      const { data, error } = await supabase
-        .from('user_accounts')
-        .select(`
-          id,
-          email,
-          full_name,
-          phone_number,
-          role,
-          assigned_center_id,
-          status,
-          created_at,
-          center:evacuation_centers ( id, name, location )
-        `)
-        .order('created_at', { ascending: false });
-
-      if (error) throw error;
-
-      if (data && data.length > 0) {
-        const normalized = data.map((r) => normalizeUserAccount(r, centersList));
-        setUsers(normalized);
-        try {
-          localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(normalized));
-        } catch {
-          // ignore
-        }
+  if (error) {
+    let message = error.message || 'The user-management service is unavailable.';
+    if (typeof error.context?.json === 'function') {
+      try {
+        const responseBody = await error.context.json();
+        if (responseBody?.error) message = responseBody.error;
+      } catch {
+        // Keep the Functions client error when the response has no JSON body.
       }
-    } catch (err) {
-      console.warn('Could not fetch user_accounts from Supabase, using cache/fallback:', err);
+    }
+    throw new Error(message);
+  }
+  if (data?.error) throw new Error(data.error);
+  if (!data) throw new Error('The user-management service returned no response.');
+  return data;
+}
+
+function resolveCenterId(userData, centersList) {
+  if (userData.assignedCenterId) return userData.assignedCenterId;
+  if (!userData.assignedCenter || userData.assignedCenter === 'All Centers (Command)') return null;
+  const center = centersList.find((item) =>
+    item.id === userData.assignedCenter ||
+    item.displayName === userData.assignedCenter ||
+    item.name === userData.assignedCenter
+  );
+  return center?.id || null;
+}
+
+function publishAdminAccountUpdated() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(ADMIN_ACCOUNT_UPDATED_EVENT));
+  }
+}
+
+export function useUserAccounts(centersList = []) {
+  const [users, setUsers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const { users: rows } = await invokeUserManagement('list');
+      setUsers(rows.map((row) => normalizeUserAccount(row, centersList)).filter(Boolean));
+    } catch (fetchError) {
+      setError(fetchError.message || 'Could not load user accounts.');
+      throw fetchError;
     } finally {
       setLoading(false);
     }
   }, [centersList]);
 
   useEffect(() => {
-    fetchUsers();
+    Promise.resolve()
+      .then(refresh)
+      .catch((fetchError) => {
+        console.error('Could not load user accounts:', fetchError);
+      });
+  }, [refresh]);
 
-    const channel = supabase
-      .channel('user-accounts-live')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'user_accounts' }, () => {
-        fetchUsers();
-      })
-      .subscribe();
+  return { users, loading, error, refresh };
+}
 
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [fetchUsers]);
-
-  return { users, setUsers, loading, refresh: fetchUsers };
+export async function getCurrentAdminAccount(centersList = []) {
+  const { account } = await invokeUserManagement('current');
+  return normalizeUserAccount(account, centersList);
 }
 
 export async function createUserAccount(userData, centersList = []) {
-  let centerId = userData.assignedCenterId || null;
-  if (!centerId && userData.assignedCenter && userData.assignedCenter !== 'All Centers (Command)') {
-    const found = centersList.find(
-      (c) =>
-        c.id === userData.assignedCenter ||
-        c.displayName === userData.assignedCenter ||
-        c.name === userData.assignedCenter
-    );
-    if (found) centerId = found.id;
-  }
-
-  const directRole = userData.role || 'Social Welfare Officer II';
-  const password = userData.password || 'MSWDOvinzons2026!';
-
-  // 1. Create Auth account
-  const { data: authData, error: authError } = await supabase.auth.signUp({
-    email: userData.email.trim(),
-    password,
-  });
-
-  if (authError) throw authError;
-  const userId = authData?.user?.id;
-  if (!userId) throw new Error('Could not generate user authentication ID.');
-
-  // 2. Insert into user_accounts table directly with the MSWDO role
-  const { data: profileData, error: profileError } = await supabase
-    .from('user_accounts')
-    .insert({
-      id: userId,
-      email: userData.email.trim(),
-      full_name: userData.name.trim(),
-      phone_number: userData.phoneNumber || null,
-      role: directRole,
-      assigned_center_id: centerId,
+  const result = await invokeUserManagement('create', {
+    user: {
+      name: userData.name,
+      email: userData.email,
+      phoneNumber: userData.phoneNumber || '',
+      password: userData.password,
+      role: userData.role,
+      assignedCenterId: resolveCenterId(userData, centersList),
       status: userData.status || 'Active',
-    })
-    .select()
-    .single();
-
-  if (profileError) throw profileError;
-  return profileData;
+    },
+  });
+  publishAdminAccountUpdated();
+  return normalizeUserAccount(result.user, centersList);
 }
 
 export async function updateUserAccount(id, userData, centersList = []) {
-  let centerId = userData.assignedCenterId || null;
-  if (!centerId && userData.assignedCenter && userData.assignedCenter !== 'All Centers (Command)') {
-    const found = centersList.find(
-      (c) =>
-        c.id === userData.assignedCenter ||
-        c.displayName === userData.assignedCenter ||
-        c.name === userData.assignedCenter
-    );
-    if (found) centerId = found.id;
-  }
-
-  const directRole = userData.role || 'Social Welfare Officer II';
-
-  const { error } = await supabase
-    .from('user_accounts')
-    .update({
-      full_name: userData.name.trim(),
-      role: directRole,
-      assigned_center_id: centerId,
+  const result = await invokeUserManagement('update', {
+    id,
+    user: {
+      name: userData.name,
+      email: userData.email,
+      phoneNumber: userData.phoneNumber || '',
+      role: userData.role,
+      assignedCenterId: resolveCenterId(userData, centersList),
       status: userData.status || 'Active',
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', id);
-
-  if (error) throw error;
+    },
+  });
+  publishAdminAccountUpdated();
+  return normalizeUserAccount(result.user, centersList);
 }
 
 export async function deleteUserAccount(id) {
-  const { error } = await supabase.from('user_accounts').delete().eq('id', id);
-  if (error) throw error;
+  await invokeUserManagement('delete', { id });
+  publishAdminAccountUpdated();
 }

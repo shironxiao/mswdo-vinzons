@@ -2,18 +2,36 @@ import { useState } from 'react';
 import { User, Lock, Eye, EyeOff, Smartphone } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import mswdoLogo from '../../assets/mswdo logo.png';
+import { getCurrentAdminAccount } from '../../lib/userAccountService.js';
+import { supabase } from '../../lib/supabase.js';
 import './AdminLogin.css';
 
 export default function AdminLogin() {
   const navigate = useNavigate();
   const [showPassword, setShowPassword] = useState(false);
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('password123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [errorMessage, setErrorMessage] = useState('');
+  const [isSigningIn, setIsSigningIn] = useState(false);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    // Navigate directly to Admin Dashboard
-    navigate('/admin/dashboard');
+    setErrorMessage('');
+    setIsSigningIn(true);
+    try {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: email.trim().toLowerCase(),
+        password,
+      });
+      if (error) throw error;
+      await getCurrentAdminAccount();
+      navigate('/admin/dashboard', { replace: true });
+    } catch (error) {
+      await supabase.auth.signOut();
+      setErrorMessage(error.message || 'Sign in failed. Verify the account and try again.');
+    } finally {
+      setIsSigningIn(false);
+    }
   };
 
   const handleSwitchToMobile = () => {
@@ -43,7 +61,7 @@ export default function AdminLogin() {
             {/* Username Field */}
             <div className="vin-admin-field-group">
               <label htmlFor="admin-username" className="vin-admin-field-label">
-                ADMIN USERNAME / EMAIL
+                ADMIN EMAIL
               </label>
               <div className="vin-admin-input-wrapper">
                 <span className="vin-admin-field-icon">
@@ -51,11 +69,11 @@ export default function AdminLogin() {
                 </span>
                 <input
                   id="admin-username"
-                  name="username"
-                  type="text"
-                  placeholder="Enter admin username"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
+                  name="email"
+                  type="email"
+                  placeholder="Enter administrator email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
                   autoComplete="username"
                   className="vin-admin-input"
                   required
@@ -95,9 +113,12 @@ export default function AdminLogin() {
             </div>
 
             {/* Submit Button */}
-            <button type="submit" className="vin-admin-submit-btn">
-              Sign In as Admin
+            <button type="submit" className="vin-admin-submit-btn" disabled={isSigningIn}>
+              {isSigningIn ? 'Signing in…' : 'Sign In as Admin'}
             </button>
+            {errorMessage && (
+              <p className="vin-admin-login-error" role="alert">{errorMessage}</p>
+            )}
           </form>
 
           {/* Switch to Mobile link */}

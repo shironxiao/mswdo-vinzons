@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   LogOut,
   MoreHorizontal,
-  Settings,
   X,
   User,
   Mail,
@@ -19,6 +18,11 @@ import mswdoLogo from '../../assets/mswdo logo.png';
 import { DEFAULT_ADMIN_NAV_SECTIONS } from './navConfig';
 import { ConfirmModal } from '../../components/ConfirmModal.jsx';
 import { supabase } from '../../lib/supabase.js';
+import {
+  ADMIN_ACCOUNT_UPDATED_EVENT,
+  getCurrentAdminAccount,
+  updateUserAccount,
+} from '../../lib/userAccountService.js';
 import './Sidebar.css';
 
 /**
@@ -57,29 +61,12 @@ export default function Sidebar({
   const [showLogoutConfirmation, setShowLogoutConfirmation] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [popupDialog, setPopupDialog] = useState(null);
-
-  // Admin Account state from localStorage
-  const [adminAccount, setAdminAccount] = useState(() => {
-    try {
-      const saved = localStorage.getItem('mswdo_admin_account');
-      if (saved) return JSON.parse(saved);
-    } catch {
-      // ignore
-    }
-    return {
-      initials: 'HM',
-      name: user.name || 'Head of MSWDO',
-      fullName: 'Ronald Augorio',
-      role: 'MSWD Officer',
-      email: 'aaugorio@gmail.com',
-      password: 'password123',
-    };
-  });
-
-  // Password & Profile editing form state
+  const [adminAccount, setAdminAccount] = useState(null);
+  const [isLoadingAdmin, setIsLoadingAdmin] = useState(true);
+  const [isSigningOut, setIsSigningOut] = useState(false);
   const [profileForm, setProfileForm] = useState({
-    fullName: adminAccount.fullName || 'Ronald Augorio',
-    email: adminAccount.email || 'aaugorio@gmail.com',
+    fullName: '',
+    email: '',
     currentPassword: '',
     newPassword: '',
     confirmPassword: '',
@@ -88,15 +75,51 @@ export default function Sidebar({
   const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [profileFeedback, setProfileFeedback] = useState(null);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
 
   const currentPath = activePath || location.pathname || '/admin/dashboard';
 
+  const reloadAdminAccount = useCallback(async () => {
+    const account = await getCurrentAdminAccount();
+    if (!account) throw new Error('The administrator profile was not found.');
+    setAdminAccount(account);
+    setIsLoadingAdmin(false);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const loadAccount = async () => {
+      try {
+        await reloadAdminAccount();
+      } catch (error) {
+        console.error('Could not load administrator profile:', error);
+        if (active) {
+          setIsLoadingAdmin(false);
+          setPopupDialog({
+            type: 'error',
+            title: 'Could Not Load Admin Profile',
+            message: error.message,
+          });
+        }
+      }
+    };
+    const handleAccountUpdated = () => {
+      loadAccount();
+    };
+
+    loadAccount();
+    window.addEventListener(ADMIN_ACCOUNT_UPDATED_EVENT, handleAccountUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener(ADMIN_ACCOUNT_UPDATED_EVENT, handleAccountUpdated);
+    };
+  }, [reloadAdminAccount]);
+
   const handleOpenProfileModal = () => {
+    if (!adminAccount) return;
     setProfileForm({
-      fullName: adminAccount.fullName || 'Ronald Augorio',
-      email: adminAccount.email || 'aaugorio@gmail.com',
+      fullName: adminAccount.name || '',
+      email: adminAccount.email || '',
       currentPassword: '',
       newPassword: '',
       confirmPassword: '',
@@ -104,39 +127,27 @@ export default function Sidebar({
     setShowCurrentPassword(false);
     setShowNewPassword(false);
     setShowConfirmPassword(false);
-    setProfileFeedback(null);
     setShowProfileModal(true);
   };
 
   const handleSaveProfile = async (e) => {
     if (e) e.preventDefault();
-    setProfileFeedback(null);
 
-    // Validate email
-    if (!profileForm.email?.trim()) {
+    if (!adminAccount) return;
+    if (!profileForm.email?.trim() || !profileForm.fullName.trim()) {
       setPopupDialog({
         type: 'error',
         title: 'Validation Error',
-        message: 'Admin email address is required.',
+        message: 'Administrator name and email address are required.',
       });
       return;
     }
 
-    const activeSavedPassword = adminAccount.password || 'password123';
     if (!profileForm.currentPassword) {
       setPopupDialog({
         type: 'error',
         title: 'Verification Required',
         message: 'Please enter your current password to verify your identity before saving admin information.',
-      });
-      return;
-    }
-
-    if (profileForm.currentPassword !== activeSavedPassword) {
-      setPopupDialog({
-        type: 'error',
-        title: 'Incorrect Current Password',
-        message: 'The current password you entered is incorrect. Please check and try again.',
       });
       return;
     }
@@ -153,11 +164,11 @@ export default function Sidebar({
         return;
       }
 
-      if (profileForm.newPassword.length < 6) {
+      if (profileForm.newPassword.length < 8) {
         setPopupDialog({
           type: 'error',
           title: 'Validation Error',
-          message: 'New password must be at least 6 characters long.',
+          message: 'New password must be at least 8 characters long.',
         });
         return;
       }
@@ -182,37 +193,38 @@ export default function Sidebar({
     }
 
     setIsSavingProfile(true);
+    let savedProfile = false;
     try {
-      // If updating password, attempt to sync with Supabase auth session if present
-      if (isChangingPassword && profileForm.newPassword) {
-        try {
-          const { error } = await supabase.auth.updateUser({
-            password: profileForm.newPassword,
-          });
-          if (error) console.warn('Supabase auth notice:', error.message);
-        } catch (authErr) {
-          console.warn('Supabase auth update fallback:', authErr);
+      const { error: verificationError } = await supabase.auth.signInWithPassword({
+        email: adminAccount.email,
+        password: profileForm.currentPassword,
+      });
+      if (verificationError) {
+        throw new Error('The current password is incorrect. Please check and try again.');
+      }
+
+      const updatedAccount = await updateUserAccount(adminAccount.id, {
+        name: profileForm.fullName.trim(),
+        email: profileForm.email.trim(),
+        phoneNumber: adminAccount.phoneNumber || '',
+        role: adminAccount.role,
+        assignedCenterId: adminAccount.assignedCenterId,
+        status: adminAccount.status,
+      });
+      savedProfile = true;
+      setAdminAccount(updatedAccount);
+
+      if (isChangingPassword) {
+        const { error: passwordError } = await supabase.auth.updateUser({
+          password: profileForm.newPassword,
+        });
+        if (passwordError) {
+          throw new Error(`Profile information was saved, but the password could not be updated: ${passwordError.message}`);
         }
       }
 
-      // Update local storage and component state
-      const updatedAccount = {
-        ...adminAccount,
-        fullName: profileForm.fullName.trim() || adminAccount.fullName,
-        email: profileForm.email.trim(),
-        ...(isChangingPassword && profileForm.newPassword
-          ? { password: profileForm.newPassword }
-          : { password: adminAccount.password || 'password123' }),
-      };
-
-      setAdminAccount(updatedAccount);
-      localStorage.setItem('mswdo_admin_account', JSON.stringify(updatedAccount));
-
-      // Clear password fields and close modal
       setProfileForm((prev) => ({ ...prev, currentPassword: '', newPassword: '', confirmPassword: '' }));
       setShowProfileModal(false);
-
-      // Trigger centered pop-up dialog message
       setPopupDialog({
         type: 'success',
         title: 'Admin Information Updated',
@@ -221,14 +233,32 @@ export default function Sidebar({
           : 'Administrator information saved successfully!',
       });
     } catch (err) {
-      const errorMsg = err?.message || 'Could not update profile information.';
       setPopupDialog({
         type: 'error',
-        title: 'Update Failed',
-        message: errorMsg,
+        title: savedProfile ? 'Profile Saved, Password Update Failed' : 'Update Failed',
+        message: err?.message || 'Could not update profile information.',
       });
     } finally {
       setIsSavingProfile(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    if (isSigningOut) return;
+    setIsSigningOut(true);
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) throw error;
+      setShowLogoutConfirmation(false);
+      navigate('/admin/login');
+    } catch (error) {
+      setPopupDialog({
+        type: 'error',
+        title: 'Sign Out Failed',
+        message: error.message || 'Could not sign out. Please try again.',
+      });
+    } finally {
+      setIsSigningOut(false);
     }
   };
 
@@ -319,11 +349,11 @@ export default function Sidebar({
             title="Click to view Admin Info & change password"
           >
             <div className="vin-user-avatar">
-              {adminAccount.initials || user.initials || 'HM'}
+              {adminAccount?.initials || user.initials || 'HM'}
             </div>
             <div className="vin-user-info">
-              <span className="vin-user-name">{adminAccount.name || user.name}</span>
-              <span className="vin-user-role">{adminAccount.role || user.role}</span>
+              <span className="vin-user-name">{isLoadingAdmin ? 'Loading account…' : adminAccount?.name || 'Admin Account'}</span>
+              <span className="vin-user-role">{adminAccount?.role || user.role}</span>
             </div>
             <button
               type="button"
@@ -373,30 +403,19 @@ export default function Sidebar({
               {/* User Avatar Card */}
               <div className="vin-admin-profile-card">
                 <div className="vin-admin-profile-avatar">
-                  {adminAccount.initials || 'HM'}
+                  {adminAccount?.initials || 'HM'}
                 </div>
                 <div className="vin-admin-profile-info">
                   <span className="vin-admin-profile-name">
-                    {profileForm.fullName || adminAccount.name}
+                    {profileForm.fullName || adminAccount?.name}
                   </span>
                   <span className="vin-admin-profile-role-badge">
-                    {adminAccount.role || 'MSWD Officer'} • System Administrator
+                    {adminAccount?.role || 'MSWD Officer'} • System Administrator
                   </span>
                 </div>
               </div>
 
               {/* Feedback Alert */}
-              {profileFeedback && (
-                <div className={`vin-admin-profile-feedback ${profileFeedback.type}`} role="alert">
-                  {profileFeedback.type === 'success' ? (
-                    <CheckCircle2 size={16} color="#7c3aed" />
-                  ) : (
-                    <AlertCircle size={16} color="#dc2626" />
-                  )}
-                  <span>{profileFeedback.message}</span>
-                </div>
-              )}
-
               {/* Email Address */}
               <div className="vin-admin-profile-group">
                 <label className="vin-admin-profile-label" htmlFor="admin-email">
@@ -485,7 +504,7 @@ export default function Sidebar({
                       className="vin-admin-profile-input"
                       value={profileForm.newPassword}
                       onChange={(e) => setProfileForm({ ...profileForm, newPassword: e.target.value })}
-                      placeholder="Enter new password (min. 6 characters)"
+                      placeholder="Enter new password (min. 8 characters)"
                       autoComplete="new-password"
                     />
                     <button
@@ -532,6 +551,7 @@ export default function Sidebar({
                 <button
                   type="button"
                   className="vin-btn-cancel"
+                  disabled={isSavingProfile}
                   onClick={() => setShowProfileModal(false)}
                 >
                   Cancel
@@ -541,7 +561,7 @@ export default function Sidebar({
                   className="vin-admin-btn-save-profile"
                   disabled={isSavingProfile}
                 >
-                  {isSavingProfile ? 'Saving Changes…' : 'Save & Update Credentials'}
+                  {isSavingProfile ? 'Saving Changes…' : 'Save Admin Information'}
                 </button>
               </div>
             </form>
@@ -554,13 +574,10 @@ export default function Sidebar({
         isOpen={showLogoutConfirmation}
         title="Sign Out"
         message="Are you sure you want to log out of MSWDO Operations?"
-        confirmLabel="Log Out"
+        confirmLabel={isSigningOut ? 'Signing Out…' : 'Log Out'}
         cancelLabel="Cancel"
         variant="warning"
-        onConfirm={() => {
-          setShowLogoutConfirmation(false);
-          navigate('/admin/login');
-        }}
+        onConfirm={handleLogout}
         onCancel={() => setShowLogoutConfirmation(false)}
       />
 

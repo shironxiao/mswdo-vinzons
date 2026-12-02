@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { ConfirmModal } from '../../components/ConfirmModal.jsx';
 import { downloadExcelBackup, downloadJsonBackup } from '../../lib/backupService.js';
+import { supabase } from '../../lib/supabase.js';
 import './Settings.css';
 
 const LOCAL_STORAGE_SETTINGS_KEY = 'mswdo_admin_settings';
@@ -54,6 +55,7 @@ export default function Settings() {
 
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [showResetModal, setShowResetModal] = useState(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
   const [toastMessage, setToastMessage] = useState(null);
   const [toastType, setToastType] = useState('success');
 
@@ -154,6 +156,21 @@ export default function Settings() {
       showToast(`Export failed: ${err?.message || 'Unknown error'}`, 'error');
     } finally {
       setExportingJson(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    if (isSigningOut) return;
+    setIsSigningOut(true);
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) throw error;
+      setShowLogoutModal(false);
+      navigate('/admin/login');
+    } catch (error) {
+      showToast(`Sign out failed: ${error.message || 'Please try again.'}`, 'error');
+    } finally {
+      setIsSigningOut(false);
     }
   };
 
@@ -455,13 +472,10 @@ export default function Settings() {
         isOpen={showLogoutModal}
         title="Sign Out"
         message="Are you sure you want to log out of MSWDO Operations?"
-        confirmLabel="Log Out"
+        confirmLabel={isSigningOut ? 'Signing Out…' : 'Log Out'}
         cancelLabel="Cancel"
         variant="warning"
-        onConfirm={() => {
-          setShowLogoutModal(false);
-          navigate('/admin/login');
-        }}
+        onConfirm={handleLogout}
         onCancel={() => setShowLogoutModal(false)}
       />
 
