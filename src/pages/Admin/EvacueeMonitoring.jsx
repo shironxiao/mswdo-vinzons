@@ -1,8 +1,8 @@
-import { useState, useMemo, useContext, useRef } from 'react';
+import { useState, useMemo, useContext, useRef, useEffect } from 'react';
 import {
   CheckCircle2, Clock, Building, ChevronLeft, ChevronRight,
   ChevronsLeft, ChevronsRight,
-  AlertTriangle, Users, XCircle, X, Eye, Printer
+  AlertTriangle, House, Users, XCircle, X, Eye, Printer
 } from 'lucide-react';
 import './AdminFeatures.css';
 import './AdminHousehold.css';
@@ -29,6 +29,79 @@ import {
 } from '../../lib/householdDetails.js';
 
 const STATUSES = ['All Status', 'Present', 'For Follow-up', 'Transferred', 'Absent'];
+const MONITORING_FILTER_STORAGE_KEY = 'vinzons-admin-evacuee-monitoring-filters';
+const DEFAULT_MONITORING_FILTERS = {
+  center: 'All Centers',
+  room: 'All Rooms',
+  status: 'All Status',
+};
+
+function readMonitoringFilterPreferences() {
+  if (typeof window === 'undefined') return {};
+  try {
+    const stored = window.sessionStorage.getItem(MONITORING_FILTER_STORAGE_KEY);
+    if (!stored) return {};
+    const parsed = JSON.parse(stored);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+
+    return Object.fromEntries(Object.entries(parsed).map(([eventId, filters]) => [
+      eventId,
+      {
+        center: typeof filters?.center === 'string'
+          ? filters.center
+          : DEFAULT_MONITORING_FILTERS.center,
+        room: typeof filters?.room === 'string'
+          ? filters.room
+          : DEFAULT_MONITORING_FILTERS.room,
+        status: typeof filters?.status === 'string'
+          ? filters.status
+          : DEFAULT_MONITORING_FILTERS.status,
+      },
+    ]));
+  } catch (error) {
+    console.warn('Could not restore evacuee monitoring filters:', error);
+    return {};
+  }
+}
+
+function getLatestActiveOperationPlacements(placements, eventId) {
+  const latestByHousehold = new Map();
+  placements
+    .filter((placement) => (
+      placement.event_id === eventId &&
+      placement.status === 'Evacuated' &&
+      placement.household_id &&
+      placement.center_id
+    ))
+    .sort((left, right) => (
+      (Date.parse(right.check_in_at || '') || 0) -
+      (Date.parse(left.check_in_at || '') || 0)
+    ))
+    .forEach((placement) => {
+      if (!latestByHousehold.has(placement.household_id)) {
+        latestByHousehold.set(placement.household_id, placement);
+      }
+    });
+  return [...latestByHousehold.values()];
+}
+
+function getLegacyActiveOperationHouseholds(households, event) {
+  const operationStart = Date.parse(event?.declared_at || '');
+  if (!Number.isFinite(operationStart)) return [];
+
+  return households.filter((household) => {
+    const householdCreatedAt = Date.parse(household.createdAt || '');
+    return household.evacueeStatus === 'Active' &&
+      household.centerId &&
+      household.roomId &&
+      Number.isFinite(householdCreatedAt) &&
+      householdCreatedAt >= operationStart;
+  });
+}
+
+function isTerminalHouseholdStatus(status) {
+  return ['decamped', 'returned home'].includes(String(status || '').trim().toLowerCase());
+}
 
 function getMonitoringMembers(household) {
   const householdId = household.id || 'household';
@@ -90,21 +163,34 @@ export default function EvacueeMonitoring() {
   const { centers } = useEvacuationCenters();
   const { households } = useHouseholds(centers, { fetchAll: true });
   const { placements } = useEventRoomPlacements(selectedEvent?.id);
+  const currentOperationPlacements = useMemo(
+    () => getLatestActiveOperationPlacements(placements, selectedEvent?.id),
+    [placements, selectedEvent?.id]
+  );
+  const legacyActiveHouseholds = useMemo(
+    () => selectedEvent?.status === 'Active'
+      ? getLegacyActiveOperationHouseholds(households, selectedEvent)
+      : [],
+    [households, selectedEvent]
+  );
   const eventCenterIds = useMemo(() => [...new Set([
     ...placements
       .filter((placement) => placement.event_id === selectedEvent?.id)
       .map((placement) => placement.center_id),
-    ...(selectedEvent?.status === 'Active'
-      ? households
-        .filter((household) => household.evacueeStatus === 'Active' && household.roomId)
-        .map((household) => household.centerId)
-      : []),
-  ].filter(Boolean))].sort(), [placements, households, selectedEvent?.id, selectedEvent?.status]);
+    ...legacyActiveHouseholds.map((household) => household.centerId),
+  ].filter(Boolean))].sort(), [
+    placements,
+    legacyActiveHouseholds,
+    selectedEvent?.id,
+  ]);
   const { logs } = useMonitoringLogs(centers, null, eventCenterIds);
 
-  const [filterCenter, setFilterCenter] = useState('All Centers');
-  const [filterRoom, setFilterRoom] = useState('All Rooms');
-  const [filterStatus, setFilterStatus] = useState('All Status');
+  const [filterPreferences, setFilterPreferences] = useState(readMonitoringFilterPreferences);
+  const filterScope = selectedEvent?.id || 'no-operation';
+  const activeFilters = filterPreferences[filterScope] || DEFAULT_MONITORING_FILTERS;
+  const filterCenter = activeFilters.center;
+  const filterRoom = activeFilters.room;
+  const filterStatus = activeFilters.status;
   const [search, setSearch] = useState('');
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
@@ -114,15 +200,55 @@ export default function EvacueeMonitoring() {
   const [isLoadingHouseholdDetails, setIsLoadingHouseholdDetails] = useState(false);
   const [householdDetailsError, setHouseholdDetailsError] = useState('');
   const selectedHouseholdDetailsRequest = useRef(0);
-  const [currentPage, setCurrentPage] = useState(1);
+  const [pageState, setPageState] = useState({ scope: filterScope, page: 1 });
+  const currentPage = pageState.scope === filterScope ? pageState.page : 1;
+  const setCurrentPage = (nextPage) => {
+    setPageState((current) => {
+      const previousPage = current.scope === filterScope ? current.page : 1;
+      return {
+        scope: filterScope,
+        page: typeof nextPage === 'function' ? nextPage(previousPage) : nextPage,
+      };
+    });
+  };
   const [pageSize, setPageSize] = useState(25);
 
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(
+        MONITORING_FILTER_STORAGE_KEY,
+        JSON.stringify(filterPreferences)
+      );
+    } catch (error) {
+      console.warn('Could not save evacuee monitoring filters:', error);
+    }
+  }, [filterPreferences]);
+
+  const updateMonitoringFilters = (updates) => {
+    setFilterPreferences((currentPreferences) => ({
+      ...currentPreferences,
+      [filterScope]: {
+        ...DEFAULT_MONITORING_FILTERS,
+        ...currentPreferences[filterScope],
+        ...updates,
+      },
+    }));
+  };
+
   const eventHouseholds = useMemo(() => {
-    const activePlacements = placements
-      .filter((placement) => placement.event_id === selectedEvent?.id)
+    const eventPlacements = selectedEvent?.status === 'Active'
+      ? currentOperationPlacements
+      : placements.filter((placement) => placement.event_id === selectedEvent?.id);
+    const placedHouseholdIds = new Set(
+      eventPlacements.map((placement) => placement.household_id).filter(Boolean)
+    );
+    const activePlacements = eventPlacements
       .map((placement) => {
         const household = households.find((item) => item.id === placement.household_id);
-        if (!household) return null;
+        if (!household || (
+          selectedEvent?.status === 'Active' &&
+          household.evacueeStatus !== 'Active'
+        )) return null;
         const center = centers.find((item) => item.id === placement.center_id);
         return {
           ...household,
@@ -134,17 +260,8 @@ export default function EvacueeMonitoring() {
 
     if (selectedEvent?.status !== 'Active') return activePlacements;
 
-    const placedIds = new Set(activePlacements.map((household) => household.id));
-    const unplacedActiveHouseholds = households
-      .filter((household) => (
-        household.evacueeStatus === 'Active' &&
-        household.centerId &&
-        household.roomId &&
-        household.room &&
-        household.room !== 'Unassigned' &&
-        household.room.trim().toLowerCase() !== 'unassigned' &&
-        !placedIds.has(household.id)
-      ))
+    const unplacedActiveHouseholds = legacyActiveHouseholds
+      .filter((household) => !placedHouseholdIds.has(household.id))
       .map((household) => ({
         ...household,
         eventPlacement: {
@@ -158,7 +275,14 @@ export default function EvacueeMonitoring() {
       }));
 
     return [...activePlacements, ...unplacedActiveHouseholds];
-  }, [placements, selectedEvent, households, centers]);
+  }, [
+    placements,
+    currentOperationPlacements,
+    selectedEvent,
+    households,
+    centers,
+    legacyActiveHouseholds,
+  ]);
 
   // Derive monitoring verification records combining live Supabase logs & registered households
   const monitoringRecords = useMemo(() => {
@@ -183,6 +307,11 @@ export default function EvacueeMonitoring() {
       const totalCount = allMembers.length || 1;
 
       if (latestLog) {
+        if (
+          selectedEvent?.status === 'Active' &&
+          isTerminalHouseholdStatus(latestLog.householdStatus)
+        ) return null;
+
         return {
           id: latestLog.id || `LOG-${h.id}`,
           household: h,
@@ -259,8 +388,91 @@ export default function EvacueeMonitoring() {
         })),
         rawLog: null,
       };
+    }).filter(Boolean);
+  }, [eventHouseholds, logs, centers, selectedEvent?.status]);
+
+  const decampedOperationHouseholds = useMemo(() => {
+    if (selectedEvent?.status !== 'Active' || !selectedEvent.id) return [];
+
+    const operationStart = Date.parse(selectedEvent.declared_at || '');
+    const eventPlacements = placements
+      .filter((placement) => (
+        placement.event_id === selectedEvent.id &&
+        placement.household_id
+      ))
+      .sort((left, right) => (
+        (Date.parse(right.check_in_at || '') || 0) -
+        (Date.parse(left.check_in_at || '') || 0)
+      ));
+    const latestPlacementByHousehold = new Map();
+    eventPlacements.forEach((placement) => {
+      if (!latestPlacementByHousehold.has(placement.household_id)) {
+        latestPlacementByHousehold.set(placement.household_id, placement);
+      }
     });
-  }, [eventHouseholds, logs, centers]);
+
+    const householdById = new Map(households.map((household) => [household.id, household]));
+    const candidateIds = new Set([
+      ...latestPlacementByHousehold.keys(),
+      ...legacyActiveHouseholds.map((household) => household.id),
+    ]);
+    if (Number.isFinite(operationStart)) {
+      households.forEach((household) => {
+        const createdAt = Date.parse(household.createdAt || '');
+        if (
+          household.evacueeStatus === 'Decamped' &&
+          household.centerId &&
+          Number.isFinite(createdAt) &&
+          createdAt >= operationStart
+        ) {
+          candidateIds.add(household.id);
+        }
+      });
+    }
+
+    const latestLogByHousehold = new Map();
+    [...(logs || [])]
+      .sort((left, right) => Date.parse(right.createdAt || '') - Date.parse(left.createdAt || ''))
+      .forEach((log) => {
+        const createdAt = Date.parse(log.createdAt || '');
+        if (
+          !candidateIds.has(log.householdId) ||
+          !Number.isFinite(operationStart) ||
+          !Number.isFinite(createdAt) ||
+          createdAt < operationStart ||
+          latestLogByHousehold.has(log.householdId)
+        ) return;
+        latestLogByHousehold.set(log.householdId, log);
+      });
+
+    return [...candidateIds].flatMap((householdId) => {
+      const household = householdById.get(householdId);
+      const latestLog = latestLogByHousehold.get(householdId);
+      if (
+        !isTerminalHouseholdStatus(household?.evacueeStatus) &&
+        !isTerminalHouseholdStatus(latestLog?.householdStatus)
+      ) return [];
+
+      const placement = latestPlacementByHousehold.get(householdId);
+      const centerId = placement?.center_id || household?.centerId || latestLog?.centerId;
+      const center = centers.find((item) => item.id === centerId);
+      const roomId = placement?.room_id || household?.roomId || latestLog?.roomId;
+      return [{
+        id: householdId,
+        center: center?.displayName || center?.name || latestLog?.center || household?.center || 'Unassigned Center',
+        room: getCenterRoomName(centers, centerId, roomId) || latestLog?.room || household?.room || 'Unassigned',
+        householdHead: latestLog?.headName || household?.name || 'Unknown household',
+        checkedBy: latestLog?.checkedBy || '',
+      }];
+    });
+  }, [
+    selectedEvent,
+    placements,
+    households,
+    legacyActiveHouseholds,
+    logs,
+    centers,
+  ]);
 
   const filtered = useMemo(() => {
     return monitoringRecords.filter((m) => {
@@ -298,25 +510,55 @@ export default function EvacueeMonitoring() {
   }, [monitoringRecords, filterCenter, filterRoom, filterStatus, centers, search]);
 
   const stats = useMemo(() => {
-    let totalMonitored = 0;
+    let totalIndividuals = 0;
     let presentCount = 0;
     let followupCount = 0;
     let transferredCount = 0;
 
     filtered.forEach((record) => {
-      totalMonitored += record.totalCount || 0;
+      totalIndividuals += record.totalCount || 0;
       presentCount += record.presentCount || 0;
       if (record.status === 'For Follow-up' || record.status === 'Pending') followupCount++;
-      if (record.status === 'Transferred' || record.status === 'Decamped') transferredCount++;
+      if (record.status === 'Transferred') transferredCount++;
     });
 
     return {
-      totalMonitored,
+      totalFamilies: filtered.length,
+      totalIndividuals,
       presentCount,
       followupCount,
       transferredCount,
     };
   }, [filtered]);
+  const decampedCount = useMemo(() => {
+    if (filterStatus !== 'All Status' && filterStatus !== 'Transferred') return 0;
+    const query = search.trim().toLowerCase();
+    return decampedOperationHouseholds.filter((household) => {
+      const matchCenter =
+        filterCenter === 'All Centers' ||
+        household.center === filterCenter ||
+        isCenterMatch(household.center, filterCenter, centers);
+      const matchRoom =
+        filterRoom === 'All Rooms' ||
+        household.room === filterRoom ||
+        household.room === `Room ${filterRoom}` ||
+        `Room ${household.room}` === filterRoom;
+      const matchSearch = !query || [
+        household.householdHead,
+        household.center,
+        household.room,
+        household.checkedBy,
+      ].some((value) => String(value || '').toLowerCase().includes(query));
+      return matchCenter && matchRoom && matchSearch;
+    }).length;
+  }, [
+    decampedOperationHouseholds,
+    filterStatus,
+    filterCenter,
+    filterRoom,
+    search,
+    centers,
+  ]);
 
   const totalPages = Math.ceil(filtered.length / pageSize) || 1;
   const startIndex = (currentPage - 1) * pageSize;
@@ -486,11 +728,31 @@ export default function EvacueeMonitoring() {
       <div className="vin-admin-hh-stats">
         <div className="vin-admin-hh-stat-card">
           <div className="vin-admin-hh-stat-info">
-            <span className="vin-admin-hh-stat-label">Total Individuals</span>
-            <span className="vin-admin-hh-stat-value">{stats.totalMonitored}</span>
+            <span className="vin-admin-hh-stat-label">Total Families</span>
+            <span className="vin-admin-hh-stat-value">{stats.totalFamilies}</span>
           </div>
           <div className="vin-admin-hh-stat-icon total">
+            <House size={22} />
+          </div>
+        </div>
+
+        <div className="vin-admin-hh-stat-card">
+          <div className="vin-admin-hh-stat-info">
+            <span className="vin-admin-hh-stat-label">Total Individuals</span>
+            <span className="vin-admin-hh-stat-value">{stats.totalIndividuals}</span>
+          </div>
+          <div className="vin-admin-hh-stat-icon issued">
             <Users size={22} />
+          </div>
+        </div>
+
+        <div className="vin-admin-hh-stat-card">
+          <div className="vin-admin-hh-stat-info">
+            <span className="vin-admin-hh-stat-label">Decamped</span>
+            <span className="vin-admin-hh-stat-value" style={{ color: '#dc2626' }}>{decampedCount}</span>
+          </div>
+          <div className="vin-admin-hh-stat-icon pending">
+            <AlertTriangle size={22} />
           </div>
         </div>
 
@@ -504,25 +766,6 @@ export default function EvacueeMonitoring() {
           </div>
         </div>
 
-        <div className="vin-admin-hh-stat-card">
-          <div className="vin-admin-hh-stat-info">
-            <span className="vin-admin-hh-stat-label">For Follow-up</span>
-            <span className="vin-admin-hh-stat-value" style={{ color: '#b45309' }}>{stats.followupCount}</span>
-          </div>
-          <div className="vin-admin-hh-stat-icon followup">
-            <AlertTriangle size={22} />
-          </div>
-        </div>
-
-        <div className="vin-admin-hh-stat-card">
-          <div className="vin-admin-hh-stat-info">
-            <span className="vin-admin-hh-stat-label">Transferred</span>
-            <span className="vin-admin-hh-stat-value" style={{ color: '#0369a1' }}>{stats.transferredCount}</span>
-          </div>
-          <div className="vin-admin-hh-stat-icon transferred">
-            <Building size={22} />
-          </div>
-        </div>
       </div>
 
       <div className="vin-feature-content-card" style={{ marginTop: 16 }}>
@@ -544,7 +787,7 @@ export default function EvacueeMonitoring() {
                 label: 'Center',
                 value: filterCenter,
                 onRemove: () => {
-                  setFilterCenter('All Centers');
+                  updateMonitoringFilters({ center: 'All Centers' });
                   setCurrentPage(1);
                 },
               },
@@ -553,7 +796,7 @@ export default function EvacueeMonitoring() {
                 label: 'Room',
                 value: filterRoom,
                 onRemove: () => {
-                  setFilterRoom('All Rooms');
+                  updateMonitoringFilters({ room: 'All Rooms' });
                   setCurrentPage(1);
                 },
               },
@@ -562,7 +805,7 @@ export default function EvacueeMonitoring() {
                 label: 'Status',
                 value: filterStatus,
                 onRemove: () => {
-                  setFilterStatus('All Status');
+                  updateMonitoringFilters({ status: 'All Status' });
                   setCurrentPage(1);
                 },
               },
@@ -679,7 +922,7 @@ export default function EvacueeMonitoring() {
         <div className="vin-admin-pagination" style={{ flexWrap: 'wrap', gap: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
             <span className="vin-pagination-info">
-              Showing <strong>{(startIndex + 1).toLocaleString()}</strong>–<strong>{Math.min(startIndex + pageSize, filtered.length).toLocaleString()}</strong> of <strong>{filtered.length.toLocaleString()}</strong> monitored households
+              Showing <strong>{(startIndex + 1).toLocaleString()}</strong>–<strong>{Math.min(startIndex + pageSize, filtered.length).toLocaleString()}</strong> of <strong>{filtered.length.toLocaleString()}</strong> households
             </span>
 
             <div className="vin-page-size-selector">
@@ -1015,23 +1258,24 @@ export default function EvacueeMonitoring() {
       )}
 
       {/* ── Mobile-Style Filter Modal ── */}
-      <AdminFilterModal
-        isOpen={showFilterModal}
-        title="Filter Evacuee Monitoring"
-        statusOptions={STATUSES.map((s) => ({ id: s, label: s }))}
-        statusValue={filterStatus}
-        centerValue={filterCenter}
-        roomValue={filterRoom}
-        centersList={centers}
-        resultCount={filtered.length}
-        onApply={({ status, center, room }) => {
-          setFilterStatus(status);
-          setFilterCenter(center);
-          setFilterRoom(room);
-          setCurrentPage(1);
-        }}
-        onClose={() => setShowFilterModal(false)}
-      />
+      {showFilterModal && (
+        <AdminFilterModal
+          key={filterScope}
+          isOpen={showFilterModal}
+          title="Filter Evacuee Monitoring"
+          statusOptions={STATUSES.map((s) => ({ id: s, label: s }))}
+          statusValue={filterStatus}
+          centerValue={filterCenter}
+          roomValue={filterRoom}
+          centersList={centers}
+          resultCount={filtered.length}
+          onApply={({ status, center, room }) => {
+            updateMonitoringFilters({ status, center, room });
+            setCurrentPage(1);
+          }}
+          onClose={() => setShowFilterModal(false)}
+        />
+      )}
 
       {/* ── Print Monitor Log Modal ── */}
       <PrintMonitorLogModal
