@@ -1140,39 +1140,36 @@ export default function MobileMonitor() {
                   <label htmlFor={roomFieldId} className="vin-mob-input-label">
                     Room for {member.name}
                   </label>
-                  <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                    <select
-                      id={roomFieldId}
-                      className="vin-mon-member-room-select"
-                      aria-label={`Room for ${member.name}`}
-                      value={selectedRoomId}
-                      onChange={(e) => setMemberRoomSelections((prev) => ({
-                        ...prev,
-                        [member.key]: e.target.value,
-                      }))}
-                    >
-                      <option value="">
-                        Use household room ({activeFamily.room || 'Unassigned'})
-                      </option>
-                      {selectedRoomId && !selectedRoomIsListed && (
-                        <option value={selectedRoomId}>Previously recorded room</option>
-                      )}
-                      {centerRoomList.map((room) => (
-                        <option key={room.dbId} value={room.dbId}>
-                          {room.name || room.roomName || 'Room'}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown
-                      size={14}
-                      style={{
-                        position: 'absolute',
-                        right: 12,
-                        pointerEvents: 'none',
-                        color: selectedRoomId ? '#6d28d9' : '#64748b',
-                      }}
-                    />
-                  </div>
+                  <button
+                    type="button"
+                    id={roomFieldId}
+                    className="vin-mon-member-room-select"
+                    aria-label={`Room for ${member.name}`}
+                    onClick={() =>
+                      setMemberRoomPickerTarget({
+                        memberKey: member.key,
+                        memberName: member.name,
+                        currentRoomId: selectedRoomId,
+                        centerRoomList,
+                      })
+                    }
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <span>
+                      {selectedRoomId
+                        ? (centerRoomList.find((r) => r.dbId === selectedRoomId)?.name ||
+                           centerRoomList.find((r) => r.dbId === selectedRoomId)?.roomName ||
+                           'Previously recorded room')
+                        : `Use household room (${activeFamily.room || 'Unassigned'})`}
+                    </span>
+                    <ChevronDown size={14} style={{ color: selectedRoomId ? '#6d28d9' : '#64748b', flexShrink: 0 }} />
+                  </button>
                 </div>
                 <div className="vin-mob-attendance-group">
                   {[
