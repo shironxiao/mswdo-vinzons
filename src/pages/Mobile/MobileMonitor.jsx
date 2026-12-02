@@ -127,6 +127,7 @@ export default function MobileMonitor() {
   const [activeFamily, setActiveFamily] = useState(null);
   const [memberRoomPickerTarget, setMemberRoomPickerTarget] = useState(null);
   const [confirmDecampOpen, setConfirmDecampOpen] = useState(false);
+  const [confirmReliefDepartOpen, setConfirmReliefDepartOpen] = useState(false);
   const [isDecamping, setIsDecamping] = useState(false);
   const [historyFamily, setHistoryFamily] = useState(null);
   const [historyTab, setHistoryTab] = useState('attendance'); // 'attendance' | 'relief'
@@ -1679,26 +1680,9 @@ export default function MobileMonitor() {
                       color: '#dc2626',
                       cursor: 'pointer',
                     }}
-                    onClick={async () => {
-                      const targetHh = reliefScanModal.household;
-                      const hhId = targetHh?.householdId || targetHh?.id;
-                      const hh = centerHouseholds.find((h) => h.id === hhId) || targetHh;
-                      if (!hh?.id) {
-                        setReliefScanModal(null);
-                        return;
-                      }
-                      setIsDecamping(true);
-                      try {
-                        await updateHousehold(hh.id, { ...hh, evacueeStatus: 'Decamped' });
-                        setReliefScanModal(null);
-                      } catch (err) {
-                        console.warn('Could not depart/decamp household:', err);
-                      } finally {
-                        setIsDecamping(false);
-                      }
-                    }}
+                    onClick={() => setConfirmReliefDepartOpen(true)}
                   >
-                    {isDecamping ? 'Departing...' : 'Depart'}
+                    {isDecamping ? 'Updating...' : 'Departed & Done'}
                   </button>
                   <button
                     type="button"
@@ -2083,6 +2067,85 @@ export default function MobileMonitor() {
           </div>
         </div>
       )}
+      {confirmReliefDepartOpen && reliefScanModal?.household && (
+        <div
+          className="vin-mob-sheet-overlay"
+          style={{ zIndex: 1150, alignItems: 'center', padding: 16 }}
+          onClick={() => !isDecamping && setConfirmReliefDepartOpen(false)}
+        >
+          <div
+            className="vin-mob-sheet-content"
+            style={{ maxWidth: 400, borderRadius: 20 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="vin-mob-sheet-header">
+              <h2 className="vin-mob-sheet-title" style={{ fontSize: '1.05rem', color: '#dc2626' }}>
+                Confirm Departed
+              </h2>
+              <button
+                type="button"
+                className="vin-mob-sheet-close"
+                onClick={() => !isDecamping && setConfirmReliefDepartOpen(false)}
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <p style={{ margin: '0 0 16px', fontSize: '.9rem', color: '#334155', lineHeight: 1.5 }}>
+              Mark <strong>{reliefScanModal.household.name}</strong> as <strong>Decamped</strong>? This will set the household status to Decamped (not Active) in Households.
+            </p>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button
+                type="button"
+                className="vin-hh-filter-pill"
+                style={{ flex: 1, justifyContent: 'center' }}
+                disabled={isDecamping}
+                onClick={() => setConfirmReliefDepartOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isDecamping}
+                onClick={async () => {
+                  const targetHh = reliefScanModal.household;
+                  const hhId = targetHh?.householdId || targetHh?.id;
+                  const hh = centerHouseholds.find((h) => h.id === hhId) || targetHh;
+                  if (!hh?.id) {
+                    setConfirmReliefDepartOpen(false);
+                    setReliefScanModal(null);
+                    return;
+                  }
+                  setIsDecamping(true);
+                  try {
+                    await updateHousehold(hh.id, { ...hh, evacueeStatus: 'Decamped' });
+                    setConfirmReliefDepartOpen(false);
+                    setReliefScanModal(null);
+                  } catch (err) {
+                    console.warn('Could not depart/decamp household:', err);
+                  } finally {
+                    setIsDecamping(false);
+                  }
+                }}
+                style={{
+                  flex: 1,
+                  padding: '10px 14px',
+                  borderRadius: 12,
+                  border: 'none',
+                  backgroundColor: '#dc2626',
+                  color: '#ffffff',
+                  fontWeight: 700,
+                  fontSize: '.88rem',
+                  cursor: 'pointer',
+                }}
+              >
+                {isDecamping ? 'Updating...' : 'Confirm Depart'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {confirmDecampOpen && activeFamily && (
         <div
           className="vin-mob-sheet-overlay"
@@ -2363,6 +2426,85 @@ function MonFilterSheet({ filterStatus, filterRelief, filterRoom, centerName, re
           onClose={() => setShowRoomPicker(false)}
         />
       )}
+      {confirmReliefDepartOpen && reliefScanModal?.household && (
+        <div
+          className="vin-mob-sheet-overlay"
+          style={{ zIndex: 1150, alignItems: 'center', padding: 16 }}
+          onClick={() => !isDecamping && setConfirmReliefDepartOpen(false)}
+        >
+          <div
+            className="vin-mob-sheet-content"
+            style={{ maxWidth: 400, borderRadius: 20 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="vin-mob-sheet-header">
+              <h2 className="vin-mob-sheet-title" style={{ fontSize: '1.05rem', color: '#dc2626' }}>
+                Confirm Departed
+              </h2>
+              <button
+                type="button"
+                className="vin-mob-sheet-close"
+                onClick={() => !isDecamping && setConfirmReliefDepartOpen(false)}
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <p style={{ margin: '0 0 16px', fontSize: '.9rem', color: '#334155', lineHeight: 1.5 }}>
+              Mark <strong>{reliefScanModal.household.name}</strong> as <strong>Decamped</strong>? This will set the household status to Decamped (not Active) in Households.
+            </p>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button
+                type="button"
+                className="vin-hh-filter-pill"
+                style={{ flex: 1, justifyContent: 'center' }}
+                disabled={isDecamping}
+                onClick={() => setConfirmReliefDepartOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isDecamping}
+                onClick={async () => {
+                  const targetHh = reliefScanModal.household;
+                  const hhId = targetHh?.householdId || targetHh?.id;
+                  const hh = centerHouseholds.find((h) => h.id === hhId) || targetHh;
+                  if (!hh?.id) {
+                    setConfirmReliefDepartOpen(false);
+                    setReliefScanModal(null);
+                    return;
+                  }
+                  setIsDecamping(true);
+                  try {
+                    await updateHousehold(hh.id, { ...hh, evacueeStatus: 'Decamped' });
+                    setConfirmReliefDepartOpen(false);
+                    setReliefScanModal(null);
+                  } catch (err) {
+                    console.warn('Could not depart/decamp household:', err);
+                  } finally {
+                    setIsDecamping(false);
+                  }
+                }}
+                style={{
+                  flex: 1,
+                  padding: '10px 14px',
+                  borderRadius: 12,
+                  border: 'none',
+                  backgroundColor: '#dc2626',
+                  color: '#ffffff',
+                  fontWeight: 700,
+                  fontSize: '.88rem',
+                  cursor: 'pointer',
+                }}
+              >
+                {isDecamping ? 'Updating...' : 'Confirm Depart'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {confirmDecampOpen && activeFamily && (
         <div
           className="vin-mob-sheet-overlay"
