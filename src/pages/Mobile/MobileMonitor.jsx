@@ -21,6 +21,8 @@ import {
   searchHouseholdsFromDatabase,
   getHouseholdReliefHistory,
   updateHouseholdMemberRoomAssignments,
+  getHouseholdRoomSummary,
+  HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT,
 } from '../../lib/householdService.js';
 import { useActiveEvent } from '../../lib/evacuationEventService.js';
 import { useMobileCenter } from '../../context/MobileCenterContext.jsx';
@@ -58,7 +60,15 @@ function getMonitoringMembers(household) {
           member?.isHead ||
           String(member?.relationship || '').trim().toLowerCase() === 'head'
         ),
-        roomId: typeof member === 'object' && member ? member.roomId || null : null,
+        roomId: typeof member === 'object' && member
+          ? member.roomId || member.room_id || member.room?.id || null
+          : null,
+        roomName: typeof member === 'object' && member
+          ? member.roomName ||
+            member.room_name ||
+            member.room?.room_name ||
+            (typeof member.room === 'string' ? member.room : null)
+          : null,
       };
     })
     .filter(Boolean);
@@ -76,6 +86,7 @@ function getMonitoringMembers(household) {
         name: headName,
         isHead: true,
         roomId: household.roomId || null,
+        roomName: household.room || null,
       });
     }
   }
@@ -89,7 +100,7 @@ export default function MobileMonitor() {
     centers.find((center) =>
       center.displayName === assignedCenter || center.name === assignedCenter
     )?.id || null;
-  const { households, refresh: refreshHouseholds } = useHouseholds(centers, { centerId: activeCenterId });
+  const { households, refresh: refreshHouseholds, setHouseholds } = useHouseholds(centers, { centerId: activeCenterId });
   const { activeEvent } = useActiveEvent();
   const { placements } = useEventRoomPlacements(activeEvent?.id);
   const { logs, refresh: refreshLogs } = useMonitoringLogs(centers, activeCenterId);
@@ -130,6 +141,31 @@ export default function MobileMonitor() {
     householdStatus: 'Present',
     remarks: '',
   });
+  useEffect(() => {
+    const handleMemberRoomsChanged = (event) => {
+      const { householdId, assignments } = event.detail || {};
+      if (!householdId || !Array.isArray(assignments)) return;
+      const assignmentsById = new Map(assignments.map((assignment) => [
+        String(assignment.memberId),
+        assignment,
+      ]));
+      setHouseholds((current) => current.map((household) => {
+        if (String(household.id) !== String(householdId)) return household;
+        return {
+          ...household,
+          members: (household.members || []).map((member) => {
+            const assignment = member.id ? assignmentsById.get(String(member.id)) : null;
+            return assignment
+              ? { ...member, roomId: assignment.roomId || null, roomName: assignment.roomName || null }
+              : member;
+          }),
+        };
+      }));
+    };
+    window.addEventListener(HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT, handleMemberRoomsChanged);
+    return () => window.removeEventListener(HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT, handleMemberRoomsChanged);
+  }, [setHouseholds]);
+
   // Load relief assistance history whenever the family log modal is opened
   useEffect(() => {
     if (historyFamily) {
@@ -247,6 +283,18 @@ export default function MobileMonitor() {
         }
       }
 
+      const roomSummary = getHouseholdRoomSummary(
+        { ...h, members },
+        effectiveRoomId,
+        effectiveRoom
+      );
+      const roomNames = roomSummary.rooms.map((room) =>
+        room.roomName ||
+        (room.roomId && getCenterRoomName(centers, effectiveCenterId, room.roomId)) ||
+        (room.roomId ? 'Assigned room' : 'Unassigned')
+      );
+      const displayRoom = roomSummary.isMultiple ? roomSummary.roomName : roomNames[0] || 'Unassigned';
+
       // Find most recent monitoring log for this household
       const latestLog = centerLogs.find((l) => l.householdId === h.id);
 
@@ -291,7 +339,9 @@ export default function MobileMonitor() {
         roomId: effectiveRoomId,
         name: h.name,
         center: effectiveCenter || 'Unassigned Center',
-        room: effectiveRoom,
+        room: displayRoom,
+        householdRoom: effectiveRoom,
+        roomNames,
         ratio,
         timestamp: dateFormatted,
         status,
@@ -315,7 +365,8 @@ export default function MobileMonitor() {
     const matchSearch =
       r.name.toLowerCase().includes(search.toLowerCase()) ||
       r.center.toLowerCase().includes(search.toLowerCase()) ||
-      r.room.toLowerCase().includes(search.toLowerCase());
+      r.room.toLowerCase().includes(search.toLowerCase()) ||
+      r.roomNames.some((roomName) => roomName.toLowerCase().includes(search.toLowerCase()));
     const matchStatus =
       filterStatus === 'All' ||
       (filterStatus === 'Present' && (r.status === 'Present' || r.status === 'Recorded')) ||
@@ -329,8 +380,7 @@ export default function MobileMonitor() {
     const matchCenter = isCenterMatch(r.center, assignedCenter || 'All Centers', centers);
     const matchRoom =
       filterRoom === 'All Rooms' ||
-      r.room === filterRoom ||
-      `Room ${r.room}` === filterRoom;
+      r.roomNames.some((roomName) => roomName === filterRoom || `Room ${roomName}` === filterRoom);
     return matchSearch && matchStatus && matchRelief && matchCenter && matchRoom;
   });
 
@@ -431,7 +481,7 @@ export default function MobileMonitor() {
         const roomId = selectedRoomId || familyToSave.roomId || null;
         const roomName = roomId
           ? getCenterRoomName(centers, familyToSave.centerId, roomId) ||
-            (roomId === familyToSave.roomId ? familyToSave.room : null)
+            (roomId === familyToSave.roomId ? familyToSave.householdRoom : null)
           : null;
         return {
           memberId: member.id,
@@ -871,7 +921,11 @@ export default function MobileMonitor() {
                             <div className="vin-mob-head-name">{item.name}</div>
                             <div className="vin-mob-head-sub">
                               <span>
-                                {item.room?.toLowerCase().startsWith('room')
+                                {item.room === 'Multiple rooms'
+                                  ? item.room
+                                  : item.room === 'Assigned room'
+                                  ? item.room
+                                  : item.room?.toLowerCase().startsWith('room')
                                   ? item.room
                                   : `Room ${item.room}`}
                               </span>
@@ -1093,7 +1147,7 @@ export default function MobileMonitor() {
                       }))}
                     >
                       <option value="">
-                        Use household room ({activeFamily.room || 'Unassigned'})
+                        Use household room ({activeFamily.householdRoom || 'Unassigned'})
                       </option>
                       {selectedRoomId && !selectedRoomIsListed && (
                         <option value={selectedRoomId}>Previously recorded room</option>

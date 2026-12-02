@@ -39,6 +39,7 @@ import {
   transferHouseholdRoom,
   fetchHouseholdDetails,
   isHouseholdNeedsRoom,
+  getHouseholdRoomSummary,
   HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT,
 } from '../../lib/householdService.js';
 import { fetchBarangayEvacuationAssignments } from '../../lib/barangayEvacuationAssignments.js';
@@ -176,11 +177,23 @@ function getMemberCategoryText(categories) {
     .join(', ');
 }
 
+function getHouseholdRoomLabel(household, centers) {
+  const summary = getHouseholdRoomSummary(household);
+  if (summary.isMultiple) return summary.roomName;
+  const room = summary.rooms[0];
+  const roomName = room?.roomName ||
+    (room?.roomId && getCenterRoomName(centers, household?.centerId, room.roomId));
+  if (roomName) return roomName;
+  if (room?.roomId && room.roomId !== household?.roomId) return 'Assigned room';
+  return household?.room || 'Unassigned';
+}
+
 /* ──────────────────────────────────────────────
    Household Details & QR Panel
    ────────────────────────────────────────────── */
 function StubIssuancePanel({ household, households, centers, onClose }) {
   const members = Array.isArray(household?.members) ? household.members : [];
+  const householdCategories = getMemberCategoryText(household?.vulnerabilities);
   const duplicates = members
     .map((m) => {
       const name = getMobileMemberName(m);
@@ -236,7 +249,7 @@ function StubIssuancePanel({ household, households, centers, onClose }) {
             })()}
           </div>
           <div className="vin-hh-stub-meta">
-            <div><span className="vin-mob-field-label">ROOM</span><div>{household.room || 'Unassigned'}</div></div>
+            <div><span className="vin-mob-field-label">ROOM</span><div>{getHouseholdRoomLabel(household, centers)}</div></div>
             <div><span className="vin-mob-field-label">MEMBERS</span><div>{household.familyCount}</div></div>
             <div><span className="vin-mob-field-label">BARANGAY</span><div>{household.barangay || 'Unassigned'}</div></div>
             <div><span className="vin-mob-field-label">PUROK / SITIO</span><div>{household.purok || 'Unassigned'}</div></div>
@@ -249,11 +262,9 @@ function StubIssuancePanel({ household, households, centers, onClose }) {
                 {household.centerId ? household.center : (household.assignedCommunityCenter || household.center)}
               </div>
             </div>
-            <div><span className="vin-mob-field-label">CATEGORY</span><div>
-              {Array.isArray(household.vulnerabilities) && household.vulnerabilities.length > 0
-                ? household.vulnerabilities.join(', ')
-                : 'None'}
-            </div></div>
+            {householdCategories && (
+              <div><span className="vin-mob-field-label">CATEGORY</span><div>{householdCategories}</div></div>
+            )}
           </div>
         </div>
 
@@ -267,11 +278,14 @@ function StubIssuancePanel({ household, households, centers, onClose }) {
           ) : (
             members.map((m, i) => {
               const memberName = getMobileMemberName(m);
-              const memberRoom = m?.roomName ||
+              const resolvedMemberRoom = m?.roomName ||
+                m?.room_name ||
                 m?.room?.room_name ||
-                (m?.roomId && getCenterRoomName(centers, household?.centerId, m.roomId)) ||
-                m?.room ||
-                household?.room;
+                (typeof m?.room === 'string' ? m.room : null) ||
+                (m?.roomId && getCenterRoomName(centers, household?.centerId, m.roomId));
+              const hasSeparateMemberRoom = m?.roomId && m.roomId !== household?.roomId;
+              const memberRoom = resolvedMemberRoom ||
+                (hasSeparateMemberRoom ? 'Assigned room' : household?.room || 'Unassigned');
               const categories = getMemberCategoryText(m.vulnerabilities);
               return (
               <div key={i} className="vin-hh-member-row">
@@ -445,6 +459,7 @@ function HHFilterSheet({ filterStatus, filterPurok, purokOptions = [], onApply, 
 function formatRoomLabel(roomName) {
   const clean = String(roomName || '').trim();
   if (!clean || clean.toLowerCase() === 'unassigned') return 'Unassigned';
+  if (/^(multiple rooms|assigned room)$/i.test(clean)) return clean;
   return /^room\b/i.test(clean) ? clean : `Room ${clean}`;
 }
 
@@ -1234,15 +1249,6 @@ export default function MobileHouseholds() {
   const currentCenter = centers.find((center) => center.id === queryCenterId) || assignedCenterObj || null;
 
   useEffect(() => {
-    const handleMemberRoomsChanged = (event) => {
-      if (!event.detail?.householdId) return;
-      refreshHouseholds();
-    };
-    window.addEventListener(HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT, handleMemberRoomsChanged);
-    return () => window.removeEventListener(HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT, handleMemberRoomsChanged);
-  }, [refreshHouseholds]);
-
-  useEffect(() => {
     const channel = supabase
       .channel('mobile-household-assignment-sync')
       .on(
@@ -1391,18 +1397,33 @@ export default function MobileHouseholds() {
   });
   const masterlistLoading = listLoading || assignmentsLoading;
 
+  useEffect(() => {
+    const handleMemberRoomsChanged = (event) => {
+      if (!event.detail?.householdId) return;
+      refreshHouseholds();
+      refreshMasterlist();
+    };
+    window.addEventListener(HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT, handleMemberRoomsChanged);
+    return () => window.removeEventListener(HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT, handleMemberRoomsChanged);
+  }, [refreshHouseholds, refreshMasterlist]);
+
   const displayedSelectedHousehold = useMemo(() => {
-    if (!selectedHouseholdDetails || !queryCenterId) return selectedHouseholdDetails;
+    if (!selectedHouseholdDetails) return selectedHouseholdDetails;
+    const householdWithRoomSummary = {
+      ...selectedHouseholdDetails,
+      room: getHouseholdRoomLabel(selectedHouseholdDetails, centers),
+    };
+    if (!queryCenterId) return householdWithRoomSummary;
     const assignedToSelectedCenter = centerAssignments.some((assignment) =>
-      assignmentMatchesHousehold(assignment, selectedHouseholdDetails)
+      assignmentMatchesHousehold(assignment, householdWithRoomSummary)
     );
-    if (!assignedToSelectedCenter) return selectedHouseholdDetails;
+    if (!assignedToSelectedCenter) return householdWithRoomSummary;
 
     return {
-      ...selectedHouseholdDetails,
+      ...householdWithRoomSummary,
       assignedCommunityCenter: assignedCenterObj?.displayName || assignedCenterObj?.name || assignedCenter,
     };
-  }, [selectedHouseholdDetails, queryCenterId, centerAssignments, assignedCenterObj, assignedCenter]);
+  }, [selectedHouseholdDetails, queryCenterId, centerAssignments, assignedCenterObj, assignedCenter, centers]);
   const displayedAssigningHousehold = assigningHousehold;
 
   const centerRooms = useMemo(() => {
@@ -2238,6 +2259,7 @@ export default function MobileHouseholds() {
                     : assignedToSelectedCenter
                       ? (assignedCenterObj?.displayName || assignedCenterObj?.name || assignedCenter || item.center)
                       : item.center;
+                  const itemRoom = getHouseholdRoomLabel(item, centers);
                   const needsRoom = isHouseholdNeedsRoom(item);
 
                   return (
@@ -2254,8 +2276,8 @@ export default function MobileHouseholds() {
                         <div className="vin-mob-head-details">
                           <div className="vin-mob-head-name">{item.name}</div>
                           <div className="vin-mob-head-sub">
-                            {item.room && item.room !== 'Unassigned' ? (
-                              <span>{item.room.startsWith('Room') ? item.room : `Room ${item.room}`}</span>
+                            {itemRoom && itemRoom !== 'Unassigned' ? (
+                              <span>{formatRoomLabel(itemRoom)}</span>
                             ) : (
                               <span className="vin-mob-unassigned-tag">
                                 {needsRoom ? 'Needs Room' : 'No Room'}
