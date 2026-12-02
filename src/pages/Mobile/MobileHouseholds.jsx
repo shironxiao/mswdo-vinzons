@@ -1501,7 +1501,7 @@ export default function MobileHouseholds() {
       return [center.id, rooms];
     }));
   }, [centers, placements, households]);
-  const [toastMsg, setToastMsg] = useState('');
+  const [feedbackDialog, setFeedbackDialog] = useState(null); // null | { type: 'success' | 'error', title: string, message: string }
   const [modalMode, setModalMode] = useState(null);
   const [showLeaveRegisterConfirm, setShowLeaveRegisterConfirm] = useState(false);
   const registerHistoryPushedRef = useRef(false);
@@ -1976,8 +1976,11 @@ export default function MobileHouseholds() {
           setDraftStorageError(true);
         }
         setDraftRestored(false);
-        setToastMsg(`✓ Registered ${activeForm.head} with QR code ${generatedCode}!`);
-        setTimeout(() => setToastMsg(''), 4000);
+        setFeedbackDialog({
+          type: 'success',
+          title: 'Household Registered!',
+          message: `Registered ${activeForm.head} with QR code ${generatedCode}!`,
+        });
         await Promise.all([refreshHouseholds(), refreshMasterlist?.()]);
         setCurrentPage(1);
       } catch (err) {
@@ -1987,7 +1990,11 @@ export default function MobileHouseholds() {
         setModalMode('register');
         setDraftRestored(true);
         setRegistrationSaveError('Could not save the household. Your draft has been kept; check your connection and try again.');
-        setToastMsg('Could not save the household. Your registration draft has been kept; please try again.');
+        setFeedbackDialog({
+          type: 'error',
+          title: 'Could Not Save',
+          message: 'Could not save the household. Your registration draft has been kept; please try again.',
+        });
       } finally {
         setIsSaving(false);
       }
@@ -2023,8 +2030,11 @@ export default function MobileHouseholds() {
             : h
         )
       );
-      setToastMsg(`✓ Saved changes for ${activeForm.head}!`);
-      setTimeout(() => setToastMsg(''), 3000);
+      setFeedbackDialog({
+        type: 'success',
+        title: 'Changes Saved!',
+        message: `Saved changes for ${activeForm.head}!`,
+      });
       setModalMode(null);
 
       // Async update to Supabase
@@ -2146,11 +2156,57 @@ export default function MobileHouseholds() {
   /* ── RENDER ── */
   return (
     <div className="vin-mob-page" onClick={() => openFilter && setOpenFilter(null)}>
-      {/* Floating Toast notification */}
-      {toastMsg && (
-        <div className="vin-room-toast">
-          <CheckCircle2 size={16} />
-          <span>{toastMsg}</span>
+      {/* Pop-up Feedback Dialog */}
+      {feedbackDialog && (
+        <div
+          className="vin-mob-sheet-overlay"
+          style={{ zIndex: 1200, alignItems: 'center', padding: 16 }}
+          onClick={() => setFeedbackDialog(null)}
+        >
+          <div
+            className="vin-mob-sheet-content"
+            role="alertdialog"
+            aria-modal="true"
+            style={{ maxWidth: 380, borderRadius: 20, textAlign: 'center', padding: '24px 20px' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{
+              width: 56,
+              height: 56,
+              borderRadius: '50%',
+              background: feedbackDialog.type === 'error' ? '#fee2e2' : '#dcfce7',
+              color: feedbackDialog.type === 'error' ? '#dc2626' : '#16a34a',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              margin: '0 auto 14px',
+            }}>
+              {feedbackDialog.type === 'error' ? <AlertTriangle size={28} /> : <CheckCircle2 size={30} />}
+            </div>
+            <h3 style={{ margin: '0 0 8px', fontSize: '1.1rem', fontWeight: 800, color: '#0f172a' }}>
+              {feedbackDialog.title}
+            </h3>
+            <p style={{ margin: '0 0 18px', fontSize: '.88rem', color: '#475569', lineHeight: 1.5 }}>
+              {feedbackDialog.message}
+            </p>
+            <button
+              type="button"
+              onClick={() => setFeedbackDialog(null)}
+              style={{
+                width: '100%',
+                padding: '12px',
+                borderRadius: 12,
+                border: 'none',
+                backgroundColor: feedbackDialog.type === 'error' ? '#dc2626' : '#6d28d9',
+                color: '#ffffff',
+                fontWeight: 700,
+                fontSize: '.9rem',
+                cursor: 'pointer',
+              }}
+            >
+              OK
+            </button>
+          </div>
         </div>
       )}
 

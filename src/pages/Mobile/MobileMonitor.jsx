@@ -132,7 +132,7 @@ export default function MobileMonitor() {
   const [memberRoomPickerTarget, setMemberRoomPickerTarget] = useState(null);
   const [confirmDecampOpen, setConfirmDecampOpen] = useState(false);
   const [confirmReliefDepartOpen, setConfirmReliefDepartOpen] = useState(false);
-  const [returnedHomeDoneMsg, setReturnedHomeDoneMsg] = useState('');
+  const [returnedHomeDoneMsg, setReturnedHomeDoneMsg] = useState(null); // null | { type: 'success' | 'error', title: string, message: string }
   const [isDecamping, setIsDecamping] = useState(false);
   const [historyFamily, setHistoryFamily] = useState(null);
   const [historyTab, setHistoryTab] = useState('attendance'); // 'attendance' | 'relief'
@@ -2104,10 +2104,12 @@ export default function MobileMonitor() {
         <div
           className="vin-mob-sheet-overlay"
           style={{ zIndex: 1200, alignItems: 'center', padding: 16 }}
-          onClick={() => setReturnedHomeDoneMsg('')}
+          onClick={() => setReturnedHomeDoneMsg(null)}
         >
           <div
             className="vin-mob-sheet-content"
+            role="alertdialog"
+            aria-modal="true"
             style={{ maxWidth: 380, borderRadius: 20, textAlign: 'center', padding: '24px 20px' }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -2115,30 +2117,30 @@ export default function MobileMonitor() {
               width: 56,
               height: 56,
               borderRadius: '50%',
-              background: '#dcfce7',
-              color: '#16a34a',
+              background: returnedHomeDoneMsg.type === 'error' ? '#fee2e2' : '#dcfce7',
+              color: returnedHomeDoneMsg.type === 'error' ? '#dc2626' : '#16a34a',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               margin: '0 auto 14px',
             }}>
-              <CheckCircle2 size={30} />
+              {returnedHomeDoneMsg.type === 'error' ? <AlertTriangle size={28} /> : <CheckCircle2 size={30} />}
             </div>
             <h3 style={{ margin: '0 0 8px', fontSize: '1.1rem', fontWeight: 800, color: '#0f172a' }}>
-              All Done!
+              {returnedHomeDoneMsg.title || 'All Done!'}
             </h3>
             <p style={{ margin: '0 0 18px', fontSize: '.88rem', color: '#475569', lineHeight: 1.5 }}>
-              {returnedHomeDoneMsg}
+              {returnedHomeDoneMsg.message || returnedHomeDoneMsg}
             </p>
             <button
               type="button"
-              onClick={() => setReturnedHomeDoneMsg('')}
+              onClick={() => setReturnedHomeDoneMsg(null)}
               style={{
                 width: '100%',
                 padding: '12px',
                 borderRadius: 12,
                 border: 'none',
-                backgroundColor: '#6d28d9',
+                backgroundColor: returnedHomeDoneMsg.type === 'error' ? '#dc2626' : '#6d28d9',
                 color: '#ffffff',
                 fontWeight: 700,
                 fontSize: '.9rem',
@@ -2198,7 +2200,11 @@ export default function MobileMonitor() {
                   if (!hh?.id) {
                     setConfirmReliefDepartOpen(false);
                     setReliefScanModal(null);
-                    setReturnedHomeDoneMsg(`${hh.name || 'Household'} has been marked as Returned Home (not Active) and their room has been freed.`);
+                    setReturnedHomeDoneMsg({
+                      type: 'success',
+                      title: 'All Done!',
+                      message: `${hh.name || 'Household'} has been marked as Returned Home (not Active) and their room has been freed.`,
+                    });
                     return;
                   }
                   setIsDecamping(true);
@@ -2211,7 +2217,11 @@ export default function MobileMonitor() {
                     });
                     setConfirmReliefDepartOpen(false);
                     setReliefScanModal(null);
-                    setReturnedHomeDoneMsg(`${hh.name || 'Household'} has been marked as Returned Home (not Active) and their room has been freed.`);
+                    setReturnedHomeDoneMsg({
+                      type: 'success',
+                      title: 'All Done!',
+                      message: `${hh.name || 'Household'} has been marked as Returned Home (not Active) and their room has been freed.`,
+                    });
                   } catch (err) {
                     console.warn('Could not depart/decamp household:', err);
                   } finally {
@@ -2297,7 +2307,11 @@ export default function MobileMonitor() {
                     setAttendance((prev) => ({ ...prev, ...decampedMap }));
                     setActiveFamily((prev) => (prev ? { ...prev, evacueeStatus: 'Decamped' } : prev));
                     setConfirmDecampOpen(false);
-                    setReturnedHomeDoneMsg(`${activeFamily.name || 'Household'} has been marked as Returned Home (not Active) and their room has been freed.`);
+                    setReturnedHomeDoneMsg({
+                      type: 'success',
+                      title: 'All Done!',
+                      message: `${activeFamily.name || 'Household'} has been marked as Returned Home (not Active) and their room has been freed.`,
+                    });
                   } catch (err) {
                     console.warn('Could not decamp household:', err);
                   } finally {
