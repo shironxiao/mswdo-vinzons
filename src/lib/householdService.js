@@ -4,6 +4,7 @@ import { db, isOnline, queuePendingMutation } from './offlineDb.js';
 
 
 const HOUSEHOLDS_CHANGED_EVENT = 'vinzons-households-changed';
+export const HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT = 'vinzons-household-member-rooms-changed';
 const ADMIN_DATA_CACHE_TTL_MS = 30_000;
 const householdRowsCache = new Map();
 const roomPlacementsCache = new Map();
@@ -15,10 +16,18 @@ function isAssignedToRoom(centerId, roomId) {
   return Boolean(centerId && roomId);
 }
 
-function notifyHouseholdChanges() {
+function isNetworkFailure(error) {
+  const message = String(error?.message || '').toLowerCase();
+  return !isOnline() ||
+    error?.status === 0 ||
+    error?.name === 'TypeError' ||
+    /failed to fetch|network|timeout|connection lost/.test(message);
+}
+
+function notifyHouseholdChanges({ refreshCurrentTab = true } = {}) {
   householdRowsCache.clear();
   roomPlacementsCache.clear();
-  if (typeof window !== 'undefined') {
+  if (refreshCurrentTab && typeof window !== 'undefined') {
     window.dispatchEvent(new Event(HOUSEHOLDS_CHANGED_EVENT));
   }
   try {
@@ -26,6 +35,233 @@ function notifyHouseholdChanges() {
   } catch (error) {
     console.warn('Could not notify other tabs that households changed:', error);
   }
+}
+
+function notifyHouseholdMemberRoomsChanged(householdId) {
+  notifyHouseholdChanges({ refreshCurrentTab: false });
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT, {
+      detail: { householdId },
+    }));
+  }
+}
+
+function getMemberName(member) {
+  return String(member?.name || member?.full_name || '').trim();
+}
+
+function getMemberNameKey(member) {
+  return getMemberName(member).toLowerCase();
+}
+
+function householdHasHeadMember(household, members) {
+  const headName = String(household?.name || household?.headName || household?.head_name || '').trim().toLowerCase();
+  return members.some((member) =>
+    member?.isHead ||
+    member?.is_household_head ||
+    String(member?.relationship || '').trim().toLowerCase() === 'head' ||
+    String(member?.relationship_to_head || '').trim().toLowerCase() === 'head' ||
+    (headName && getMemberName(member).toLowerCase() === headName)
+  );
+}
+
+function mapMembersToRoom(members, roomId, roomName) {
+  return Array.isArray(members)
+    ? members.map((member) => ({ ...member, roomId: roomId || null, roomName: roomId ? roomName || null : null }))
+    : members;
+}
+
+function updateCachedHouseholdMembers(household, assignments) {
+  if (!household || !Array.isArray(household.members)) return household;
+  const assignmentById = new Map(assignments.map((item) => [String(item.memberId), item]));
+  return {
+    ...household,
+    members: household.members.map((member) => {
+      const assignment = assignmentById.get(String(member.id));
+      return assignment
+        ? { ...member, roomId: assignment.roomId || null, roomName: assignment.roomName || null }
+        : member;
+    }),
+  };
+}
+
+async function updateCachedMemberRooms(householdId, assignments) {
+  const cachedHousehold = await db.households.get(householdId);
+  if (cachedHousehold) {
+    await db.households.put(updateCachedHouseholdMembers(cachedHousehold, assignments));
+  }
+
+  const detailEntry = await db.household_details.get(householdId);
+  if (detailEntry?.data) {
+    await db.household_details.put({
+      ...detailEntry,
+      data: updateCachedHouseholdMembers(detailEntry.data, assignments),
+      updatedAt: Date.now(),
+    });
+  }
+}
+
+async function updateCachedAllMemberRooms(householdId, roomId, roomName) {
+  const updateHousehold = (household) => ({
+    ...household,
+    members: mapMembersToRoom(household.members, roomId, roomName),
+  });
+  const cachedHousehold = await db.households.get(householdId);
+  if (cachedHousehold) await db.households.put(updateHousehold(cachedHousehold));
+
+  const detailEntry = await db.household_details.get(householdId);
+  if (detailEntry?.data) {
+    await db.household_details.put({
+      ...detailEntry,
+      data: updateHousehold(detailEntry.data),
+      updatedAt: Date.now(),
+    });
+  }
+}
+
+async function writeMemberRoomAssignments(householdId, assignments) {
+  const groupedAssignments = new Map();
+  assignments.forEach((assignment) => {
+    const key = assignment.roomId || '';
+    const group = groupedAssignments.get(key) || { roomId: assignment.roomId || null, memberIds: [] };
+    group.memberIds.push(assignment.memberId);
+    groupedAssignments.set(key, group);
+  });
+
+  for (const { roomId, memberIds } of groupedAssignments.values()) {
+    const { data, error } = await supabase
+      .from('household_members')
+      .update({ room_id: roomId })
+      .eq('household_id', householdId)
+      .in('id', memberIds)
+      .select('id');
+    if (error) {
+      throw new Error(`Member room assignment update failed: ${error.message || 'Database update was denied.'}`);
+    }
+    if ((data || []).length !== memberIds.length) {
+      throw new Error('One or more household members could not be updated. Refresh the household and try again.');
+    }
+  }
+}
+
+function normalizeMemberRoomAssignments(assignments) {
+  if (!Array.isArray(assignments) || assignments.length === 0) {
+    throw new Error('No household member room assignments were provided.');
+  }
+  if (assignments.some((item) => !item?.memberId)) {
+    throw new Error('A household member is missing an ID. Apply the live member-room migration and refresh the household before saving.');
+  }
+  const uniqueIds = new Set(assignments.map((item) => String(item.memberId)));
+  if (uniqueIds.size !== assignments.length) {
+    throw new Error('Duplicate household member IDs were found. Refresh the household and try again.');
+  }
+  return assignments.map((item) => ({
+    memberId: item.memberId,
+    roomId: item.roomId || null,
+    roomName: item.roomId ? item.roomName || null : null,
+  }));
+}
+
+function getHouseholdMemberSources(formData) {
+  const headName = String(formData.head || '').trim();
+  const members = (Array.isArray(formData.members) ? formData.members : [])
+    .filter((member) => member && getMemberName(member));
+  const headSource = members.find((member) =>
+    member.isHead ||
+    String(member.relationship || member.relationship_to_head || '').trim().toLowerCase() === 'head' ||
+    getMemberNameKey(member) === headName.toLowerCase()
+  ) || {
+    name: headName,
+    age: formData.age,
+    ageValue: formData.age,
+    ageUnit: 'Years',
+    sex: formData.sex,
+    relationship: 'HEAD',
+    occupation: formData.headOccupation,
+    vulnerabilities: formData.vulnerabilities,
+    isHead: true,
+  };
+  const otherMembers = members.filter((member) =>
+    member !== headSource &&
+    !member.isHead &&
+    String(member.relationship || member.relationship_to_head || '').trim().toLowerCase() !== 'head' &&
+    getMemberNameKey(member) !== headName.toLowerCase()
+  );
+  return { headSource: { ...headSource, name: headName || getMemberName(headSource), isHead: true }, otherMembers };
+}
+
+function householdMemberRow(householdId, member, { isHead = false, roomId } = {}) {
+  const ageValue = Number(member.ageValue ?? member.age) || 0;
+  const ageUnit = member.ageUnit || 'Years';
+  return {
+    household_id: householdId,
+    full_name: getMemberName(member),
+    age: ['month', 'day'].some((unit) => String(ageUnit).toLowerCase().startsWith(unit))
+      ? 0
+      : ageValue,
+    age_value: ageValue,
+    age_unit: ageUnit,
+    sex: member.sex || (isHead ? 'Male' : 'Female'),
+    relationship_to_head: isHead ? 'HEAD' : member.relationship || 'MEMBER',
+    occupation: member.occupation || null,
+    is_household_head: isHead,
+    room_id: roomId === undefined ? member.roomId || null : roomId,
+    vulnerabilities: Array.isArray(member.vulnerabilities) ? member.vulnerabilities : [],
+  };
+}
+
+export function getHouseholdRoomMembers(
+  household,
+  roomId,
+  roomName = null,
+  fallbackRoomId = household?.roomId || null,
+  fallbackRoomName = household?.room || null
+) {
+  if (!household) return [];
+  const members = (Array.isArray(household.members) ? household.members : [])
+    .map((member) => typeof member === 'string' ? { name: member } : ({
+      ...member,
+      roomId: member.roomId || member.room_id || member.room?.id || null,
+      roomName: member.roomName || member.room?.room_name || null,
+      relationship: member.relationship || member.relationship_to_head,
+      isHead: member.isHead || member.is_household_head,
+    }))
+    .filter((member) => getMemberName(member));
+  const hasHead = householdHasHeadMember(household, members);
+  if (!hasHead) {
+    members.unshift({
+      id: `${household.id || household.householdId || 'household'}-head`,
+      name: household.name || household.headName || household.head_name || '',
+      relationship: 'HEAD',
+      isHead: true,
+    });
+  }
+
+  const normalizeRoomName = (value) => String(value || '').trim().toLowerCase();
+  return members.filter((member) => {
+    const memberRoomId = member.roomId || fallbackRoomId;
+    const memberRoomName = member.roomId ? member.roomName : fallbackRoomName;
+    return Boolean(
+      (roomId && memberRoomId === roomId) ||
+      (roomName && normalizeRoomName(memberRoomName) === normalizeRoomName(roomName))
+    );
+  });
+}
+
+export function getHouseholdRoomOccupancy(
+  household,
+  roomId,
+  roomName = null,
+  fallbackRoomId = household?.roomId || null,
+  fallbackRoomName = household?.room || null
+) {
+  return getHouseholdRoomMembers(
+    household,
+    roomId,
+    roomName,
+    fallbackRoomId,
+    fallbackRoomName
+  ).length;
 }
 
 function getHouseholdStubCode(stubCode, householdCode, householdId) {
@@ -48,6 +284,8 @@ function normalizeHouseholdMember(member) {
     relationship: member.relationship_to_head || 'MEMBER',
     occupation: member.occupation || '',
     isHead: Boolean(member.is_household_head),
+    roomId: member.room_id || member.room?.id || null,
+    roomName: member.room?.room_name || null,
     vulnerabilities: Array.isArray(member.vulnerabilities) ? member.vulnerabilities : [],
     monthlyIncome: memberProfile?.monthly_income ?? '',
     hasWorkedDole: memberProfile?.has_worked_dole ?? null,
@@ -164,7 +402,7 @@ export const HOUSEHOLD_DETAIL_SELECT = `
   center:evacuation_centers!households_center_id_fkey ( id, name, location ),
   room:rooms ( id, room_name ),
   profile:household_profiles ( monthly_income, has_worked_dole, dole_employment_year, has_received_government_assistance, gov_assistance_availed, government_assistance_year, has_received_relief_assistance, other_income_source, flood_depth_level, characteristics_remarks ),
-  members:household_members ( id, full_name, age, age_value, age_unit, sex, relationship_to_head, occupation, is_household_head, vulnerabilities, profile:household_member_profiles ( monthly_income, has_worked_dole, dole_employment_year, has_received_government_assistance, gov_assistance_availed, government_assistance_year, has_received_relief_assistance, other_income_source, flood_depth_level, characteristics_remarks ) )
+  members:household_members ( id, full_name, age, age_value, age_unit, sex, relationship_to_head, occupation, is_household_head, room_id, room:rooms ( id, room_name ), vulnerabilities, profile:household_member_profiles ( monthly_income, has_worked_dole, dole_employment_year, has_received_government_assistance, gov_assistance_availed, government_assistance_year, has_received_relief_assistance, other_income_source, flood_depth_level, characteristics_remarks ) )
 `;
 
 export const HOUSEHOLD_SUMMARY_SELECT = `
@@ -186,7 +424,7 @@ export const HOUSEHOLD_SUMMARY_SELECT = `
   created_at,
   center:evacuation_centers!households_center_id_fkey ( id, name, location ),
   room:rooms ( id, room_name ),
-  members:household_members ( id, full_name, age, sex, relationship_to_head, is_household_head, vulnerabilities )
+  members:household_members ( id, full_name, age, sex, relationship_to_head, is_household_head, room_id, room:rooms ( id, room_name ), vulnerabilities )
 `;
 
 export const HOUSEHOLD_JOIN_SELECT = HOUSEHOLD_SUMMARY_SELECT;
@@ -251,6 +489,8 @@ export async function fetchHouseholdMembers(id) {
       relationship_to_head,
       occupation,
       is_household_head,
+      room_id,
+      room:rooms ( id, room_name ),
       vulnerabilities,
       profile:household_member_profiles (
         monthly_income,
@@ -269,6 +509,66 @@ export async function fetchHouseholdMembers(id) {
 
   if (error) throw error;
   return (data || []).map(normalizeHouseholdMember);
+}
+
+export async function updateHouseholdMemberRoomAssignments(householdId, assignments) {
+  if (!householdId) throw new Error('Household ID is required to save member room assignments.');
+  const normalizedAssignments = normalizeMemberRoomAssignments(assignments);
+
+  if (!isOnline()) {
+    await updateCachedMemberRooms(householdId, normalizedAssignments);
+    await queuePendingMutation('UPDATE_MEMBER_ROOMS', 'household_members', {
+      householdId,
+      assignments: normalizedAssignments,
+    });
+    notifyHouseholdMemberRoomsChanged(householdId);
+    return { success: true, isOffline: true };
+  }
+
+  try {
+    await writeMemberRoomAssignments(householdId, normalizedAssignments);
+  } catch (error) {
+    if (!isNetworkFailure(error)) throw error;
+
+    await updateCachedMemberRooms(householdId, normalizedAssignments);
+    await queuePendingMutation('UPDATE_MEMBER_ROOMS', 'household_members', {
+      householdId,
+      assignments: normalizedAssignments,
+    });
+    notifyHouseholdMemberRoomsChanged(householdId);
+    return { success: true, isOffline: true };
+  }
+  await updateCachedMemberRooms(householdId, normalizedAssignments);
+  notifyHouseholdMemberRoomsChanged(householdId);
+  return { success: true };
+}
+
+export async function syncHouseholdMemberRoomAssignments(householdId, assignments) {
+  if (!householdId) throw new Error('Household ID is required to sync member room assignments.');
+  const normalizedAssignments = normalizeMemberRoomAssignments(assignments);
+  await writeMemberRoomAssignments(householdId, normalizedAssignments);
+  await updateCachedMemberRooms(householdId, normalizedAssignments);
+  notifyHouseholdMemberRoomsChanged(householdId);
+}
+
+export async function setAllHouseholdMemberRoomAssignments(
+  householdId,
+  roomId,
+  roomName = null,
+  { notify = true } = {}
+) {
+  if (!householdId) throw new Error('Household ID is required to update member room assignments.');
+  const { data, error } = await supabase
+    .from('household_members')
+    .update({ room_id: roomId || null })
+    .eq('household_id', householdId)
+    .select('id');
+  if (error) throw error;
+  if (!data?.length) {
+    throw new Error('No household member records were found. Apply the live member-room migration and refresh the household.');
+  }
+  await updateCachedAllMemberRooms(householdId, roomId || null, roomName);
+  if (notify) notifyHouseholdChanges();
 }
 
 export const VINZONS_BARANGAYS = [
@@ -1504,40 +1804,22 @@ export async function createHousehold(formData, centersList = [], eventId = null
     );
     if (profileError) throw profileError;
 
-    // 4. Insert members if any
-    if (Array.isArray(formData.members) && formData.members.length > 0) {
-      const membersWithNames = formData.members
-        .filter((m) => m && m.name && m.name.trim())
-      const memberRows = membersWithNames.map((m) => ({
-          household_id: insertedH.id,
-          full_name: m.name.trim(),
-          age: ['month', 'day'].some((unit) => String(m.ageUnit || 'Years').toLowerCase().startsWith(unit))
-            ? 0
-            : Number(m.ageValue ?? m.age) || 0,
-          age_value: Number(m.ageValue ?? m.age) || 0,
-          age_unit: m.ageUnit || 'Years',
-          sex: m.sex || 'Female',
-          relationship_to_head: m.relationship || 'MEMBER',
-          occupation: m.occupation || null,
-          is_household_head: false,
-          vulnerabilities: Array.isArray(m.vulnerabilities) ? m.vulnerabilities : [],
-        }));
+    const { otherMembers } = getHouseholdMemberSources(formData);
+    if (otherMembers.length > 0) {
+      const { data: insertedMembers, error: membersError } = await supabase
+        .from('household_members')
+        .insert(otherMembers.map((member) => householdMemberRow(insertedH.id, member)))
+        .select('id');
+      if (membersError) throw membersError;
 
-      if (memberRows.length > 0) {
-        const { data: insertedMembers, error: mError } = await supabase
-          .from('household_members')
-          .insert(memberRows)
-          .select('id');
-        if (mError) throw mError;
-        const memberProfiles = (insertedMembers || []).map((member, index) =>
-          householdMemberProfilePayload(member.id, membersWithNames[index])
-        );
-        if (memberProfiles.length > 0) {
-          const { error: memberProfileError } = await supabase
-            .from('household_member_profiles')
-            .upsert(memberProfiles, { onConflict: 'household_member_id' });
-          if (memberProfileError) throw memberProfileError;
-        }
+      const memberProfiles = (insertedMembers || []).map((member, index) =>
+        householdMemberProfilePayload(member.id, otherMembers[index])
+      );
+      if (memberProfiles.length > 0) {
+        const { error: memberProfileError } = await supabase
+          .from('household_member_profiles')
+          .upsert(memberProfiles, { onConflict: 'household_member_id' });
+        if (memberProfileError) throw memberProfileError;
       }
     }
 
@@ -1798,6 +2080,19 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
       payload.evacuee_status = isAssignedToRoom(centerId, roomId) ? 'Active' : 'Not Active';
     }
 
+    let memberPlacementChanged = false;
+    if (!preservePlacement) {
+      const { data: previousPlacement, error: previousPlacementError } = await supabase
+        .from('households')
+        .select('center_id, room_id')
+        .eq('id', id)
+        .single();
+      if (previousPlacementError) throw previousPlacementError;
+      memberPlacementChanged =
+        previousPlacement.center_id !== (centerId || null) ||
+        previousPlacement.room_id !== roomId;
+    }
+
     const { error: hError } = await supabase.from('households').update(payload).eq('id', id);
     if (hError) throw hError;
 
@@ -1823,43 +2118,60 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
 
     // Replace members
     if (Array.isArray(formData.members)) {
+      const { data: previousMembers, error: previousMembersError } = await supabase
+        .from('household_members')
+        .select('full_name, room_id, is_household_head')
+        .eq('household_id', id);
+      if (previousMembersError) throw previousMembersError;
+      const previousRoomsByName = new Map();
+      (previousMembers || []).forEach((member) => {
+        const key = String(member.full_name || '').trim().toLowerCase();
+        if (!key) return;
+        const rows = previousRoomsByName.get(key) || [];
+        rows.push(member.room_id || null);
+        previousRoomsByName.set(key, rows);
+      });
+      const previousHead = (previousMembers || []).find((member) =>
+        member.is_household_head ||
+        String(member.full_name || '').trim().toLowerCase() === String(formData.head || '').trim().toLowerCase()
+      );
+      const { headSource, otherMembers } = getHouseholdMemberSources(formData);
+      const memberRoom = (member, isHead = false) => {
+        if (memberPlacementChanged) return roomId;
+        const key = getMemberNameKey(member);
+        if (isHead && previousHead) return previousHead.room_id || null;
+        const previousRoomIds = previousRoomsByName.get(key);
+        return member.roomId || previousRoomIds?.shift() || null;
+      };
+
       const { error: deleteMembersError } = await supabase
         .from('household_members')
         .delete()
         .eq('household_id', id);
       if (deleteMembersError) throw deleteMembersError;
-      const membersWithNames = formData.members
-        .filter((m) => m && m.name && m.name.trim())
-      const memberRows = membersWithNames.map((m) => ({
-          household_id: id,
-          full_name: m.name.trim(),
-          age: ['month', 'day'].some((unit) => String(m.ageUnit || 'Years').toLowerCase().startsWith(unit))
-            ? 0
-            : Number(m.ageValue ?? m.age) || 0,
-          age_value: Number(m.ageValue ?? m.age) || 0,
-          age_unit: m.ageUnit || 'Years',
-          sex: m.sex || 'Female',
-          relationship_to_head: m.relationship || 'MEMBER',
-          occupation: m.occupation || null,
-          is_household_head: Boolean(m.isHead),
-          vulnerabilities: Array.isArray(m.vulnerabilities) ? m.vulnerabilities : [],
-        }));
 
-      if (memberRows.length > 0) {
-        const { data: insertedMembers, error: membersError } = await supabase
-          .from('household_members')
-          .insert(memberRows)
-          .select('id');
-        if (membersError) throw membersError;
-        const memberProfiles = (insertedMembers || []).map((member, index) =>
-          householdMemberProfilePayload(member.id, membersWithNames[index])
-        );
-        if (memberProfiles.length > 0) {
-          const { error: memberProfileError } = await supabase
-            .from('household_member_profiles')
-            .upsert(memberProfiles, { onConflict: 'household_member_id' });
-          if (memberProfileError) throw memberProfileError;
-        }
+      const memberRows = [
+        householdMemberRow(id, headSource, {
+          isHead: true,
+          roomId: memberRoom(headSource, true),
+        }),
+        ...otherMembers.map((member) => householdMemberRow(id, member, {
+          roomId: memberRoom(member),
+        })),
+      ];
+      const { data: insertedMembers, error: membersError } = await supabase
+        .from('household_members')
+        .insert(memberRows)
+        .select('id');
+      if (membersError) throw membersError;
+      const memberProfiles = (insertedMembers || []).slice(1).map((member, index) =>
+        householdMemberProfilePayload(member.id, otherMembers[index])
+      );
+      if (memberProfiles.length > 0) {
+        const { error: memberProfileError } = await supabase
+          .from('household_member_profiles')
+          .upsert(memberProfiles, { onConflict: 'household_member_id' });
+        if (memberProfileError) throw memberProfileError;
       }
     }
     notifyHouseholdChanges();
@@ -2266,9 +2578,13 @@ export async function transferHouseholdRoom({
   let resolvedCenterName = centerName || '';
   let resolvedRoomName = isRoomlessTransfer ? 'Unassigned' : cleanRoomName;
   let localUpdated = false;
+  let localOriginalHousehold = null;
+  let localOriginalDetail = null;
   try {
     const existing = await db.households.get(householdId);
     const detailEntry = await db.household_details.get(householdId);
+    localOriginalHousehold = existing || null;
+    localOriginalDetail = detailEntry || null;
     const centerRecord = !centerName ? await db.centers.get(centerId) : null;
     resolvedCenterName = centerName || centerRecord?.displayName || centerRecord?.name || existing?.center || householdSnapshot?.center || 'Assigned Center';
     resolvedRoomName = isRoomlessTransfer
@@ -2296,6 +2612,7 @@ export async function transferHouseholdRoom({
       room: resolvedRoomName,
       evacueeStatus: nextEvacueeStatus,
       status: nextPlacementStatus,
+      members: mapMembersToRoom(baseRow.members, localResolvedRoomId, resolvedRoomName),
       updatedAt: now,
     };
 
@@ -2312,6 +2629,7 @@ export async function transferHouseholdRoom({
           room: resolvedRoomName,
           evacueeStatus: nextEvacueeStatus,
           status: nextPlacementStatus,
+          members: mapMembersToRoom(detailEntry.data.members, localResolvedRoomId, resolvedRoomName),
           updatedAt: now,
         },
         updatedAt: Date.now(),
@@ -2339,6 +2657,7 @@ export async function transferHouseholdRoom({
   // 3. Online flow with offline fallback
   try {
     if (isRoomlessTransfer) {
+      await setAllHouseholdMemberRoomAssignments(householdId, null, null, { notify: false });
       let clearPlacementQuery = supabase
         .from('room_placements')
         .update({
@@ -2396,6 +2715,8 @@ export async function transferHouseholdRoom({
 
     if (!resolvedRoomId) throw new Error('Target room is required.');
 
+    await setAllHouseholdMemberRoomAssignments(householdId, resolvedRoomId, resolvedRoomName, { notify: false });
+
     const placementPatch = {
       center_id: centerId,
       room_id: resolvedRoomId,
@@ -2448,6 +2769,22 @@ export async function transferHouseholdRoom({
     notifyHouseholdChanges();
     return { success: true, centerId, roomId: resolvedRoomId };
   } catch (cloudErr) {
+    if (!isNetworkFailure(cloudErr)) {
+      if (localUpdated) {
+        try {
+          if (localOriginalHousehold) {
+            await db.households.put(localOriginalHousehold);
+          } else {
+            await db.households.delete(householdId);
+          }
+          if (localOriginalDetail) await db.household_details.put(localOriginalDetail);
+          notifyHouseholdChanges();
+        } catch (rollbackError) {
+          console.warn('Could not roll back local household transfer after cloud failure:', rollbackError);
+        }
+      }
+      throw cloudErr;
+    }
     console.warn('Cloud transfer failed, queued offline mutation:', cloudErr);
     await queuePendingMutation('TRANSFER_ROOM', 'households', {
       householdId,

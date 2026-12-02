@@ -9,7 +9,7 @@ import './MobileSubpages.css';
 import './MobileCenters.css';
 import { createEvacuationCenter } from '../../lib/evacuationCenters';
 import { useMobileCenter } from '../../context/MobileCenterContext.jsx';
-import { useHouseholds } from '../../lib/householdService.js';
+import { getHouseholdRoomOccupancy, useHouseholds } from '../../lib/householdService.js';
 import { CenterSelectSheet, RoomSelectSheet } from '../../components/CenterSelectSheet';
 import { createRoom, updateRoomCapacity, deleteRoom } from '../../lib/roomService.js';
 import { supabase } from '../../lib/supabase.js';
@@ -706,10 +706,13 @@ export default function MobileCenters() {
       ...room,
       occupied: households
         .filter((household) => household.evacueeStatus === 'Active' && household.centerId === center.id)
-        .filter((household) =>
-          (room.dbId && household.roomId === room.dbId) || household.room === room.name
-        )
-        .reduce((sum, household) => sum + (household.familyCount || 1), 0),
+        .reduce((sum, household) => sum + getHouseholdRoomOccupancy(
+          household,
+          room.dbId || null,
+          room.name,
+          household.roomId,
+          household.room
+        ), 0),
     })),
   })), [dbCenters, households]);
   const [search, setSearch] = useState('');

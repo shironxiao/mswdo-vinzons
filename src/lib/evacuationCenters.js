@@ -117,6 +117,14 @@ export function normalizeCenters(rows = []) {
   );
 }
 
+export function getCenterRoomName(centersList = [], centerId, roomId) {
+  if (!roomId) return null;
+
+  const center = centersList.find((item) => item.id === centerId);
+  const room = center?.rooms?.find((item) => (item.dbId || item.id) === roomId);
+  return room?.name || room?.roomName || null;
+}
+
 /**
  * Fetch evacuation centers directly from Supabase with offline cache fallback
  */

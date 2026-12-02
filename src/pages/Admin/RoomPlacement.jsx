@@ -6,7 +6,14 @@ import {
   useEvacuationCenters,
   isCenterMatch,
 } from '../../lib/evacuationCenters.js';
-import { useEventRoomPlacements, useHouseholds, transferHouseholdRoom, isHouseholdNeedsRoom } from '../../lib/householdService.js';
+import {
+  getHouseholdRoomMembers,
+  getHouseholdRoomOccupancy,
+  useEventRoomPlacements,
+  useHouseholds,
+  transferHouseholdRoom,
+  isHouseholdNeedsRoom,
+} from '../../lib/householdService.js';
 import { useRooms } from '../../lib/roomService.js';
 import { AdminFilterModal, AdminFilterBar } from '../../components/AdminFilterModal.jsx';
 import { EventContext } from '../../context/eventContext.js';
@@ -147,20 +154,16 @@ export default function RoomPlacement() {
     const householdsMap = new Map(households.map((h) => [h.id, h]));
 
     return effectiveRooms.map((room) => {
-      const roomOccupants = activePlacementsInCenter
-        .filter(
-          (p) =>
-            p.room_id === room.roomId ||
-            p.room_id === room.id ||
-            p.room_name === room.name
-        )
-        .map((p) => householdsMap.get(p.household_id))
-        .filter(Boolean);
-
-      const occupied = roomOccupants.reduce(
-        (sum, h) => sum + (h.familyCount || 1),
-        0
-      );
+      const occupied = activePlacementsInCenter.reduce((sum, placement) => {
+        const household = householdsMap.get(placement.household_id);
+        return sum + getHouseholdRoomOccupancy(
+          household,
+          room.roomId || null,
+          room.name,
+          placement.room_id,
+          placement.room?.room_name || placement.room_name || household?.room
+        );
+      }, 0);
 
       return {
         ...room,
@@ -287,16 +290,29 @@ export default function RoomPlacement() {
   const allRooms = useMemo(() => {
     const eventPlacements = currentEventPlacements.filter((placement) => placement.status === 'Evacuated');
     const householdsById = new Map(households.map((household) => [household.id, household]));
-    const householdsForRoom = (roomId, centerId) => eventPlacements
-      .filter((placement) => placement.room_id === roomId && placement.center_id === centerId)
-      .map((placement) => householdsById.get(placement.household_id))
+    const householdsForRoom = (roomId, centerId, roomName) => eventPlacements
+      .filter((placement) => placement.center_id === centerId)
+      .map((placement) => {
+        const household = householdsById.get(placement.household_id);
+        if (!household) return null;
+        const roomMembers = getHouseholdRoomMembers(
+          household,
+          roomId,
+          roomName,
+          placement.room_id,
+          placement.room?.room_name || placement.room_name || household.room
+        );
+        return roomMembers.length > 0
+          ? { ...household, roomMemberCount: roomMembers.length, roomMembers }
+          : null;
+      })
       .filter(Boolean);
 
     // 1. If we have rooms from Supabase dbRooms
     if (dbRooms && dbRooms.length > 0) {
       return dbRooms.map((r) => {
-        const roomHouseholds = householdsForRoom(r.id, r.centerId);
-        const occupied = roomHouseholds.reduce((sum, household) => sum + (household.familyCount || 1), 0);
+        const roomHouseholds = householdsForRoom(r.id, r.centerId, r.roomName);
+        const occupied = roomHouseholds.reduce((sum, household) => sum + household.roomMemberCount, 0);
         const isFull = occupied >= r.capacity;
 
         return {
@@ -316,22 +332,8 @@ export default function RoomPlacement() {
     const list = [];
     centers.forEach((center) => {
       (center.rooms || []).forEach((r) => {
-        const roomOccupants = eventPlacements
-          .filter((placement) => placement.center_id === center.id)
-          .map((placement) => ({
-            placement,
-            household: householdsById.get(placement.household_id),
-          }))
-          .filter(({ placement, household }) => {
-            if (!household || placement.room_id !== household.roomId) return false;
-            const matchCenter =
-              household.center === center.displayName ||
-              isCenterMatch(household.center, center.displayName, centers);
-            const matchRoom = household.room === r.id || household.room === r.name;
-            return matchCenter && matchRoom;
-          })
-          .map(({ household }) => household);
-        const occupied = roomOccupants.reduce((sum, household) => sum + (household.familyCount || 1), 0);
+        const roomOccupants = householdsForRoom(null, center.id, r.name || r.id);
+        const occupied = roomOccupants.reduce((sum, household) => sum + household.roomMemberCount, 0);
         const isFull = occupied >= (r.capacity || 25);
 
         list.push({
@@ -713,7 +715,8 @@ export default function RoomPlacement() {
               ) : (
                 <div className="vin-room-households-list">
                   {selectedRoom.households.map((hh, idx) => {
-                    const memberCount = hh.familyCount || (() => {
+                    const roomMembers = Array.isArray(hh.roomMembers) ? hh.roomMembers : (hh.members || []);
+                    const memberCount = hh.roomMemberCount || hh.familyCount || (() => {
                       const members = Array.isArray(hh.members) ? hh.members : [];
                       const headName = (hh.name || '').trim().toLowerCase();
                       const hasHead = members.some((m) =>
@@ -755,13 +758,13 @@ export default function RoomPlacement() {
                           </div>
                         )}
 
-                        {Array.isArray(hh.members) && hh.members.length > 0 && (
+                        {roomMembers.length > 0 && (
                           <div className="vin-room-hh-members-wrap">
-                            <span className="vin-room-hh-members-label">Family Members ({hh.members.length}):</span>
+                            <span className="vin-room-hh-members-label">People in this room ({roomMembers.length}):</span>
                             <div className="vin-room-hh-members-list">
-                              {hh.members.map((m, mIdx) => (
+                              {roomMembers.map((m, mIdx) => (
                                 <span key={mIdx} className="vin-room-member-chip">
-                                  {m.name || `${m.firstName || ''} ${m.lastName || ''}`.trim() || `Member #${mIdx + 1}`}
+                                  {m.name || m.full_name || `${m.firstName || ''} ${m.lastName || ''}`.trim() || `Member #${mIdx + 1}`}
                                   {m.relationship ? ` • ${m.relationship}` : ''}
                                 </span>
                               ))}

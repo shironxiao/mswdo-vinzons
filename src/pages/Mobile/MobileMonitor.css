@@ -240,3 +240,44 @@
   color: #334155;
   background: #f1f5f9;
 }
+
+.vin-mon-member-card {
+  margin-bottom: 10px;
+}
+
+.vin-mon-member-head-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #f3e8ff;
+  color: #6b21a8;
+  font-size: 0.68rem;
+  font-weight: 800;
+  vertical-align: middle;
+}
+
+.vin-mon-member-room-field {
+  display: grid;
+  gap: 5px;
+}
+
+.vin-mon-member-room-select {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 36px 8px 12px;
+  appearance: none;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #334155;
+  font: inherit;
+  font-size: 0.88rem;
+}
+
+.vin-mon-member-room-select:focus-visible {
+  outline: 3px solid #c4b5fd;
+  outline-offset: 2px;
+  border-color: #7c3aed;
+}

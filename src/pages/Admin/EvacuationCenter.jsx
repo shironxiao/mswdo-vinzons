@@ -12,7 +12,11 @@ import {
   updateEvacuationCenter,
 } from '../../lib/evacuationCenters.js';
 import { AdminFilterModal, AdminFilterBar } from '../../components/AdminFilterModal.jsx';
-import { useEventRoomPlacements, useHouseholds } from '../../lib/householdService.js';
+import {
+  getHouseholdRoomOccupancy,
+  useEventRoomPlacements,
+  useHouseholds,
+} from '../../lib/householdService.js';
 import { createRoom, updateRoomCapacity, deleteRoom, useRooms } from '../../lib/roomService.js';
 import { EventContext } from '../../context/eventContext.js';
 import AdminSearchInput from '../../components/AdminSearchInput.jsx';
@@ -76,10 +80,16 @@ export default function EvacuationCenter() {
         );
         const occupied = databaseRoom
           ? activePlacements
-              .filter((placement) => placement.room_id === databaseRoom.id)
+              .filter((placement) => placement.center_id === center.id)
               .reduce((sum, placement) => {
                 const household = households.find((item) => item.id === placement.household_id);
-                return sum + (household?.familyCount || 1);
+                return sum + getHouseholdRoomOccupancy(
+                  household,
+                  databaseRoom.id,
+                  room.name || room.id,
+                  placement.room_id,
+                  placement.room?.room_name || placement.room_name || household?.room
+                );
               }, 0)
           : 0;
         return {
