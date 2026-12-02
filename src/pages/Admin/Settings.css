@@ -1,7 +1,4 @@
-/* ==========================================================
-   Settings Page Styles
-   Matching screenshot with action buttons and custom configuration sections
-   ========================================================== */
+/* Settings page, administrator profile, and current-operation roster styles. */
 
 .vin-settings-page {
   display: flex;
@@ -44,45 +41,6 @@
   font-size: 0.95rem;
   color: #556960;
   margin: 0;
-}
-
-/* Top Action Buttons (Reset to Defaults, Save Changes) */
-.vin-settings-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.vin-btn-reset {
-  background-color: #6b21a8;
-  color: #ffffff;
-  border: none;
-  border-radius: 8px;
-  padding: 10px 20px;
-  font-size: 0.88rem;
-  font-weight: 700;
-  cursor: pointer;
-  transition: background-color 0.15s ease, transform 0.1s ease;
-}
-
-.vin-btn-reset:hover {
-  background-color: #581c87;
-}
-
-.vin-btn-save-changes {
-  background-color: #dfb235;
-  color: #3b0764;
-  border: none;
-  border-radius: 8px;
-  padding: 10px 22px;
-  font-size: 0.88rem;
-  font-weight: 700;
-  cursor: pointer;
-  transition: background-color 0.15s ease, transform 0.1s ease;
-}
-
-.vin-btn-save-changes:hover {
-  background-color: #d1a52b;
 }
 
 /* Main Settings Big Rounded White Card */
@@ -135,213 +93,33 @@
   margin: 0;
 }
 
-/* Form Grid */
-.vin-settings-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 20px;
-}
-
-.vin-settings-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.vin-field-label {
-  font-size: 0.82rem;
-  font-weight: 700;
-  color: #334155;
-}
-
-.vin-field-input, .vin-field-select {
-  width: 100%;
-  padding: 11px 16px;
-  border: 1px solid #d2ddd6;
-  border-radius: 10px;
-  font-size: 0.9rem;
-  color: #1e293b;
-  box-sizing: border-box;
-  outline: none;
-  background-color: #ffffff;
-}
-
-.vin-field-input:focus, .vin-field-select:focus {
-  border-color: #7c3aed;
-  box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.15);
-}
-
-/* Toggle rows */
-.vin-toggle-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 16px;
-  background-color: #f8faf9;
-  border-radius: 10px;
-  border: 1px solid #eef2f0;
-}
-
-.vin-toggle-info {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.vin-toggle-title {
-  font-size: 0.88rem;
-  font-weight: 700;
-  color: #1e293b;
-}
-
-.vin-toggle-desc {
-  font-size: 0.78rem;
-  color: #64748b;
-}
-
-/* Switch UI */
-.vin-switch {
-  position: relative;
-  display: inline-block;
-  width: 44px;
-  height: 24px;
-  flex-shrink: 0;
-}
-
-.vin-switch input {
-  opacity: 0;
-  width: 0;
-  height: 0;
-}
-
-.vin-slider {
-  position: absolute;
-  cursor: pointer;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background-color: #cbd5e1;
-  transition: .3s;
-  border-radius: 24px;
-}
-
-.vin-slider:before {
-  position: absolute;
-  content: "";
-  height: 18px;
-  width: 18px;
-  left: 3px;
-  bottom: 3px;
-  background-color: white;
-  transition: .3s;
-  border-radius: 50%;
-}
-
-input:checked + .vin-slider {
-  background-color: #7c3aed;
-}
-
-input:checked + .vin-slider:before {
-  transform: translateX(20px);
-}
-
-/* Bottom Log-out Button (Matching coral red button in screenshot) */
-.vin-settings-footer {
-  display: flex;
-  justify-content: flex-end;
-  padding-top: 8px;
-}
-
-.vin-btn-logout {
-  background-color: #db6b6b;
-  color: #ffffff;
-  border: none;
-  border-radius: 8px;
-  padding: 10px 28px;
-  font-size: 0.95rem;
-  font-weight: 700;
-  cursor: pointer;
-  transition: background-color 0.15s ease, transform 0.1s ease;
-  box-shadow: 0 1px 3px rgba(219, 107, 107, 0.2);
-}
-
-.vin-btn-logout:hover {
-  background-color: #c95555;
-}
-
-.vin-btn-logout:active {
-  transform: scale(0.98);
-}
-
-/* Sync & Backup Custom Styles */
-.vin-sync-status-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 20px;
-  background-color: #faf5ff;
-  border: 1px solid #e9d5ff;
+.vin-backup-notice {
+  padding: 16px 18px;
+  border: 1px solid #bfdbfe;
   border-radius: 12px;
-  gap: 16px;
-  flex-wrap: wrap;
+  background: #eff6ff;
+  color: #1e3a5f;
+  font-size: 0.84rem;
+  line-height: 1.55;
 }
 
-.vin-sync-status-info {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+.vin-backup-notice strong {
+  display: block;
+  margin-bottom: 5px;
+  color: #17365d;
+  font-size: 0.93rem;
 }
 
-.vin-cloud-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  border-radius: 20px;
-  font-size: 0.76rem;
+.vin-backup-notice p {
+  margin: 0 0 8px;
+}
+
+.vin-backup-notice p:last-child {
+  margin-bottom: 0;
+}
+
+.vin-backup-privacy-note {
   font-weight: 700;
-  width: fit-content;
-}
-
-.vin-cloud-pill.online {
-  background-color: #dcfce7;
-  color: #15803d;
-}
-
-.vin-cloud-pill.offline {
-  background-color: #ffedd5;
-  color: #c2410c;
-}
-
-.vin-cloud-pill.syncing {
-  background-color: #ede9fe;
-  color: #6b21a8;
-}
-
-.vin-btn-sync {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  background-color: #7c3aed;
-  color: #ffffff;
-  border: none;
-  border-radius: 8px;
-  padding: 10px 20px;
-  font-size: 0.88rem;
-  font-weight: 700;
-  cursor: pointer;
-  transition: all 0.15s ease;
-  white-space: nowrap;
-}
-
-.vin-btn-sync:hover:not(:disabled) {
-  background-color: #6d28d9;
-}
-
-.vin-btn-sync:disabled {
-  opacity: 0.7;
-  cursor: not-allowed;
 }
 
 .vin-backup-actions-grid {
@@ -349,6 +127,10 @@ input:checked + .vin-slider:before {
   grid-template-columns: repeat(2, 1fr);
   gap: 16px;
   margin-top: 6px;
+}
+
+.vin-backup-actions-grid.single {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .vin-backup-card {
@@ -388,11 +170,6 @@ input:checked + .vin-slider:before {
   color: #16a34a;
 }
 
-.vin-backup-card-icon.json {
-  background-color: #e0e7ff;
-  color: #4f46e5;
-}
-
 .vin-backup-card-title {
   font-size: 0.92rem;
   font-weight: 700;
@@ -430,18 +207,97 @@ input:checked + .vin-slider:before {
   background-color: #15803d;
 }
 
-.vin-btn-export-backup.json {
-  background-color: #4f46e5;
-  color: #ffffff;
-}
-
-.vin-btn-export-backup.json:hover:not(:disabled) {
-  background-color: #4338ca;
-}
-
 .vin-btn-export-backup:disabled {
   opacity: 0.65;
   cursor: not-allowed;
+}
+
+.vin-admin-account-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 760px;
+}
+
+.vin-admin-account-section .vin-admin-profile-body {
+  max-height: none;
+  overflow: visible;
+  padding: 0;
+  gap: 16px;
+}
+
+.vin-admin-account-section .vin-admin-profile-label {
+  font-size: 0.78rem;
+}
+
+.vin-admin-account-section .vin-admin-profile-footer {
+  padding: 8px 0 0;
+  border-top: 0;
+  background: transparent;
+  margin-top: 0;
+}
+
+.vin-admin-account-section .vin-admin-btn-save-profile {
+  min-height: 44px;
+}
+
+.vin-admin-account-section .vin-admin-eye-toggle {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.vin-admin-account-password-heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  color: #6b21a8;
+  font-size: 0.92rem;
+}
+
+.vin-admin-account-required {
+  color: #dc2626;
+}
+
+.vin-admin-account-load-state {
+  padding: 18px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  color: #475569;
+  background: #f8fafc;
+}
+
+.vin-admin-account-load-state p {
+  margin: 0 0 12px;
+}
+
+.vin-admin-account-feedback {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.vin-admin-account-feedback.success {
+  border: 1px solid #bbf7d0;
+  color: #166534;
+  background: #f0fdf4;
+}
+
+.vin-admin-account-feedback.error {
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  background: #fef2f2;
+}
+
+.vin-backup-operation-note {
+  margin: 0;
+  color: #475569;
+  font-size: 0.84rem;
+  font-weight: 600;
 }
 
 /* Responsive */
@@ -455,13 +311,19 @@ input:checked + .vin-slider:before {
     flex-direction: column;
     align-items: stretch;
   }
-  .vin-settings-actions {
-    justify-content: flex-start;
-  }
   .vin-settings-card {
     padding: 24px 20px;
   }
-  .vin-settings-grid {
-    grid-template-columns: 1fr;
+}
+
+@media (max-width: 640px) {
+  .vin-admin-account-section .vin-admin-profile-card {
+    align-items: flex-start;
+    padding: 12px;
+  }
+
+  .vin-admin-account-section .vin-admin-profile-role-badge {
+    width: fit-content;
+    white-space: normal;
   }
 }

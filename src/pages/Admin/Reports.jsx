@@ -790,13 +790,18 @@ export default function Reports() {
       const reportLog = operationLogs.find((log) => (
         filterByDateRange(log.createdAt, startDate, endDate)
       ));
+      const includeUnloggedActiveHousehold = (
+        selectedEvent?.status === 'Active' &&
+        !startDate &&
+        !endDate
+      );
 
-      if (!reportLog) return;
+      if (!reportLog && !includeUnloggedActiveHousehold) return;
       if (selectedEvent?.status === 'Active' && household.evacueeStatus !== 'Active') return;
       if (selectedEvent?.status === 'Active' && isTerminalHouseholdStatus(currentLog?.householdStatus)) return;
-      if (isTerminalHouseholdStatus(reportLog.householdStatus)) return;
+      if (isTerminalHouseholdStatus(reportLog?.householdStatus)) return;
       if (
-        reportLog.membersAttendance?.length > 0 &&
+        reportLog?.membersAttendance?.length > 0 &&
         Number(reportLog.presentCount) === 0
       ) return;
 
@@ -902,8 +907,8 @@ export default function Reports() {
             <span className="vin-reports-eyebrow">OFFICIAL DSWD INCIDENT REPORT</span>
             <h2>DROMIC Report</h2>
             <p>
-              Based on families with monitoring logs in this operation. The default includes all
-              barangays assigned to this center.
+              Active households assigned to this operation are included, using monitoring records
+              when available. A selected date range includes households with logs in that period.
             </p>
           </div>
           <div className="dromic-actions">

@@ -207,38 +207,12 @@
   color: #ffffff;
 }
 
-/* User Profile Footer */
+/* Sidebar Footer */
 .vin-sidebar-footer {
   position: relative;
   margin-top: auto;
   padding: 16px 18px 20px 18px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.vin-user-card {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  width: 100%;
-  padding: 8px 10px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  text-align: left;
-  transition: all 0.15s ease;
-  box-sizing: border-box;
-}
-
-.vin-user-card.clickable {
-  cursor: pointer;
-}
-
-.vin-user-card:hover,
-.vin-user-card.clickable:hover {
-  background-color: rgba(255, 255, 255, 0.1);
-  border-color: rgba(196, 181, 253, 0.35);
-  transform: translateY(-1px);
 }
 
 /* Dedicated sidebar logout button */
@@ -272,70 +246,8 @@
   transform: scale(0.98);
 }
 
-/* ══════════════════════════════════════════════
-   Admin Profile & Change Password Center Panel Modal
-   ══════════════════════════════════════════════ */
-.vin-admin-profile-modal-overlay {
-  position: fixed;
-  inset: 0;
-  background-color: rgba(15, 23, 42, 0.65);
-  backdrop-filter: blur(4px);
-  z-index: 2500;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-  box-sizing: border-box;
-}
-
-.vin-admin-profile-modal {
-  width: 100%;
-  max-width: 500px;
-  background: #ffffff;
-  color: #0f172a;
-  border-radius: 20px;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
-  border: 1px solid #e2e8f0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  animation: fadeInModal 0.2s ease-out;
-}
-
-.vin-admin-profile-header {
-  padding: 20px 24px 16px;
-  border-bottom: 1px solid #f1f5f9;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.vin-admin-profile-title-group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.vin-admin-profile-title {
-  margin: 0;
-  font-size: 1.25rem;
-  font-weight: 800;
-  color: #0f172a;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.vin-admin-profile-subtitle {
-  margin: 0;
-  font-size: 0.8rem;
-  color: #64748b;
-}
-
+/* Admin account form styles shared with Settings. */
 .vin-admin-profile-body {
-  padding: 20px 24px;
-  overflow-y: auto;
-  max-height: 75vh;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -457,28 +369,6 @@
   height: 1px;
   background: #e2e8f0;
   margin: 4px 0;
-}
-
-.vin-admin-profile-feedback {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  border-radius: 10px;
-  font-size: 0.82rem;
-  font-weight: 600;
-}
-
-.vin-admin-profile-feedback.success {
-  background: #f5f3ff;
-  border: 1px solid #ddd6fe;
-  color: #6d28d9;
-}
-
-.vin-admin-profile-feedback.error {
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #991b1b;
 }
 
 .vin-admin-profile-footer {
@@ -631,117 +521,6 @@
   transform: translateY(-1px);
 }
 
-.vin-user-avatar {
-  width: 36px;
-  height: 36px;
-  min-width: 36px;
-  border-radius: 50%;
-  background-color: #4c1d95;
-  border: 1px solid rgba(196, 181, 253, 0.4);
-  color: #e9d5ff;
-  font-size: 0.8rem;
-  font-weight: 700;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  letter-spacing: 0.02em;
-}
-
-.vin-user-info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.vin-user-name {
-  color: #ffffff;
-  font-size: 0.83rem;
-  font-weight: 600;
-  line-height: 1.25;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.vin-user-role {
-  color: #c4b5fd;
-  font-size: 0.7rem;
-  line-height: 1.25;
-  margin-top: 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.vin-user-more-btn {
-  background: transparent;
-  border: none;
-  color: #c4b5fd;
-  padding: 4px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 4px;
-  transition: color 0.15s ease;
-}
-
-.vin-user-more-btn:hover {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.1);
-}
-
-.vin-user-more-btn:focus-visible,
-.vin-user-menu-item:focus-visible {
-  outline: 2px solid #c4b5fd;
-  outline-offset: 2px;
-}
-
-.vin-user-menu {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 8px);
-  z-index: 45;
-  width: 190px;
-  padding: 6px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.24);
-}
-
-.vin-user-menu-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 10px 11px;
-  color: #334155;
-  background: transparent;
-  border: 0;
-  border-radius: 8px;
-  font: inherit;
-  font-size: 0.84rem;
-  font-weight: 600;
-  text-align: left;
-  text-decoration: none;
-  cursor: pointer;
-  box-sizing: border-box;
-}
-
-.vin-user-menu-item:hover {
-  background: #f1f5f9;
-}
-
-.vin-user-menu-item.danger {
-  color: #b91c1c;
-}
-
-.vin-user-menu-item.danger:hover {
-  background: #fef2f2;
-}
-
 /* Mobile backdrop */
 .vin-sidebar-backdrop {
   display: none;
@@ -818,30 +597,11 @@
     height: 100dvh;
     transform: translateX(-100%);
   }
-  .vin-user-card {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
-    padding: 12px 10px;
-  }
   .vin-sidebar-logout-btn {
     width: 100%;
     justify-content: center;
     padding: 12px 14px;
     font-size: 0.86rem;
-  }
-  /* Profile modal scales down */
-  .vin-admin-profile-modal {
-    max-width: 90vw;
-    margin: 0 5vw;
-  }
-  .vin-admin-profile-header {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
-  }
-  .vin-admin-profile-body {
-    padding: 16px 20px;
   }
   /* Dialog overlay adjustments */
   .vin-dialog-card {
