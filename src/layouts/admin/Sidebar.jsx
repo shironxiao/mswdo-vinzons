@@ -63,6 +63,7 @@ export default function Sidebar({
   const [popupDialog, setPopupDialog] = useState(null);
   const [adminAccount, setAdminAccount] = useState(null);
   const [isLoadingAdmin, setIsLoadingAdmin] = useState(true);
+  const [adminAccountError, setAdminAccountError] = useState('');
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [profileForm, setProfileForm] = useState({
     fullName: '',
@@ -80,10 +81,19 @@ export default function Sidebar({
   const currentPath = activePath || location.pathname || '/admin/dashboard';
 
   const reloadAdminAccount = useCallback(async () => {
-    const account = await getCurrentAdminAccount();
-    if (!account) throw new Error('The administrator profile was not found.');
-    setAdminAccount(account);
-    setIsLoadingAdmin(false);
+    setIsLoadingAdmin(true);
+    setAdminAccountError('');
+    try {
+      const account = await getCurrentAdminAccount();
+      if (!account) throw new Error('The administrator profile was not found.');
+      setAdminAccount(account);
+      return account;
+    } catch (error) {
+      setAdminAccountError(error.message || 'Could not load the administrator profile.');
+      throw error;
+    } finally {
+      setIsLoadingAdmin(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -94,7 +104,6 @@ export default function Sidebar({
       } catch (error) {
         console.error('Could not load administrator profile:', error);
         if (active) {
-          setIsLoadingAdmin(false);
           setPopupDialog({
             type: 'error',
             title: 'Could Not Load Admin Profile',
@@ -116,10 +125,9 @@ export default function Sidebar({
   }, [reloadAdminAccount]);
 
   const handleOpenProfileModal = () => {
-    if (!adminAccount) return;
     setProfileForm({
-      fullName: adminAccount.name || '',
-      email: adminAccount.email || '',
+      fullName: adminAccount?.name || '',
+      email: adminAccount?.email || '',
       currentPassword: '',
       newPassword: '',
       confirmPassword: '',
@@ -128,6 +136,14 @@ export default function Sidebar({
     setShowNewPassword(false);
     setShowConfirmPassword(false);
     setShowProfileModal(true);
+  };
+
+  const handleRetryAdminAccount = async () => {
+    try {
+      await reloadAdminAccount();
+    } catch (error) {
+      console.error('Could not reload administrator profile:', error);
+    }
   };
 
   const handleSaveProfile = async (e) => {
@@ -400,6 +416,25 @@ export default function Sidebar({
 
             {/* Modal Body Form */}
             <form onSubmit={handleSaveProfile} className="vin-admin-profile-body" autoComplete="off">
+              {!adminAccount ? (
+                <div role={isLoadingAdmin ? 'status' : 'alert'} style={{ padding: '20px 4px', textAlign: 'center' }}>
+                  <p style={{ color: '#475569', margin: '0 0 16px' }}>
+                    {isLoadingAdmin
+                      ? 'Loading administrator profile…'
+                      : adminAccountError || 'Administrator profile is unavailable.'}
+                  </p>
+                  {!isLoadingAdmin && (
+                    <button
+                      type="button"
+                      className="vin-admin-btn-save-profile"
+                      onClick={handleRetryAdminAccount}
+                    >
+                      Retry
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <>
               {/* User Avatar Card */}
               <div className="vin-admin-profile-card">
                 <div className="vin-admin-profile-avatar">
@@ -476,8 +511,8 @@ export default function Sidebar({
                       value={profileForm.currentPassword}
                       onChange={(e) => setProfileForm({ ...profileForm, currentPassword: e.target.value })}
                       placeholder="Enter current password to verify"
-                      autoComplete="off"
-                      name="admin-password-verification"
+                      autoComplete="current-password"
+                      name="current-password"
                       required
                     />
                     <button
@@ -506,6 +541,7 @@ export default function Sidebar({
                       onChange={(e) => setProfileForm({ ...profileForm, newPassword: e.target.value })}
                       placeholder="Enter new password (min. 8 characters)"
                       autoComplete="new-password"
+                      name="new-password"
                     />
                     <button
                       type="button"
@@ -533,6 +569,7 @@ export default function Sidebar({
                       onChange={(e) => setProfileForm({ ...profileForm, confirmPassword: e.target.value })}
                       placeholder="Confirm new password"
                       autoComplete="new-password"
+                      name="confirm-password"
                     />
                     <button
                       type="button"
@@ -564,6 +601,8 @@ export default function Sidebar({
                   {isSavingProfile ? 'Saving Changes…' : 'Save Admin Information'}
                 </button>
               </div>
+                </>
+              )}
             </form>
           </div>
         </div>

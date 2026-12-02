@@ -38,6 +38,19 @@ function getPaginationItems(currentPage, totalPages) {
   return [1, '...', currentPage - 1, currentPage, currentPage + 1, '...', totalPages];
 }
 
+function getCenterSelection(selectedCenter, centers) {
+  if (selectedCenter === 'All Centers (Command)') {
+    return { assignedCenter: selectedCenter, assignedCenterId: null };
+  }
+  const center = centers.find((item) =>
+    item.displayName === selectedCenter || item.name === selectedCenter
+  );
+  return {
+    assignedCenter: selectedCenter,
+    assignedCenterId: center?.id || null,
+  };
+}
+
 export default function UserManagement() {
   const { centers } = useEvacuationCenters();
   const {
@@ -68,6 +81,7 @@ export default function UserManagement() {
     phoneNumber: '',
     role: 'Social Welfare Officer II',
     assignedCenter: 'All Centers (Command)',
+    assignedCenterId: null,
   });
   const [addErrors, setAddErrors] = useState({});
 
@@ -77,6 +91,7 @@ export default function UserManagement() {
     phoneNumber: '',
     role: 'Social Welfare Officer II',
     assignedCenter: 'All Centers (Command)',
+    assignedCenterId: null,
     status: 'Active',
   });
   const [editErrors, setEditErrors] = useState({});
@@ -139,6 +154,7 @@ export default function UserManagement() {
         phoneNumber: '',
         role: 'Social Welfare Officer II',
         assignedCenter: 'All Centers (Command)',
+        assignedCenterId: null,
       });
       setAddErrors({});
       setIsModalOpen(false);
@@ -172,6 +188,7 @@ export default function UserManagement() {
       phoneNumber: user.phoneNumber || '',
       role: user.role,
       assignedCenter: user.assignedCenter,
+      assignedCenterId: user.assignedCenterId,
       status: user.status || 'Active',
     });
     setEditErrors({});
@@ -305,7 +322,7 @@ export default function UserManagement() {
               <th>USER NAME</th>
               <th>EMAIL ADDRESS</th>
               <th>ROLE</th>
-              <th>ASSIGNED CENTER</th>
+              <th>ASSIGNED EVACUATION CENTER</th>
               <th>STATUS</th>
               <th style={{ textAlign: 'right' }}>ACTION</th>
             </tr>
@@ -598,7 +615,7 @@ export default function UserManagement() {
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '20px' }}>
-                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: '#334155' }}>Assigned Center</label>
+                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: '#334155' }}>Assigned Evacuation Center</label>
                 <button
                   type="button"
                   className="vin-form-select"
@@ -747,7 +764,7 @@ export default function UserManagement() {
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '20px' }}>
-                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: '#334155' }}>Assigned Center</label>
+                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: '#334155' }}>Assigned Evacuation Center</label>
                 <button
                   type="button"
                   className="vin-form-select"
@@ -871,9 +888,15 @@ export default function UserManagement() {
           allCentersSub="Full administrative command & access across all centers"
           onSelect={(selectedCenter) => {
             if (showCenterPicker === 'add') {
-              setForm((prev) => ({ ...prev, assignedCenter: selectedCenter }));
+              setForm((prev) => ({
+                ...prev,
+                ...getCenterSelection(selectedCenter, centers),
+              }));
             } else {
-              setEditForm((prev) => ({ ...prev, assignedCenter: selectedCenter }));
+              setEditForm((prev) => ({
+                ...prev,
+                ...getCenterSelection(selectedCenter, centers),
+              }));
             }
           }}
           onClose={() => setShowCenterPicker(null)}

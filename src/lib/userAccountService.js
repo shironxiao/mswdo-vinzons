@@ -85,7 +85,10 @@ function resolveCenterId(userData, centersList) {
     item.displayName === userData.assignedCenter ||
     item.name === userData.assignedCenter
   );
-  return center?.id || null;
+  if (!center?.id) {
+    throw new Error('The selected evacuation center could not be matched. Refresh the list and select it again.');
+  }
+  return center.id;
 }
 
 function publishAdminAccountUpdated() {

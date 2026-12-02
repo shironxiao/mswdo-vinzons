@@ -22,28 +22,29 @@ user account administration on the server and only accepts active
    supabase functions deploy admin-user-management
    ```
 
-4. Create the first administrator in Supabase:
+4. Create or update the first administrator in Supabase:
    - In **Authentication → Users**, add the administrator using an email address
-     you control. For this setup, use `sevillaronald32@gmail.com`. Set a strong
+     you control. For this setup, use `mswdovinzons@gmail.com`. Set a strong
      temporary password in the Supabase Dashboard and confirm the email.
-   - Verify the Auth user's UUID is
-     `fe05c452-2e58-4c19-ab7c-30cbd205b94f`, then run this in the Supabase SQL
-     Editor:
+   - If you already ran the previous setup SQL, make sure this new Auth user
+     exists with UUID `da30fa5c-6c2a-4fe5-8e7c-7f70b220989f`, then update the
+     existing profile in the Supabase SQL Editor:
 
      ```sql
-     insert into public.user_accounts (id, email, full_name, role, status)
-     values (
-       'fe05c452-2e58-4c19-ab7c-30cbd205b94f',
-       'sevillaronald32@gmail.com',
-       'MSWDO Administrator',
-       'MSWD Officer',
-       'Active'
-     );
+     update public.user_accounts
+     set id = 'da30fa5c-6c2a-4fe5-8e7c-7f70b220989f',
+         email = 'mswdovinzons@gmail.com'
+     where id = 'fe05c452-2e58-4c19-ab7c-30cbd205b94f'
+     returning id, email, full_name, role, status;
      ```
 
-   Use the same email address in both steps. The Auth user and profile row must
-   share the same UUID. Admin sign-in and the function reject accounts without
-   this matching active profile.
+     The update should return one row. If you only changed the email on the
+     existing Auth user (rather than creating a new one), Auth keeps its UUID:
+     use that original UUID in the profile instead of changing `id`.
+   - For a fresh setup with no existing profile row, insert one with the Auth
+     user's exact UUID and email. The Auth user and profile row must share the
+     same UUID. Admin sign-in and the function reject accounts without this
+     matching active profile.
 
 5. Sign in at `/admin/login`, then create additional accounts in User
    Management. Change the temporary password after first sign-in. Never add a
