@@ -45,7 +45,6 @@ export function normalizeUserAccount(row, centersList = []) {
     initials: initials || 'US',
     name,
     email: row.email,
-    phoneNumber: row.phone_number || '',
     role: row.role,
     roleType: getRoleType(row.role),
     assignedCenter: assignedCenter?.displayName || assignedCenter?.name || center?.name || 'All Centers (Command)',
@@ -137,7 +136,6 @@ export async function createUserAccount(userData, centersList = []) {
     user: {
       name: userData.name,
       email: userData.email,
-      phoneNumber: userData.phoneNumber || '',
       password: userData.password,
       role: userData.role,
       assignedCenterId: resolveCenterId(userData, centersList),
@@ -154,7 +152,6 @@ export async function updateUserAccount(id, userData, centersList = []) {
     user: {
       name: userData.name,
       email: userData.email,
-      phoneNumber: userData.phoneNumber || '',
       role: userData.role,
       assignedCenterId: resolveCenterId(userData, centersList),
       status: userData.status || 'Active',

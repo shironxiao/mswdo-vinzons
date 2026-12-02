@@ -78,7 +78,6 @@ export default function UserManagement() {
     name: '',
     email: '',
     password: '',
-    phoneNumber: '',
     role: 'Social Welfare Officer II',
     assignedCenter: 'All Centers (Command)',
     assignedCenterId: null,
@@ -88,7 +87,6 @@ export default function UserManagement() {
   const [editForm, setEditForm] = useState({
     name: '',
     email: '',
-    phoneNumber: '',
     role: 'Social Welfare Officer II',
     assignedCenter: 'All Centers (Command)',
     assignedCenterId: null,
@@ -109,9 +107,6 @@ export default function UserManagement() {
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!data.email || !emailRegex.test(data.email.trim())) {
       errors.email = 'Please enter a valid email address (e.g., name@domain.com).';
-    }
-    if (data.phoneNumber && data.phoneNumber.trim().length > 40) {
-      errors.phoneNumber = 'Phone number must be 40 characters or fewer.';
     }
     return errors;
   };
@@ -151,7 +146,6 @@ export default function UserManagement() {
         name: '',
         email: '',
         password: '',
-        phoneNumber: '',
         role: 'Social Welfare Officer II',
         assignedCenter: 'All Centers (Command)',
         assignedCenterId: null,
@@ -185,7 +179,6 @@ export default function UserManagement() {
     setEditForm({
       name: user.name,
       email: user.email,
-      phoneNumber: user.phoneNumber || '',
       role: user.role,
       assignedCenter: user.assignedCenter,
       assignedCenterId: user.assignedCenterId,
@@ -574,22 +567,6 @@ export default function UserManagement() {
                 {addErrors.password && <span className="vin-form-error">{addErrors.password}</span>}
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginBottom: '14px' }}>
-                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: '#334155' }}>Phone Number</label>
-                <input
-                  type="tel"
-                  autoComplete="tel"
-                  className="vin-form-input"
-                  style={addErrors.phoneNumber ? { borderColor: '#dc2626' } : {}}
-                  value={form.phoneNumber}
-                  onChange={(e) => {
-                    setForm({ ...form, phoneNumber: e.target.value });
-                    if (addErrors.phoneNumber) setAddErrors({ ...addErrors, phoneNumber: null });
-                  }}
-                />
-                {addErrors.phoneNumber && <span className="vin-form-error">{addErrors.phoneNumber}</span>}
-              </div>
-
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '14px' }}>
                 <label style={{ fontSize: '0.8rem', fontWeight: 600, color: '#334155' }}>Role</label>
                 <button
@@ -698,22 +675,6 @@ export default function UserManagement() {
                   }}
                 />
                 {editErrors.email && <span className="vin-form-error">{editErrors.email}</span>}
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginBottom: '14px' }}>
-                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: '#334155' }}>Phone Number</label>
-                <input
-                  type="tel"
-                  autoComplete="tel"
-                  className="vin-form-input"
-                  style={editErrors.phoneNumber ? { borderColor: '#dc2626' } : {}}
-                  value={editForm.phoneNumber}
-                  onChange={(e) => {
-                    setEditForm({ ...editForm, phoneNumber: e.target.value });
-                    if (editErrors.phoneNumber) setEditErrors({ ...editErrors, phoneNumber: null });
-                  }}
-                />
-                {editErrors.phoneNumber && <span className="vin-form-error">{editErrors.phoneNumber}</span>}
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '14px' }}>

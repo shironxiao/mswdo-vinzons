@@ -20,7 +20,7 @@ const allowedRoles = [
 ];
 
 const accountSelect = `
-  id, email, full_name, phone_number, role, assigned_center_id, status, created_at,
+  id, email, full_name, role, assigned_center_id, status, created_at,
   center:evacuation_centers ( id, name, location )
 `;
 
@@ -61,9 +61,6 @@ function validateUser(user: Record<string, unknown>, creating = false) {
   const status = user.status === 'Inactive' ? 'Inactive' : user.status === 'Active' ? 'Active' : '';
   if (!status) throw new RequestError('Select a valid account status.');
 
-  const phoneNumber = typeof user.phoneNumber === 'string' ? user.phoneNumber.trim() : '';
-  if (phoneNumber.length > 40) throw new RequestError('Phone number must be at most 40 characters.');
-
   const assignedCenterId = typeof user.assignedCenterId === 'string' && user.assignedCenterId.trim()
     ? user.assignedCenterId.trim()
     : null;
@@ -71,7 +68,6 @@ function validateUser(user: Record<string, unknown>, creating = false) {
   const result: Record<string, unknown> = {
     name,
     email,
-    phoneNumber,
     role,
     status,
     assignedCenterId,
@@ -171,7 +167,6 @@ Deno.serve(async (request) => {
           id: authResult.user.id,
           email: user.email,
           full_name: user.name,
-          phone_number: user.phoneNumber || null,
           role: user.role,
           assigned_center_id: user.assignedCenterId,
           status: user.status,
@@ -230,7 +225,6 @@ Deno.serve(async (request) => {
         .update({
           email: user.email,
           full_name: user.name,
-          phone_number: user.phoneNumber || null,
           role: user.role,
           assigned_center_id: user.assignedCenterId,
           status: user.status,

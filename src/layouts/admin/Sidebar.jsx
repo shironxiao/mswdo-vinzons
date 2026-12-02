@@ -222,7 +222,6 @@ export default function Sidebar({
       const updatedAccount = await updateUserAccount(adminAccount.id, {
         name: profileForm.fullName.trim(),
         email: profileForm.email.trim(),
-        phoneNumber: adminAccount.phoneNumber || '',
         role: adminAccount.role,
         assignedCenterId: adminAccount.assignedCenterId,
         status: adminAccount.status,
