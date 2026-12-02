@@ -401,7 +401,13 @@ export default function MobileMonitor() {
       refreshLogs();
     } catch (err) {
       console.error('Could not save monitoring log:', err);
-      setToastMsg(`Could not save monitoring update: ${err.message || 'Please try again.'}`);
+      const isRlsDenied = (
+        err.code === '42501' ||
+        /row-level security/i.test(err.message || '')
+      );
+      setToastMsg(isRlsDenied
+        ? 'RLS denied this update. Check the active account, assigned center, household center, and Supabase project.'
+        : `Could not save monitoring update: ${err.message || 'Please try again.'}`);
       window.setTimeout(() => setToastMsg(''), 6000);
     } finally {
       setIsSavingMonitor(false);
@@ -593,10 +599,12 @@ export default function MobileMonitor() {
       {/* Floating Toast notification */}
       {toastMsg && (
         <div
-          className={`vin-room-toast ${toastMsg.startsWith('Could not save monitoring update:') ? 'vin-room-toast--error' : ''}`}
-          role={toastMsg.startsWith('Could not save monitoring update:') ? 'alert' : 'status'}
+          className={`vin-room-toast ${toastMsg.startsWith('RLS denied') || toastMsg.startsWith('Could not save monitoring update:') ? 'vin-room-toast--error' : ''}`}
+          role={toastMsg.startsWith('RLS denied') || toastMsg.startsWith('Could not save monitoring update:') ? 'alert' : 'status'}
         >
-          {toastMsg.startsWith('Could not save monitoring update:') ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
+          {toastMsg.startsWith('RLS denied') || toastMsg.startsWith('Could not save monitoring update:')
+            ? <XCircle size={16} />
+            : <CheckCircle2 size={16} />}
           <span>{toastMsg}</span>
         </div>
       )}
