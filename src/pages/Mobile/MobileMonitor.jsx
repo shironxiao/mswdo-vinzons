@@ -1061,6 +1061,9 @@ export default function MobileMonitor() {
               const centerRoomList = (centerObj?.rooms || []).filter((room) => room.dbId);
               const selectedRoomIsListed = centerRoomList.some((room) => room.dbId === selectedRoomId);
               const roomFieldId = `member-room-${member.key}`;
+              const categories = member.categories
+                .map((category) => String(category).trim())
+                .filter((category) => category && category.toLowerCase() !== 'none');
               return (
               <div key={member.key} className="vin-mob-profile-card vin-mon-member-card" style={{ padding: 14, gap: 10 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
@@ -1069,9 +1072,11 @@ export default function MobileMonitor() {
                     {member.isHead && <span className="vin-mon-member-head-badge">Head</span>}
                   </span>
                 </div>
-                <div style={{ fontSize: '.8rem', color: '#64748b' }}>
-                  Category: {member.categories.length ? member.categories.join(', ') : 'None'}
-                </div>
+                {categories.length > 0 && (
+                  <div style={{ fontSize: '.8rem', color: '#64748b' }}>
+                    Category: {categories.join(', ')}
+                  </div>
+                )}
                 <div className="vin-mon-member-room-field">
                   <label htmlFor={roomFieldId} className="vin-mob-input-label">
                     Room for {member.name}

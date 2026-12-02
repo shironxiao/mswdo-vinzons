@@ -4,6 +4,7 @@ import { db, isOnline, queuePendingMutation } from './offlineDb.js';
 
 
 const HOUSEHOLDS_CHANGED_EVENT = 'vinzons-households-changed';
+export const HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT = 'vinzons-household-member-rooms-changed';
 const ADMIN_DATA_CACHE_TTL_MS = 30_000;
 const householdRowsCache = new Map();
 const roomPlacementsCache = new Map();
@@ -33,6 +34,15 @@ function notifyHouseholdChanges({ refreshCurrentTab = true } = {}) {
     householdSyncChannel?.postMessage({ type: 'updated' });
   } catch (error) {
     console.warn('Could not notify other tabs that households changed:', error);
+  }
+}
+
+function notifyHouseholdMemberRoomsChanged(householdId) {
+  notifyHouseholdChanges({ refreshCurrentTab: false });
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT, {
+      detail: { householdId },
+    }));
   }
 }
 
@@ -511,7 +521,7 @@ export async function updateHouseholdMemberRoomAssignments(householdId, assignme
       householdId,
       assignments: normalizedAssignments,
     });
-    notifyHouseholdChanges({ refreshCurrentTab: false });
+    notifyHouseholdMemberRoomsChanged(householdId);
     return { success: true, isOffline: true };
   }
 
@@ -525,11 +535,11 @@ export async function updateHouseholdMemberRoomAssignments(householdId, assignme
       householdId,
       assignments: normalizedAssignments,
     });
-    notifyHouseholdChanges({ refreshCurrentTab: false });
+    notifyHouseholdMemberRoomsChanged(householdId);
     return { success: true, isOffline: true };
   }
   await updateCachedMemberRooms(householdId, normalizedAssignments);
-  notifyHouseholdChanges({ refreshCurrentTab: false });
+  notifyHouseholdMemberRoomsChanged(householdId);
   return { success: true };
 }
 
@@ -538,7 +548,7 @@ export async function syncHouseholdMemberRoomAssignments(householdId, assignment
   const normalizedAssignments = normalizeMemberRoomAssignments(assignments);
   await writeMemberRoomAssignments(householdId, normalizedAssignments);
   await updateCachedMemberRooms(householdId, normalizedAssignments);
-  notifyHouseholdChanges({ refreshCurrentTab: false });
+  notifyHouseholdMemberRoomsChanged(householdId);
 }
 
 export async function setAllHouseholdMemberRoomAssignments(

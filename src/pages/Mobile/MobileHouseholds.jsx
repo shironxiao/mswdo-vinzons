@@ -39,9 +39,11 @@ import {
   transferHouseholdRoom,
   fetchHouseholdDetails,
   isHouseholdNeedsRoom,
+  HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT,
 } from '../../lib/householdService.js';
 import { fetchBarangayEvacuationAssignments } from '../../lib/barangayEvacuationAssignments.js';
 import { getCenterCommunityBarangay } from '../../lib/syncService.js';
+import { getCenterRoomName } from '../../lib/evacuationCenters.js';
 import { useActiveEvent } from '../../lib/evacuationEventService.js';
 import { useMobileCenter } from '../../context/MobileCenterContext.jsx';
 import { supabase } from '../../lib/supabase.js';
@@ -168,14 +170,16 @@ function getMobileMemberName(member) {
 
 function getMemberCategoryText(categories) {
   const values = Array.isArray(categories) ? categories : categories ? [categories] : [];
-  const labels = values.map((value) => String(value).trim()).filter(Boolean);
-  return labels.length ? labels.join(', ') : 'None';
+  return values
+    .map((value) => String(value).trim())
+    .filter((label) => label && label.toLowerCase() !== 'none')
+    .join(', ');
 }
 
 /* ──────────────────────────────────────────────
    Household Details & QR Panel
    ────────────────────────────────────────────── */
-function StubIssuancePanel({ household, households, onClose }) {
+function StubIssuancePanel({ household, households, centers, onClose }) {
   const members = Array.isArray(household?.members) ? household.members : [];
   const duplicates = members
     .map((m) => {
@@ -263,12 +267,17 @@ function StubIssuancePanel({ household, households, onClose }) {
           ) : (
             members.map((m, i) => {
               const memberName = getMobileMemberName(m);
-              const memberRoom = m?.roomName || m?.room?.room_name || m?.room || household?.room;
+              const memberRoom = m?.roomName ||
+                m?.room?.room_name ||
+                (m?.roomId && getCenterRoomName(centers, household?.centerId, m.roomId)) ||
+                m?.room ||
+                household?.room;
+              const categories = getMemberCategoryText(m.vulnerabilities);
               return (
               <div key={i} className="vin-hh-member-row">
                 <User size={14} className="vin-hh-member-icon" />
                 <span>{memberName}</span>
-                <span className="vin-hh-member-meta">{m.age} • {m.sex} • Category: {getMemberCategoryText(m.vulnerabilities)}
+                <span className="vin-hh-member-meta">{m.age} • {m.sex}{categories ? ` • Category: ${categories}` : ''}
                   {memberRoom ? ` • ${formatRoomLabel(memberRoom)}` : ''}
                 </span>
               </div>
@@ -1223,6 +1232,15 @@ export default function MobileHouseholds() {
 
   const queryCenterId = assignedCenterObj?.id || assignedCenterId || '';
   const currentCenter = centers.find((center) => center.id === queryCenterId) || assignedCenterObj || null;
+
+  useEffect(() => {
+    const handleMemberRoomsChanged = (event) => {
+      if (!event.detail?.householdId) return;
+      refreshHouseholds();
+    };
+    window.addEventListener(HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT, handleMemberRoomsChanged);
+    return () => window.removeEventListener(HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT, handleMemberRoomsChanged);
+  }, [refreshHouseholds]);
 
   useEffect(() => {
     const channel = supabase
@@ -2361,6 +2379,7 @@ export default function MobileHouseholds() {
         <StubIssuancePanel
           household={displayedSelectedHousehold}
           households={households}
+          centers={centers}
           onClose={() => setSelectedHousehold(null)}
         />
       )}
