@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { AlertTriangle, Info, LogOut, Trash2, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Info, LogOut, Trash2, X, XCircle } from 'lucide-react';
 
 export function ConfirmModal({
   isOpen,
@@ -67,6 +67,10 @@ export function ConfirmModal({
 
   const getIcon = () => {
     switch (variant) {
+      case 'success':
+        return <CheckCircle2 size={24} color="#15803d" />;
+      case 'error':
+        return <XCircle size={24} color="#dc2626" />;
       case 'danger':
         return <Trash2 size={24} color="#dc2626" />;
       case 'warning':
@@ -81,6 +85,10 @@ export function ConfirmModal({
 
   const getBadgeBg = () => {
     switch (variant) {
+      case 'success':
+        return '#dcfce7';
+      case 'error':
+        return '#fee2e2';
       case 'danger':
         return '#fee2e2';
       case 'warning':
@@ -95,6 +103,18 @@ export function ConfirmModal({
 
   const getConfirmBtnStyle = () => {
     switch (variant) {
+      case 'success':
+        return {
+          background: '#15803d',
+          color: '#ffffff',
+          border: 'none',
+        };
+      case 'error':
+        return {
+          background: '#dc2626',
+          color: '#ffffff',
+          border: 'none',
+        };
       case 'danger':
         return {
           background: '#dc2626',
