@@ -248,6 +248,7 @@ function StubIssuancePanel({ household, households, onClose }) {
                   {Array.isArray(m.vulnerabilities) && m.vulnerabilities.length > 0
                     ? m.vulnerabilities.join(', ')
                     : 'None'}
+                  {(m.room || household?.room) ? ` • ${formatRoomLabel(m.room || household.room)}` : ''}
                 </span>
               </div>
             ))
@@ -1908,6 +1909,7 @@ export default function MobileHouseholds() {
       sex: 'Female',
       relationship: 'Member',
       occupation: '',
+      room: '',
       vulnerabilities: [],
       monthlyIncome: '',
       hasWorkedDole: null,
@@ -2698,6 +2700,28 @@ export default function MobileHouseholds() {
                       {m.occupation || 'Select occupation'}<ChevronDown size={14} />
                     </button>
                   </div>
+                  <div className="vin-mob-input-group">
+                    <span className="vin-mob-input-label">ASSIGNED ROOM (OPTIONAL)</span>
+                    <select
+                      className="vin-mob-select"
+                      value={m.room ?? ''}
+                      onChange={(e) => {
+                        const u = [...activeForm.members];
+                        u[idx] = { ...u[idx], room: e.target.value };
+                        setActiveForm({ ...activeForm, members: u });
+                      }}
+                    >
+                      <option value="">Same as Household ({activeForm.room || 'Unassigned'})</option>
+                      {((activeForm.centerId && centerRooms?.[activeForm.centerId]) || []).map((r) => {
+                        const val = r.name || r.id;
+                        return (
+                          <option key={r.dbId || r.id} value={val}>
+                            {formatRoomLabel(val)} ({r.occupied}/{r.capacity})
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 8 }}>
                     <span className="vin-mob-input-label">MEMBER PROFILE</span>
                     <div className="vin-mob-input-group">
@@ -2973,6 +2997,25 @@ export default function MobileHouseholds() {
                   {OCCUPATION_OPTIONS.map((occ) => (
                     <option key={occ} value={occ}>{occ}</option>
                   ))}
+                </select>
+              </div>
+
+              <div className="vin-mob-input-group">
+                <label className="vin-mob-input-label">ASSIGNED ROOM (OPTIONAL)</label>
+                <select
+                  className="vin-mob-select"
+                  value={memberDraft.room ?? ''}
+                  onChange={(e) => setMemberDraft((prev) => ({ ...prev, room: e.target.value }))}
+                >
+                  <option value="">Same as Household ({activeForm.room || 'Unassigned'})</option>
+                  {((activeForm.centerId && centerRooms?.[activeForm.centerId]) || []).map((r) => {
+                    const val = r.name || r.id;
+                    return (
+                      <option key={r.dbId || r.id} value={val}>
+                        {formatRoomLabel(val)} ({r.occupied}/{r.capacity})
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
 

@@ -19,6 +19,7 @@ import {
   issueHouseholdStub,
   searchHouseholdsFromDatabase,
   getHouseholdReliefHistory,
+  updateHousehold,
 } from '../../lib/householdService.js';
 import { useActiveEvent } from '../../lib/evacuationEventService.js';
 import { useMobileCenter } from '../../context/MobileCenterContext.jsx';
@@ -229,6 +230,13 @@ export default function MobileMonitor() {
         if (override.timestamp) dateFormatted = override.timestamp;
       }
 
+      const memberRooms = {};
+      (h.members || []).forEach((m) => {
+        if (m && typeof m === 'object' && m.name && m.room) {
+          memberRooms[m.name] = m.room;
+        }
+      });
+
       return {
         id: h.id || idx + 1,
         householdId: h.id,
@@ -241,6 +249,7 @@ export default function MobileMonitor() {
         timestamp: dateFormatted,
         status,
         members: allNames,
+        memberRooms,
         latestLog,
         stubCode: h.stubCode,
         stubIssued: !!h.stubIssued,
@@ -942,9 +951,82 @@ export default function MobileMonitor() {
               </button>
             </div>
 
-            {activeFamily.members.map((member) => (
+            {activeFamily.members.map((member) => {
+              const memberRoomOverride = activeFamily.memberRooms?.[member] || '';
+              const centerObj = centers.find((c) => c.id === activeFamily.centerId || c.name === activeFamily.center || c.displayName === activeFamily.center);
+              const centerRoomList = centerObj?.rooms || [];
+              return (
               <div key={member} className="vin-mob-profile-card" style={{ padding: 14, gap: 10 }}>
-                <span style={{ fontWeight: 700, fontSize: '.95rem' }}>{member}</span>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={{ fontWeight: 700, fontSize: '.95rem' }}>{member}</span>
+                  <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
+                    <select
+                      aria-label={`Room for ${member}`}
+                      value={memberRoomOverride}
+                      onChange={async (e) => {
+                        const nextRoom = e.target.value;
+                        setActiveFamily((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                memberRooms: {
+                                  ...(prev.memberRooms || {}),
+                                  [member]: nextRoom,
+                                },
+                              }
+                            : prev
+                        );
+                        const hhId = activeFamily.householdId || activeFamily.id;
+                        const hh = centerHouseholds.find((h) => h.id === hhId);
+                        if (hh) {
+                          const updatedMembers = (hh.members || []).map((m) =>
+                            typeof m === 'object' && m.name === member
+                              ? { ...m, room: nextRoom }
+                              : m
+                          );
+                          try {
+                            await updateHousehold(hh.id, { ...hh, members: updatedMembers });
+                          } catch (err) {
+                            console.warn('Could not update member room:', err);
+                          }
+                        }
+                      }}
+                      style={{
+                        appearance: 'none',
+                        WebkitAppearance: 'none',
+                        fontSize: '.8rem',
+                        fontWeight: 700,
+                        color: memberRoomOverride ? '#6d28d9' : '#334155',
+                        backgroundColor: memberRoomOverride ? '#f3e8ff' : '#f8fafc',
+                        border: memberRoomOverride ? '1px solid #c4b5fd' : '1px solid #cbd5e1',
+                        padding: '6px 28px 6px 12px',
+                        minHeight: 34,
+                        borderRadius: 999,
+                        cursor: 'pointer',
+                        maxWidth: 180,
+                      }}
+                    >
+                      <option value="">{activeFamily.room || 'Unassigned'}</option>
+                      {centerRoomList.map((r) => {
+                        const val = r.name || r.id;
+                        return (
+                          <option key={r.dbId || r.id} value={val}>
+                            {val}
+                          </option>
+                        );
+                      })}
+                    </select>
+                    <ChevronDown
+                      size={14}
+                      style={{
+                        position: 'absolute',
+                        right: 10,
+                        pointerEvents: 'none',
+                        color: memberRoomOverride ? '#6d28d9' : '#64748b',
+                      }}
+                    />
+                  </div>
+                </div>
                 <div className="vin-mob-attendance-group">
                   {[
                     { key: 'Accounted For', label: 'Present',  cls: 'active-accounted' },
@@ -972,7 +1054,8 @@ export default function MobileMonitor() {
                   </span>
                 </div>
               </div>
-            ))}
+              );
+            })}
 
             {/* Household Status selector */}
             <div className="vin-mob-input-group" style={{ marginTop: 12 }}>
