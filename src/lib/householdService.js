@@ -2161,7 +2161,11 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
     if (!preservePlacement) {
       payload.center_id = centerId || null;
       payload.room_id = roomId;
-      payload.evacuee_status = isAssignedToRoom(centerId, roomId) ? 'Active' : 'Not Active';
+      payload.evacuee_status = formData.evacueeStatus === 'Decamped'
+        ? 'Decamped'
+        : (isAssignedToRoom(centerId, roomId) ? 'Active' : 'Not Active');
+    } else if (formData.evacueeStatus === 'Decamped') {
+      payload.evacuee_status = 'Decamped';
     }
 
     let memberPlacementChanged = false;

@@ -20,6 +20,7 @@ import {
   issueHouseholdStub,
   searchHouseholdsFromDatabase,
   getHouseholdReliefHistory,
+  updateHousehold,
   updateHouseholdMemberRoomAssignments,
   getHouseholdRoomSummary,
   HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT,
