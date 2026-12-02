@@ -283,6 +283,48 @@ export async function updateEvacuationCenter(centerId, {
 
 }
 
+export async function deleteEvacuationCenter(centerId) {
+  if (!centerId) throw new Error('Evacuation center ID is required.');
+
+  const { data, error } = await supabase
+    .from('evacuation_centers')
+    .delete()
+    .eq('id', centerId)
+    .select('id')
+    .maybeSingle();
+
+  if (error?.code === '23503') {
+    throw new Error(
+      'Cannot delete this evacuation center because existing records still reference it. Reassign or remove those records first.'
+    );
+  }
+  if (error) throw error;
+  if (!data) {
+    throw new Error('Evacuation center was not found or you do not have permission to delete it.');
+  }
+
+  try {
+    const cached = localStorage.getItem(STORAGE_KEY);
+    if (cached) {
+      const centers = JSON.parse(cached);
+      if (Array.isArray(centers)) {
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify(centers.filter((center) => center.id !== centerId))
+        );
+      }
+    }
+
+    const customRoomNames = getCustomRoomNamesMap();
+    delete customRoomNames[centerId];
+    localStorage.setItem(ROOM_NAMES_KEY, JSON.stringify(customRoomNames));
+  } catch (cacheError) {
+    console.warn('Could not update evacuation-center cache after deletion:', cacheError);
+  }
+
+  return data;
+}
+
 function getCachedCenters() {
   try {
     const cached = localStorage.getItem(STORAGE_KEY);

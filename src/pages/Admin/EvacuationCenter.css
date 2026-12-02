@@ -334,6 +334,38 @@
   background: #e2e8f0;
 }
 
+.vin-btn-delete-center {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 18px;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: #fff;
+  color: #b91c1c;
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.vin-btn-delete-center:hover:not(:disabled) {
+  background: #fef2f2;
+  border-color: #f87171;
+}
+
+.vin-btn-delete-center:focus-visible {
+  outline: 3px solid rgba(220, 38, 38, 0.35);
+  outline-offset: 2px;
+}
+
+.vin-btn-delete-center:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
 .vin-btn-submit {
   background: #e5b834;
   border: none;
@@ -940,6 +972,15 @@
   border-bottom-right-radius: 20px;
 }
 
+.vin-center-delete-error {
+  padding: 10px 14px;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 0.85rem;
+}
+
 .vin-btn-switch-edit {
   display: inline-flex;
   align-items: center;
@@ -957,7 +998,7 @@
 }
 
 .vin-btn-switch-edit:hover {
-  background: #1f563b;
+  background: linear-gradient(135deg, #6d28d9 0%, #5b21b6 100%);
 }
 
 @media (max-width: 640px) {

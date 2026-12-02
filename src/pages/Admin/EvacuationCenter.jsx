@@ -1,7 +1,7 @@
 import { useState, useMemo, useContext } from 'react';
 import {
   MapPin, Plus, X, ChevronLeft, ChevronRight,
-  Building, Edit3, DoorOpen, CheckCircle2, Save, Info,
+  Building, Edit3, DoorOpen, Save, Info,
   Trash2, ChevronDown, ChevronUp,
 } from 'lucide-react';
 import './EvacuationCenter.css';
@@ -9,9 +9,11 @@ import './AdminFeatures.css';
 import {
   useEvacuationCenters,
   createEvacuationCenter,
+  deleteEvacuationCenter,
   updateEvacuationCenter,
 } from '../../lib/evacuationCenters.js';
 import { AdminFilterModal, AdminFilterBar } from '../../components/AdminFilterModal.jsx';
+import { ConfirmModal } from '../../components/ConfirmModal.jsx';
 import {
   getHouseholdRoomOccupancy,
   useEventRoomPlacements,
@@ -24,7 +26,7 @@ import AdminSearchInput from '../../components/AdminSearchInput.jsx';
 export default function EvacuationCenter() {
   const { selectedEvent } = useContext(EventContext);
   const { centers: dbCenters, refetch } = useEvacuationCenters();
-  const { households } = useHouseholds(dbCenters);
+  const { households } = useHouseholds(dbCenters, { fetchAll: true });
   const { rooms: databaseRooms, refresh: refreshRooms } = useRooms(dbCenters);
   const { placements } = useEventRoomPlacements(selectedEvent?.id);
   const [search, setSearch] = useState('');
@@ -106,6 +108,9 @@ export default function EvacuationCenter() {
       };
     });
   }, [dbCenters, databaseRooms, households, placements, selectedEvent?.id]);
+  const selectedCenterData = selectedCenter
+    ? centers.find((center) => center.id === selectedCenter.id) || selectedCenter
+    : null;
 
   /* Filter and dynamic alphabetical sorting */
   const filtered = useMemo(() => {
@@ -616,11 +621,15 @@ export default function EvacuationCenter() {
       {/* ── Center Details & Room Renaming Pop-up Modal ── */}
       {selectedCenter && (
         <CenterDetailsModal
-          center={selectedCenter}
+          center={selectedCenterData}
           databaseRooms={databaseRooms}
           centersList={dbCenters}
           onClose={() => setSelectedCenter(null)}
           onSaveSuccess={async () => {
+            if (refetch) await refetch();
+            await refreshRooms();
+          }}
+          onDeleteSuccess={async () => {
             if (refetch) await refetch();
             await refreshRooms();
           }}
@@ -633,10 +642,19 @@ export default function EvacuationCenter() {
 /* ──────────────────────────────────────────────
    Center Details & Room Management Modal
    ────────────────────────────────────────────── */
-function CenterDetailsModal({ center, databaseRooms, centersList, onClose, onSaveSuccess }) {
+function CenterDetailsModal({
+  center,
+  databaseRooms,
+  centersList,
+  onClose,
+  onSaveSuccess,
+  onDeleteSuccess,
+}) {
   const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'edit'
   const [isSaving, setIsSaving] = useState(false);
-  const [saveSuccess, setSaveSuccess] = useState(false);
+  const [isDeletingCenter, setIsDeletingCenter] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [showSaveSuccess, setShowSaveSuccess] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   const [form, setForm] = useState({
@@ -811,13 +829,10 @@ function CenterDetailsModal({ center, databaseRooms, centersList, onClose, onSav
         ])),
       });
 
-      setSaveSuccess(true);
       if (onSaveSuccess) {
         await onSaveSuccess();
       }
-      setTimeout(() => {
-        onClose();
-      }, 700);
+      setShowSaveSuccess(true);
     } catch (err) {
       console.error('Failed to update center:', err);
       setErrorMsg('Failed to save changes. Please try again.');
@@ -826,9 +841,28 @@ function CenterDetailsModal({ center, databaseRooms, centersList, onClose, onSav
     }
   };
 
+  const handleDeleteCenter = async () => {
+    if (isDeletingCenter) return;
+    setIsDeletingCenter(true);
+    setErrorMsg('');
+    try {
+      await deleteEvacuationCenter(center.id);
+      setShowDeleteConfirm(false);
+      if (onDeleteSuccess) await onDeleteSuccess();
+      onClose();
+    } catch (err) {
+      console.error('Failed to delete evacuation center:', err);
+      setErrorMsg(err.message || 'Failed to delete evacuation center. Please try again.');
+      setShowDeleteConfirm(false);
+    } finally {
+      setIsDeletingCenter(false);
+    }
+  };
+
   return (
-    <div className="vin-modal-overlay" onClick={onClose}>
-      <div className="vin-center-details-modal" onClick={(e) => e.stopPropagation()}>
+    <>
+      <div className="vin-modal-overlay" onClick={onClose}>
+        <div className="vin-center-details-modal" onClick={(e) => e.stopPropagation()}>
         {/* Header */}
         <div className="vin-center-details-header">
           <div>
@@ -870,6 +904,12 @@ function CenterDetailsModal({ center, databaseRooms, centersList, onClose, onSav
         {/* Tab 1: Overview */}
         {activeTab === 'overview' && (
           <div className="vin-center-modal-body">
+            {errorMsg && (
+              <div role="alert" className="vin-center-delete-error">
+                {errorMsg}
+              </div>
+            )}
+
             {/* Stats Grid */}
             <div className="vin-center-stats-grid">
               <div className="vin-center-stat-box">
@@ -954,13 +994,6 @@ function CenterDetailsModal({ center, databaseRooms, centersList, onClose, onSav
                   {errorMsg}
                 </div>
               )}
-              {saveSuccess && (
-                <div style={{ padding: '10px 14px', background: '#f3e8ff', color: '#6b21a8', borderRadius: 8, fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <CheckCircle2 size={16} />
-                  <span>Center and room details updated successfully!</span>
-                </div>
-              )}
-
               {/* General Info Fields */}
               <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 14 }}>
                 <div className="vin-form-group" style={{ margin: 0 }}>
@@ -1164,8 +1197,17 @@ function CenterDetailsModal({ center, databaseRooms, centersList, onClose, onSav
         {/* Footer for Overview tab */}
         {activeTab === 'overview' && (
           <div className="vin-center-modal-footer">
-            <button type="button" className="vin-btn-cancel" onClick={onClose}>
-              Close
+            <button
+              type="button"
+              className="vin-btn-delete-center"
+              onClick={() => {
+                setErrorMsg('');
+                setShowDeleteConfirm(true);
+              }}
+              disabled={isDeletingCenter}
+            >
+              <Trash2 size={15} />
+              <span>Delete Center</span>
             </button>
             <button
               type="button"
@@ -1177,7 +1219,36 @@ function CenterDetailsModal({ center, databaseRooms, centersList, onClose, onSav
             </button>
           </div>
         )}
+        </div>
       </div>
-    </div>
+      <ConfirmModal
+        isOpen={showDeleteConfirm}
+        title="Delete evacuation center?"
+        message={`Are you sure you want to permanently delete ${center.displayName || center.name}? This cannot be undone. Related records are not deleted automatically and may prevent deletion.`}
+        confirmLabel={isDeletingCenter ? 'Deleting...' : 'Delete Center'}
+        cancelLabel="Keep Center"
+        variant="danger"
+        onConfirm={handleDeleteCenter}
+        onCancel={() => {
+          if (!isDeletingCenter) setShowDeleteConfirm(false);
+        }}
+      />
+      <ConfirmModal
+        isOpen={showSaveSuccess}
+        title="Changes saved"
+        message={`${center.displayName || center.name} and its room details were updated successfully.`}
+        confirmLabel="Done"
+        showCancelButton={false}
+        variant="success"
+        onConfirm={() => {
+          setShowSaveSuccess(false);
+          onClose();
+        }}
+        onCancel={() => {
+          setShowSaveSuccess(false);
+          onClose();
+        }}
+      />
+    </>
   );
 }
