@@ -132,9 +132,19 @@
   border: 1.5px solid #e2e8f0;
   border-radius: 16px;
   padding: 14px 16px;
+  width: 100%;
+  box-sizing: border-box;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
   transition: all 0.18s ease;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+
+.vin-mob-center-card:focus-visible {
+  outline: 3px solid #7c3aed;
+  outline-offset: 2px;
 }
 
 .vin-mob-center-card:hover {
@@ -150,11 +160,13 @@
 
 /* Custom radio */
 .vin-mob-center-card-radio {
+  display: block;
   margin-top: 2px;
   flex-shrink: 0;
 }
 
 .vin-mob-center-card-radio-empty {
+  display: block;
   width: 22px;
   height: 22px;
   border: 2px solid #cbd5e1;
