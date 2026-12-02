@@ -69,6 +69,7 @@ export default function MobileMonitor() {
   const [reliefScanModal, setReliefScanModal] = useState(null);
   const [selectedLogDetails, setSelectedLogDetails] = useState(null);
   const [toastMsg, setToastMsg] = useState('');
+  const [isSavingMonitor, setIsSavingMonitor] = useState(false);
   const [monitorForm, setMonitorForm] = useState({
     householdStatus: 'Present',
     remarks: '',
@@ -357,27 +358,16 @@ export default function MobileMonitor() {
   };
 
   const handleSaveUpdate = async () => {
-    if (!activeFamily) return;
+    if (!activeFamily || isSavingMonitor) return;
     const presentCount = Object.values(attendance).filter((s) => s === 'Accounted For').length;
     const lateCount = Object.values(attendance).filter((s) => s === 'Late').length;
     const absentCount = Object.values(attendance).filter((s) => s === 'Absent').length;
     const totalCount = activeFamily.members.length;
-
-    // Optimistic local override
-    setAttendanceOverrides((prev) => ({
-      ...prev,
-      [activeFamily.id]: {
-        status: monitorForm.householdStatus,
-        ratio: `${presentCount + lateCount}/${totalCount}`,
-        timestamp: 'Just now',
-      },
-    }));
-
     const familyToSave = activeFamily;
-    setActiveFamily(null);
+    setIsSavingMonitor(true);
 
     try {
-      await recordMonitoringLog({
+      const savedLog = await recordMonitoringLog({
         householdId: familyToSave.householdId || familyToSave.id,
         centerId: familyToSave.centerId,
         roomId: familyToSave.roomId,
@@ -395,9 +385,26 @@ export default function MobileMonitor() {
         lateCount,
         remarks: monitorForm.remarks,
       });
+      setAttendanceOverrides((prev) => ({
+        ...prev,
+        [familyToSave.id]: {
+          status: monitorForm.householdStatus,
+          ratio: `${presentCount + lateCount}/${totalCount}`,
+          timestamp: 'Just now',
+        },
+      }));
+      setActiveFamily(null);
+      setToastMsg(savedLog.isOffline
+        ? 'Monitoring update saved offline and queued to sync.'
+        : 'Monitoring update saved.');
+      window.setTimeout(() => setToastMsg(''), 4000);
       refreshLogs();
     } catch (err) {
-      console.warn('Could not save monitoring log to Supabase:', err);
+      console.error('Could not save monitoring log:', err);
+      setToastMsg(`Could not save monitoring update: ${err.message || 'Please try again.'}`);
+      window.setTimeout(() => setToastMsg(''), 6000);
+    } finally {
+      setIsSavingMonitor(false);
     }
   };
 
@@ -585,8 +592,11 @@ export default function MobileMonitor() {
     <div className="vin-mob-page">
       {/* Floating Toast notification */}
       {toastMsg && (
-        <div className="vin-room-toast">
-          <CheckCircle2 size={16} />
+        <div
+          className={`vin-room-toast ${toastMsg.startsWith('Could not save monitoring update:') ? 'vin-room-toast--error' : ''}`}
+          role={toastMsg.startsWith('Could not save monitoring update:') ? 'alert' : 'status'}
+        >
+          {toastMsg.startsWith('Could not save monitoring update:') ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
           <span>{toastMsg}</span>
         </div>
       )}
@@ -1091,9 +1101,11 @@ export default function MobileMonitor() {
               type="button"
               className="vin-mob-sheet-submit-btn"
               onClick={handleSaveUpdate}
+              disabled={isSavingMonitor}
+              aria-busy={isSavingMonitor}
               style={{ marginTop: 12 }}
             >
-              Save Monitoring Update
+              {isSavingMonitor ? 'Saving Monitoring Update…' : 'Save Monitoring Update'}
             </button>
 
           </div>

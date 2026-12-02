@@ -6,6 +6,32 @@ const LOCAL_STORAGE_KEY = 'vinzons_cached_monitoring_logs';
 const MONITORING_CACHE_TTL_MS = 30_000;
 const monitoringLogsCache = new Map();
 
+function notifyMonitoringLogsChanged() {
+  if (typeof BroadcastChannel !== 'undefined') {
+    const channel = new BroadcastChannel('vinzons-monitoring-logs');
+    channel.postMessage({ type: 'updated' });
+    channel.close();
+  }
+}
+
+function isAuthorizationError(error) {
+  return (
+    error?.code === '42501' ||
+    error?.status === 401 ||
+    error?.status === 403 ||
+    /row-level security|permission denied|not authorized/i.test(error?.message || '')
+  );
+}
+
+function isNetworkError(error) {
+  if (!isOnline()) return true;
+  if (error?.status === 0) return true;
+  return (
+    error instanceof TypeError &&
+    /failed to fetch|network|load failed/i.test(error.message || '')
+  );
+}
+
 function readMonitoringLogsCache(cacheKey) {
   const cached = monitoringLogsCache.get(cacheKey);
   if (cached) return cached;
@@ -337,11 +363,7 @@ export async function recordMonitoringLog(logData) {
   // 2. If offline, queue mutation
   if (!isOnline()) {
     await queuePendingMutation('LOG_MONITORING', 'monitoring_logs', { logData, tempId });
-    if (typeof BroadcastChannel !== 'undefined') {
-      const channel = new BroadcastChannel('vinzons-monitoring-logs');
-      channel.postMessage({ type: 'updated' });
-      channel.close();
-    }
+    notifyMonitoringLogsChanged();
     return localLog;
   }
 
@@ -381,20 +403,22 @@ export async function recordMonitoringLog(logData) {
       });
     } catch {}
 
-    if (typeof BroadcastChannel !== 'undefined') {
-      const channel = new BroadcastChannel('vinzons-monitoring-logs');
-      channel.postMessage({ type: 'updated' });
-      channel.close();
-    }
+    notifyMonitoringLogsChanged();
     return data;
   } catch (err) {
-    console.warn('Online monitoring log insert failed, falling back to offline queue:', err);
-    await queuePendingMutation('LOG_MONITORING', 'monitoring_logs', { logData, tempId });
-    if (typeof BroadcastChannel !== 'undefined') {
-      const channel = new BroadcastChannel('vinzons-monitoring-logs');
-      channel.postMessage({ type: 'updated' });
-      channel.close();
+    if (!isAuthorizationError(err) && isNetworkError(err)) {
+      console.warn('Network error while saving monitoring log; queueing for offline sync:', err);
+      await queuePendingMutation('LOG_MONITORING', 'monitoring_logs', { logData, tempId });
+      notifyMonitoringLogsChanged();
+      return localLog;
     }
-    return localLog;
+
+    try {
+      await db.monitoring_logs.delete(tempId);
+    } catch (cleanupError) {
+      console.error('Could not remove the failed local monitoring log:', cleanupError);
+    }
+    notifyMonitoringLogsChanged();
+    throw err;
   }
 }
