@@ -1,5 +1,5 @@
 import { useState, useMemo, useContext } from 'react';
-import { Building, ChevronLeft, ChevronRight, Users, X, ArrowRightLeft, Sparkles, AlertCircle, CheckCircle2, Clock } from 'lucide-react';
+import { Building, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Users, X, ArrowRightLeft, Sparkles, AlertCircle, CheckCircle2, Clock } from 'lucide-react';
 import './AdminFeatures.css';
 import './AdminHousehold.css';
 import {
