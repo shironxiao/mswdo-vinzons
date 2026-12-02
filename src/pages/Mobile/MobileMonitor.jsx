@@ -293,7 +293,11 @@ export default function MobileMonitor() {
         (room.roomId && getCenterRoomName(centers, effectiveCenterId, room.roomId)) ||
         (room.roomId ? 'Assigned room' : 'Unassigned')
       );
-      const displayRoom = roomSummary.isMultiple ? roomSummary.roomName : roomNames[0] || 'Unassigned';
+      const displayRoom = roomSummary.roomName !== 'Unassigned'
+        ? roomSummary.roomName
+        : roomSummary.roomId
+          ? getCenterRoomName(centers, effectiveCenterId, roomSummary.roomId) || 'Assigned room'
+          : 'Unassigned';
 
       // Find most recent monitoring log for this household
       const latestLog = centerLogs.find((l) => l.householdId === h.id);

@@ -179,12 +179,11 @@ function getMemberCategoryText(categories) {
 
 function getHouseholdRoomLabel(household, centers) {
   const summary = getHouseholdRoomSummary(household);
-  if (summary.isMultiple) return summary.roomName;
-  const room = summary.rooms[0];
-  const roomName = room?.roomName ||
-    (room?.roomId && getCenterRoomName(centers, household?.centerId, room.roomId));
+  const roomName = summary.roomName !== 'Unassigned'
+    ? summary.roomName
+    : summary.roomId && getCenterRoomName(centers, household?.centerId, summary.roomId);
   if (roomName) return roomName;
-  if (room?.roomId && room.roomId !== household?.roomId) return 'Assigned room';
+  if (summary.roomId && summary.roomId !== household?.roomId) return 'Assigned room';
   return household?.room || 'Unassigned';
 }
 

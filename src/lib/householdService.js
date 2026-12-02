@@ -282,7 +282,10 @@ export function getHouseholdRoomSummary(
       : {
           ...member,
           roomId: member.roomId || member.room_id || member.room?.id || null,
-          roomName: member.roomName || member.room?.room_name || null,
+          roomName: member.roomName ||
+            member.room_name ||
+            member.room?.room_name ||
+            (typeof member.room === 'string' ? member.room : null),
           relationship: member.relationship || member.relationship_to_head,
           isHead: member.isHead || member.is_household_head,
         })
@@ -301,10 +304,27 @@ export function getHouseholdRoomSummary(
     });
   }
 
-  const roomsByKey = new Map();
-  members.forEach((member) => {
+  const resolveMemberRoom = (member) => {
     const roomId = member.roomId || fallbackRoomId || null;
     const roomName = member.roomId ? member.roomName : fallbackRoomName;
+    return { roomId, roomName: roomName || null };
+  };
+
+  const headName = String(household.name || household.headName || household.head_name || '')
+    .trim()
+    .toLowerCase();
+  const headMember = members.find((member) =>
+    member.isHead ||
+    member.is_household_head ||
+    String(member.relationship || '').trim().toLowerCase() === 'head' ||
+    String(member.relationship_to_head || '').trim().toLowerCase() === 'head'
+  ) || members.find((member) =>
+    headName && getMemberName(member).toLowerCase() === headName
+  ) || members[0];
+
+  const roomsByKey = new Map();
+  members.forEach((member) => {
+    const { roomId, roomName } = resolveMemberRoom(member);
     const key = roomId
       ? `id:${roomId}`
       : roomName
@@ -317,16 +337,14 @@ export function getHouseholdRoomSummary(
   });
 
   const rooms = [...roomsByKey.values()];
-  if (rooms.length > 1) {
-    return { roomId: null, roomName: 'Multiple rooms', rooms, isMultiple: true };
-  }
-
-  const room = rooms[0] || { roomId: fallbackRoomId || null, roomName: fallbackRoomName || null };
+  const room = resolveMemberRoom(headMember) ||
+    rooms[0] ||
+    { roomId: fallbackRoomId || null, roomName: fallbackRoomName || null };
   return {
     roomId: room.roomId,
     roomName: room.roomName || 'Unassigned',
-    rooms: [room],
-    isMultiple: false,
+    rooms,
+    isMultiple: rooms.length > 1,
   };
 }
 
