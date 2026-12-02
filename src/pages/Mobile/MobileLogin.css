@@ -189,6 +189,23 @@
   transform: scale(0.98);
 }
 
+.vin-mobile-submit-btn:disabled {
+  cursor: wait;
+  opacity: 0.7;
+  transform: none;
+}
+
+.vin-mobile-login-error {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
 /* Switch to admin link */
 .vin-mobile-switch-box {
   margin-top: 24px;

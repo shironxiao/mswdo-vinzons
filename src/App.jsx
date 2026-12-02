@@ -2,7 +2,10 @@ import { Suspense, lazy, useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { EventProvider } from './context/EventContext.jsx';
 import { MobileCenterProvider } from './context/MobileCenterContext.jsx';
-import { getMobilePostLoginRoute, isMobileLoggedIn } from './auth/userAuth.jsx';
+import {
+  clearMobileSession,
+  verifyMobileSession,
+} from './auth/userAuth.jsx';
 import PWAInstallBanner from './components/PWAInstallBanner';
 import { getCurrentAdminAccount } from './lib/userAccountService.js';
 import { supabase } from './lib/supabase.js';
@@ -56,13 +59,43 @@ function RouteLoader() {
 }
 
 function MobileEntryRedirect() {
-  return <Navigate to={getMobilePostLoginRoute()} replace />;
+  return <Navigate to="/login" replace />;
 }
 
 function RequireMobileAuth({ children }) {
-  if (!isMobileLoggedIn()) {
-    return <Navigate to="/login" replace />;
-  }
+  const [access, setAccess] = useState('checking');
+
+  useEffect(() => {
+    let active = true;
+
+    const verifySession = async () => {
+      try {
+        const account = await verifyMobileSession();
+        if (active) setAccess(account ? 'allowed' : 'denied');
+      } catch (error) {
+        console.error('Could not verify mobile access:', error);
+        if (error.status === 401 || error.status === 403) {
+          const { error: signOutError } = await supabase.auth.signOut();
+          if (signOutError) console.error('Could not clear the ineligible mobile session:', signOutError);
+          clearMobileSession();
+        }
+        if (active) setAccess('denied');
+      }
+    };
+
+    verifySession();
+    const { data: authListener } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_OUT' && active) setAccess('denied');
+    });
+
+    return () => {
+      active = false;
+      authListener.subscription.unsubscribe();
+    };
+  }, []);
+
+  if (access === 'checking') return <RouteLoader />;
+  if (access !== 'allowed') return <Navigate to="/login" replace />;
   return children;
 }
 

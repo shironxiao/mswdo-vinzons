@@ -20,6 +20,8 @@ import './MobileLayout.css';
 export default function MobileLayout({ children }) {
   const navigate = useNavigate();
   const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const [logoutError, setLogoutError] = useState('');
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [autoSyncResult, setAutoSyncResult] = useState(null);
   const [showReconnectPrompt, setShowReconnectPrompt] = useState(false);
   const {
@@ -37,6 +39,21 @@ export default function MobileLayout({ children }) {
       : true
   );
   const [pendingCount, setPendingCount] = useState(0);
+
+  const handleLogout = async () => {
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
+    setLogoutError('');
+    try {
+      await logoutMobileSession();
+      setShowLogoutModal(false);
+      navigate('/login', { replace: true });
+    } catch (error) {
+      setLogoutError(error.message || 'Could not sign out. Please try again.');
+    } finally {
+      setIsLoggingOut(false);
+    }
+  };
 
   useEffect(() => {
     const handleOnline = async () => {
@@ -210,16 +227,15 @@ export default function MobileLayout({ children }) {
       <ConfirmModal
         isOpen={showLogoutModal}
         title="Log Out"
-        message="Are you sure you want to log out of your MSWDO Personnel account?"
-        confirmLabel="Log Out"
+        message={logoutError || 'Are you sure you want to log out of your MSWDO account?'}
+        confirmLabel={isLoggingOut ? 'Signing out...' : 'Log Out'}
         cancelLabel="Cancel"
         variant="warning"
-        onConfirm={() => {
+        onConfirm={handleLogout}
+        onCancel={() => {
           setShowLogoutModal(false);
-          logoutMobileSession();
-          navigate('/login', { replace: true });
+          setLogoutError('');
         }}
-        onCancel={() => setShowLogoutModal(false)}
       />
 
       {/* Global Evacuation Center Bottom Sheet Switcher */}

@@ -69,7 +69,9 @@ async function invokeUserManagement(action, payload = {}) {
         // Keep the Functions client error when the response has no JSON body.
       }
     }
-    throw new Error(message);
+    const serviceError = new Error(message);
+    serviceError.status = error.context?.status;
+    throw serviceError;
   }
   if (data?.error) throw new Error(data.error);
   if (!data) throw new Error('The user-management service returned no response.');
@@ -129,6 +131,15 @@ export function useUserAccounts(centersList = []) {
 export async function getCurrentAdminAccount(centersList = []) {
   const { account } = await invokeUserManagement('current');
   return normalizeUserAccount(account, centersList);
+}
+
+export async function getCurrentMobileAccount() {
+  const { account } = await invokeUserManagement('mobile-current');
+  const normalizedAccount = normalizeUserAccount(account);
+  if (!normalizedAccount) {
+    throw new Error('No matching User Management account was found.');
+  }
+  return normalizedAccount;
 }
 
 export async function createUserAccount(userData, centersList = []) {

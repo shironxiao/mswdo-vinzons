@@ -107,19 +107,34 @@ Deno.serve(async (request) => {
     const serviceClient = createClient(supabaseUrl, serviceRoleKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
+    const body = await request.json();
+    const action = body?.action;
+
     const { data: caller, error: callerError } = await serviceClient
       .from('user_accounts')
       .select('id, role, status')
       .eq('id', authData.user.id)
       .maybeSingle();
 
-    if (callerError) throw new RequestError(`Could not verify administrator access: ${callerError.message}`, 500);
+    if (callerError) throw new RequestError(`Could not verify user account access: ${callerError.message}`, 500);
+
+    if (action === 'mobile-current') {
+      if (!caller || caller.status !== 'Active') {
+        throw new RequestError('Only active accounts listed in User Management can use Mobile Login.', 403);
+      }
+
+      const { data: account, error } = await serviceClient
+        .from('user_accounts')
+        .select(accountSelect)
+        .eq('id', authData.user.id)
+        .single();
+      if (error) throw new RequestError(`Could not load mobile account profile: ${error.message}`, 500);
+      return respond({ account });
+    }
+
     if (!caller || caller.role !== 'MSWD Officer' || caller.status !== 'Active') {
       throw new RequestError('An active MSWD Officer account is required to manage users.', 403);
     }
-
-    const body = await request.json();
-    const action = body?.action;
 
     if (action === 'current') {
       const { data, error } = await serviceClient
