@@ -1882,13 +1882,13 @@ export default function Household() {
                             <LogOut size={18} /> Mark as Decamped
                           </button>
                         ) : (
-                          /* Not checked in → Check-In */
+                          /* Not checked in → Assign */
                           <button
                             type="button"
-                            className="vin-hh-btn vin-hh-btn--checkin"
+                            className="vin-hh-btn vin-hh-btn--assign"
                             onClick={(e) => openCheckIn(item, e)}
                           >
-                            <CheckCircle2 size={18} /> Check-In
+                            <CheckCircle2 size={18} /> Assign
                           </button>
                         )
                       )}

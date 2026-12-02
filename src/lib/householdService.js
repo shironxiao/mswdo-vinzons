@@ -2480,7 +2480,8 @@ export async function decampHousehold(householdId, eventId = null) {
   const { error: hErr } = await supabase
     .from('households')
     .update({
-      evacuee_status: 'Decamped',
+      evacuee_status: 'Not Active',
+      room_id: null,
       updated_at: new Date().toISOString(),
     })
     .eq('id', householdId);
