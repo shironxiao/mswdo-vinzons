@@ -334,27 +334,31 @@ export default function EvacueeMonitoring() {
 
     if (!record.household?.id) return;
 
-    try {
-      const details = await fetchHouseholdDetails(record.household.id, centers);
-      if (requestId === selectedHouseholdDetailsRequest.current) {
-        setSelectedHouseholdDetails(details || record.household);
-      }
-      const members = await fetchHouseholdMembers(record.household.id);
-      if (requestId === selectedHouseholdDetailsRequest.current) {
-        setSelectedHouseholdMembers(
-          members.length ? members : details?.members || record.household?.members || []
-        );
-      }
-    } catch (error) {
-      console.error('Could not load household member details:', error);
-      if (requestId === selectedHouseholdDetailsRequest.current) {
-        setHouseholdDetailsError(error.message || 'Could not load household member details.');
-      }
-    } finally {
-      if (requestId === selectedHouseholdDetailsRequest.current) {
-        setIsLoadingHouseholdDetails(false);
-      }
+    const [detailsResult, membersResult] = await Promise.allSettled([
+      fetchHouseholdDetails(record.household.id, centers),
+      fetchHouseholdMembers(record.household.id),
+    ]);
+
+    if (requestId !== selectedHouseholdDetailsRequest.current) return;
+
+    const details = detailsResult.status === 'fulfilled' ? detailsResult.value : null;
+    if (details) setSelectedHouseholdDetails(details);
+
+    const members = membersResult.status === 'fulfilled' && membersResult.value.length
+      ? membersResult.value
+      : details?.members || record.household?.members || [];
+    setSelectedHouseholdMembers(members);
+
+    const loadErrors = [detailsResult, membersResult]
+      .filter((result) => result.status === 'rejected')
+      .map((result) => result.reason);
+    if (loadErrors.length) {
+      loadErrors.forEach((error) => console.error('Could not load household member details:', error));
+      setHouseholdDetailsError(
+        'Some household details could not be refreshed. Showing the member information that was available.'
+      );
     }
+    setIsLoadingHouseholdDetails(false);
   };
 
   const closeRoundDetails = () => {
@@ -460,6 +464,7 @@ export default function EvacueeMonitoring() {
     return {
       ...loggedMember,
       member_id: loggedMember?.member_id || member.id,
+      room_id: loggedMember?.room_id || member.roomId || null,
       name: member.name,
       isHead: member.isHead,
       status: loggedMember?.status || 'Not Recorded',
@@ -890,24 +895,43 @@ export default function EvacueeMonitoring() {
                   const memName = typeof m === 'string' ? m : m.name;
                   const memStatus = typeof m === 'string' ? 'Accounted For' : (m.status || 'Accounted For');
                   const checkInTime = m.check_in_time;
-                  const roomName = m.room_name ||
-                    getCenterRoomName(
-                      centers,
-                      selectedRecord.centerId || selectedRecord.household?.centerId,
-                      m.room_id
-                    ) ||
-                    (!m.room_id ? selectedRecord.room : null) ||
-                    'Unassigned';
                   const memberProfile = m.member_id
                     ? selectedHouseholdMembers.find((member) => (
                         typeof member !== 'string' && member.id === m.member_id
+                      )) || selectedHouseholdMembers.find((member) => (
+                        typeof member !== 'string' &&
+                        normalizeMemberName(member.name) === normalizeMemberName(memName)
                       ))
                     : selectedHouseholdMembers.find((member) => (
                         typeof member !== 'string' &&
                         normalizeMemberName(member.name) === normalizeMemberName(memName)
                       ));
-                  const memberDetails = memberProfile && typeof memberProfile !== 'string'
-                    ? getHouseholdPersonDetails(memberProfile, {
+                  const roomId = m.room_id || memberProfile?.roomId || null;
+                  const roomName = m.room_name ||
+                    getCenterRoomName(
+                      centers,
+                      selectedRecord.centerId || selectedRecord.household?.centerId,
+                      roomId
+                    ) ||
+                    (!roomId ? selectedRecord.room : null) ||
+                    'Unassigned';
+                  const personProfile = memberProfile && typeof memberProfile !== 'string'
+                    ? memberProfile
+                    : m.isHead
+                      ? {
+                          age: selectedHousehold?.age,
+                          sex: selectedHousehold?.sex,
+                          relationship: 'Head',
+                          occupation: selectedHousehold?.headOccupation,
+                          vulnerabilities: selectedHousehold?.vulnerabilities,
+                          roomName,
+                        }
+                      : null;
+                  const memberDetails = personProfile
+                    ? getHouseholdPersonDetails({
+                        ...personProfile,
+                        roomName,
+                      }, {
                         includeVulnerabilities: true,
                         includeHouseholdCharacteristics: true,
                         household: selectedHousehold,
@@ -937,9 +961,11 @@ export default function EvacueeMonitoring() {
                               Head
                             </span>
                           )}
-                          <div style={{ fontSize: '.75rem', color: '#475569', marginTop: 2 }}>
-                            Room: {roomName}
-                          </div>
+                          {memberDetails.length === 0 && (
+                            <div style={{ fontSize: '.75rem', color: '#475569', marginTop: 2 }}>
+                              Room: {roomName}
+                            </div>
+                          )}
                           {checkInTime && (
                             <div style={{ fontSize: '.75rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
                               <Clock size={12} /> Checked in: {checkInTime}

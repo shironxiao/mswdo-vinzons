@@ -32,7 +32,7 @@ export function getHouseholdPersonDetails(
     ['Occupation', person.occupation || person.headOccupation],
     ['Barangay', household?.barangay],
     ['Purok / Sitio', household?.purok],
-    ['Room', household?.room],
+    ['Room', person.roomName || person.room || household?.room],
     ['Vulnerabilities', person.vulnerabilities],
     ['Monthly income', person.monthlyIncome],
     ['Worked in DOLE before', person.hasWorkedDole],

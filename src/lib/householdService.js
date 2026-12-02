@@ -2267,13 +2267,16 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
       }
     }
     notifyHouseholdChanges();
+    return { id, isOffline: false };
   } catch (err) {
+    if (!isNetworkFailure(err)) throw err;
     console.warn('Cloud updateHousehold failed, queued offline mutation:', err);
     await queuePendingMutation('UPDATE_HOUSEHOLD', 'households', {
       id,
       formData,
       preservePlacement,
     });
+    return { id, isOffline: true };
   }
 }
 
@@ -2893,11 +2896,18 @@ export async function transferHouseholdRoom({
 }
 
 export async function decampHousehold(householdId, eventId = null) {
+  const decampedAt = new Date().toISOString();
+  const { error: memberRoomError } = await supabase
+    .from('household_members')
+    .update({ room_id: null })
+    .eq('household_id', householdId);
+  if (memberRoomError) throw memberRoomError;
+
   let placementUpdate = supabase
     .from('room_placements')
     .update({
       status: 'Decamped',
-      check_out_at: new Date().toISOString(),
+      check_out_at: decampedAt,
     })
     .eq('household_id', householdId)
     .eq('status', 'Evacuated');
@@ -2909,9 +2919,9 @@ export async function decampHousehold(householdId, eventId = null) {
   const { error: hErr } = await supabase
     .from('households')
     .update({
-      evacuee_status: 'Not Active',
+      evacuee_status: 'Decamped',
       room_id: null,
-      updated_at: new Date().toISOString(),
+      updated_at: decampedAt,
     })
     .eq('id', householdId);
 
