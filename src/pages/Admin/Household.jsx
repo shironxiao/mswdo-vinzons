@@ -45,7 +45,6 @@ import {
 } from '../../lib/householdService.js';
 import { useRooms } from '../../lib/roomService.js';
 import { EventContext } from '../../context/eventContext.js';
-import { importMasterlist } from '../../lib/masterlistImport.js';
 import AdminSearchInput from '../../components/AdminSearchInput.jsx';
 import HouseholdReviewModal, { HouseholdReviewDetails } from '../../components/HouseholdReviewModal.jsx';
 import {
@@ -59,6 +58,13 @@ import {
   openPrintWindow,
   chunkArray,
 } from '../../lib/stubPrintService.js';
+import {
+  preflightHouseholdImport,
+  commitHouseholdImport,
+} from '../../lib/householdImportService.js';
+import {
+  REVIEW_WORKBOOK_COLUMNS,
+} from '../../lib/householdWorkbookPreview.js';
 
 const ADMIN_HOUSEHOLD_DRAFT_KEY = 'mswdo.admin.household-registration-draft';
 const REGISTRATION_YES_NO_FIELDS = [
@@ -431,7 +437,6 @@ export default function Household() {
   const { placements, refresh: refreshPlacements } = useEventRoomPlacements(selectedEvent?.id);
 
   const [activeTab, setActiveTab] = useState('active');        // 'active' | 'masterlist'
-  const [showExportPicker, setShowExportPicker] = useState(false);
   const [filterStub, setFilterStub] = useState('All');         // 'All' | 'Issued' | 'Not Issued'
   const [filterCenter, setFilterCenter] = useState('All Centers');
   const [filterRoom, setFilterRoom] = useState('All Rooms');
@@ -480,6 +485,13 @@ export default function Household() {
   const [isImporting, setIsImporting] = useState(false);
   const [importMessage, setImportMessage] = useState('');
   const [importError, setImportError] = useState('');
+  const [importPreview, setImportPreview] = useState(null);
+  const [importPreflight, setImportPreflight] = useState(null);
+  const [isCheckingImport, setIsCheckingImport] = useState(false);
+  const [isCommittingImport, setIsCommittingImport] = useState(false);
+  const [importAcknowledged, setImportAcknowledged] = useState(false);
+  const [showImportConfirmation, setShowImportConfirmation] = useState(false);
+  const importFileInputRef = useRef(null);
   const [actionError, setActionError] = useState('');
   const [modalMode, setModalMode] = useState(null);            // 'register' | 'edit' | null
   const [showHouseholdReview, setShowHouseholdReview] = useState(false);
@@ -946,94 +958,156 @@ export default function Household() {
   };
 
   const handleImportFile = async (event) => {
-    const file = event.target.files?.[0];
+    const files = Array.from(event.target.files || []);
     event.target.value = '';
-    if (!file) return;
+    if (!files.length) return;
 
-    setIsImporting(true);
     setImportMessage('');
     setImportError('');
+    setImportPreview(null);
+    setImportPreflight(null);
+    setImportAcknowledged(false);
+    const maxFileSize = 20 * 1024 * 1024;
+    const totalFileSize = files.reduce((total, file) => total + file.size, 0);
+    if (files.some((file) => file.size > maxFileSize) || totalFileSize > 40 * 1024 * 1024) {
+      setImportError('Select Excel files no larger than 20 MB each and 40 MB total.');
+      return;
+    }
+
+    setIsImporting(true);
     try {
-      const importedCount = await importMasterlist(file);
-      await refreshHouseholds();
-      setActiveTab('masterlist');
-      setImportMessage(`${importedCount} household${importedCount === 1 ? '' : 's'} imported successfully.`);
+      const workbookFiles = await Promise.all(files.map(async (file) => ({
+        name: file.name,
+        buffer: await file.arrayBuffer(),
+      })));
+      const worker = new Worker(
+        new URL('../../workers/householdImport.worker.js', import.meta.url),
+        { type: 'module' }
+      );
+      const preview = await new Promise((resolve, reject) => {
+        worker.onmessage = ({ data }) => {
+          worker.terminate();
+          if (data.error) reject(new Error(data.error));
+          else resolve(data.preview);
+        };
+        worker.onerror = (error) => {
+          worker.terminate();
+          reject(new Error(error.message || 'Could not process the selected Excel files.'));
+        };
+        worker.postMessage({ files: workbookFiles }, workbookFiles.map((file) => file.buffer));
+      });
+      setImportPreview(preview);
+      setImportMessage(`Local preview ready for ${preview.counts.households.toLocaleString()} households.`);
     } catch (err) {
-      setImportError(err.message || 'Could not import the Excel masterlist.');
+      setImportError(err.message || 'Could not prepare the Excel review preview.');
     } finally {
       setIsImporting(false);
     }
   };
 
-  const exportHouseholdList = (exportType) => {
-    const isActiveExport = exportType === 'Active evacuees';
-    const exportHouseholds = isActiveExport ? activeEventHouseholds : households;
-    if (exportHouseholds.length === 0) {
-      setActionError(`There are no ${isActiveExport ? 'active evacuees' : 'households'} to export.`);
-      return;
-    }
-
-    setActionError('');
+  const handleImportPreflight = async () => {
+    if (!importPreview) return;
+    setIsCheckingImport(true);
+    setImportError('');
+    setImportPreflight(null);
+    setImportAcknowledged(false);
     try {
-      const householdRows = exportHouseholds.map((household) => ({
-        'Household Code': household.householdCode || household.code || household.id,
-        'Head of Family': household.name || '',
-        'Head Age': household.age ?? '',
-        'Head Sex': household.sex || '',
-        'Head Occupation': household.headOccupation || '',
-        'Family Size': household.familyCount || 1,
-        Barangay: household.barangay || '',
-        'Purok / Sitio': household.purok || '',
-        'Evacuation Center': household.center || '',
-        Room: household.room || '',
-        'Evacuee Status': household.evacueeStatus || '',
-        Vulnerabilities: (household.vulnerabilities || []).join('; '),
-        'Stub Code': household.stubCode || '',
-        'Stub Issued': household.stubIssued ? 'Yes' : 'No',
-      }));
-      const peopleRows = exportHouseholds.flatMap((household) => {
-        const householdCode = household.householdCode || household.code || household.id;
-        const sharedFields = {
-          'Household Code': householdCode,
-          'Head of Family': household.name || '',
-          Barangay: household.barangay || '',
-          'Purok / Sitio': household.purok || '',
-        };
-        return [
-          {
-            ...sharedFields,
-            Name: household.name || '',
-            Relationship: 'Head',
-            Age: household.age ?? '',
-            'Age Unit': 'Years',
-            Sex: household.sex || '',
-            Occupation: household.headOccupation || '',
-            Vulnerabilities: (household.vulnerabilities || []).join('; '),
-          },
-          ...(household.members || []).map((member) => ({
-            ...sharedFields,
-            Name: member.name || '',
-            Relationship: member.relationship || 'Member',
-            Age: member.ageValue ?? member.age ?? '',
-            'Age Unit': member.ageUnit || 'Years',
-            Sex: member.sex || '',
-            Occupation: member.occupation || '',
-            Vulnerabilities: (member.vulnerabilities || []).join('; '),
-          })),
-        ];
-      });
-
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(householdRows), 'Households');
-      XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(peopleRows), 'People');
-      const eventLabel = selectedEvent?.event_name || 'current_operation';
-      const safeLabel = (isActiveExport ? eventLabel : 'masterlist').replace(/[^a-z0-9]+/gi, '_');
-      const listLabel = isActiveExport ? 'Active_Evacuees' : 'Masterlist';
-      XLSX.writeFile(workbook, `${listLabel}_${safeLabel}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      const { preflight } = await preflightHouseholdImport(importPreview);
+      setImportPreflight(preflight);
+      if (!preflight?.ready) {
+        setImportError('Database validation found blocking issues. Review the details below before importing.');
+      }
     } catch (error) {
-      console.error('Could not export household list:', error);
-      setActionError(`Could not export the ${isActiveExport ? 'active evacuees' : 'masterlist'}: ${error.message || 'Unknown error'}`);
+      setImportError(error.message || 'Could not validate this batch against the database.');
+    } finally {
+      setIsCheckingImport(false);
     }
+  };
+
+  const handleCommitImport = async () => {
+    if (isCommittingImport || !importPreview || !importPreflight?.ready || !importAcknowledged) return;
+    setIsCommittingImport(true);
+    setImportError('');
+    try {
+      const { result } = await commitHouseholdImport(importPreview);
+      setImportMessage(
+        `Imported and verified ${Number(result.households).toLocaleString()} households and ${Number(result.members).toLocaleString()} people.`
+      );
+      setImportPreview(null);
+      setImportPreflight(null);
+      setImportAcknowledged(false);
+      setShowImportConfirmation(false);
+      setActiveTab('masterlist');
+      setCurrentPage(1);
+      setSearch('');
+      setFilterCenter('All Centers');
+      setFilterRoom('All Rooms');
+      setFilterStub('All');
+    } catch (error) {
+      setImportError(error.message || 'The household import failed. No records were committed.');
+    } finally {
+      setIsCommittingImport(false);
+    }
+  };
+
+  const downloadReviewWorkbook = () => {
+    if (!importPreview) return;
+
+    const workbook = XLSX.utils.book_new();
+    const appendReviewSheet = (name, columns, rows, transform = (row) => row) => {
+      const values = rows.map((row) => {
+        const transformed = transform(row);
+        return columns.map((column) => transformed[column] ?? '');
+      });
+      XLSX.utils.book_append_sheet(
+        workbook,
+        XLSX.utils.aoa_to_sheet([columns, ...values]),
+        name
+      );
+    };
+
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+      ['Household Consolidation Review Template'],
+      ['Purpose', 'Local review copy. The application sends records only when you request database validation and then confirm import.'],
+      ['Review', 'Confirm the values and source-column mappings below before confirming the import in the application.'],
+      ['Inferred values', 'When sex is missing, the existing import script name rules are applied and flagged. Missing or unclear age defaults to 0 as in the existing script and is flagged. Verify these values.'],
+      ['Unassigned locations', 'Barangay or purok values that cannot be determined are set to Unassigned and flagged for correction.'],
+      ['Unique code', 'Generated household codes are checked against the database before import and rechecked during the transaction.'],
+      ['Review status', 'Rows with inferred, defaulted, or unclear values are marked NEEDS CLARIFICATION. Other rows are PENDING.'],
+      ['Database-managed fields', 'Do not add id, created_at, or updated_at.'],
+    ]), 'Read_Me');
+    appendReviewSheet('Households_Review', REVIEW_WORKBOOK_COLUMNS.households, importPreview.households, (row) => ({
+      ...row,
+      vulnerabilities: (row.vulnerabilities || []).join('; '),
+    }));
+    appendReviewSheet('Members_Review', REVIEW_WORKBOOK_COLUMNS.members, importPreview.members, (row) => ({
+      ...row,
+      vulnerabilities: (row.vulnerabilities || []).join('; '),
+    }));
+    appendReviewSheet(
+      'Member_Profiles_Review',
+      REVIEW_WORKBOOK_COLUMNS.memberProfiles,
+      importPreview.memberProfiles,
+      (row) => ({
+        ...row,
+        gov_assistance_availed: (row.gov_assistance_availed || []).join('; '),
+      })
+    );
+    appendReviewSheet('Source_Column_Map', REVIEW_WORKBOOK_COLUMNS.sourceMap, importPreview.mappings);
+    appendReviewSheet(
+      'Household_Profiles_Review',
+      REVIEW_WORKBOOK_COLUMNS.householdProfiles,
+      importPreview.householdProfiles,
+      (row) => ({
+        ...row,
+        gov_assistance_availed: (row.gov_assistance_availed || []).join('; '),
+      })
+    );
+
+    XLSX.writeFile(
+      workbook,
+      `Household_Review_${new Date().toISOString().slice(0, 10)}.xlsx`
+    );
   };
 
   /* ── Register / Edit Form Handlers ── */
@@ -1350,15 +1424,22 @@ export default function Household() {
           <button
             type="button"
             className="vin-admin-btn-export"
-            onClick={() => {
-              setActionError('');
-              setShowExportPicker(true);
-            }}
-            disabled={households.length === 0 && activeEventHouseholds.length === 0}
+            onClick={() => importFileInputRef.current?.click()}
+            disabled={isImporting}
+            style={{ display: 'none' }}
           >
-            <Download size={16} />
-            <span>Export List</span>
+            <FileSpreadsheet size={16} />
+            <span>{isImporting ? 'Preparing preview...' : 'Import List'}</span>
           </button>
+          <input
+            ref={importFileInputRef}
+            type="file"
+            accept=".xlsx,.xls"
+            multiple
+            onChange={handleImportFile}
+            style={{ display: 'none' }}
+            aria-label="Select Excel household workbooks"
+          />
           <button
             type="button"
             className="vin-admin-btn-register"
@@ -1370,6 +1451,170 @@ export default function Household() {
         </div>
       </header>
 
+      {importPreview && (
+        <section className="vin-admin-hh-import-preview" aria-labelledby="vin-hh-import-preview-title">
+          <div className="vin-admin-hh-import-preview-header">
+            <div>
+              <h2 id="vin-hh-import-preview-title">Excel import review</h2>
+              <p>{importPreview.notice}</p>
+            </div>
+            <div className="vin-admin-hh-import-preview-actions">
+              <button type="button" className="vin-admin-btn-export" onClick={downloadReviewWorkbook}>
+                <Download size={16} />
+                <span>Download review workbook</span>
+              </button>
+              <button
+                type="button"
+                className="vin-admin-btn-export"
+                onClick={handleImportPreflight}
+                disabled={isCheckingImport || isCommittingImport || importPreview.counts.blockingIssues > 0}
+              >
+                <CheckCircle2 size={16} />
+                <span>{isCheckingImport ? 'Checking database...' : 'Validate against database'}</span>
+              </button>
+              <button
+                type="button"
+                className="vin-admin-hh-import-close"
+                onClick={() => {
+                  setImportPreview(null);
+                  setImportPreflight(null);
+                  setImportAcknowledged(false);
+                  setImportMessage('');
+                }}
+                disabled={isCommittingImport}
+                aria-label="Close import preview"
+              >
+                <X size={18} />
+              </button>
+            </div>
+          </div>
+
+          <div className="vin-admin-hh-import-counts">
+            <div><strong>{importPreview.counts.households.toLocaleString()}</strong><span>Households</span></div>
+            <div><strong>{importPreview.counts.members.toLocaleString()}</strong><span>People</span></div>
+            <div><strong>{importPreview.counts.householdProfiles.toLocaleString()}</strong><span>Household profiles</span></div>
+            <div><strong>{importPreview.counts.memberProfiles.toLocaleString()}</strong><span>Member profiles</span></div>
+            <div><strong>{importPreview.counts.inferredSex.toLocaleString()}</strong><span>Sex inferred</span></div>
+            <div><strong>{importPreview.counts.defaultedAges.toLocaleString()}</strong><span>Age defaulted to 0</span></div>
+            <div><strong>{importPreview.counts.unassignedBarangays.toLocaleString()}</strong><span>Unassigned barangays</span></div>
+            <div><strong>{importPreview.counts.unassignedPuroks.toLocaleString()}</strong><span>Unassigned puroks</span></div>
+            <div><strong>{importPreview.counts.issues.toLocaleString()}</strong><span>Review issues</span></div>
+          </div>
+
+          <div className="vin-admin-hh-import-sources">
+            <strong>Workbooks reviewed:</strong>
+            {importPreview.sources.map((source) => (
+              <span key={source.file}>
+                {source.file} — {source.households.toLocaleString()} households, {source.members.toLocaleString()} people
+              </span>
+            ))}
+          </div>
+
+          {Object.keys(importPreview.issueCounts).length > 0 && (
+            <div className="vin-admin-hh-import-issues">
+              <h3>Items needing review</h3>
+              <ul>
+                {Object.entries(importPreview.issueCounts).map(([code, count]) => (
+                  <li key={code}>{code.replace(/_/g, ' ')}: {count.toLocaleString()}</li>
+                ))}
+              </ul>
+              {importPreview.issues.length > 0 && (
+                <div className="vin-admin-hh-import-issue-examples">
+                  {importPreview.issues.slice(0, 8).map((issue, index) => (
+                    <p key={`${issue.file}-${issue.sheet}-${issue.row}-${index}`}>
+                      {issue.file}, {issue.sheet}, row {issue.row}: {issue.message}
+                    </p>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {importPreview.counts.blockingIssues > 0 && (
+            <div className="vin-admin-hh-import-preflight vin-admin-hh-import-preflight-blocked" role="alert">
+              <strong>Import blocked:</strong> resolve the blocking validation issues above and upload the corrected workbook.
+            </div>
+          )}
+
+          {importPreflight && (
+            <div className={`vin-admin-hh-import-preflight${importPreflight.ready ? '' : ' vin-admin-hh-import-preflight-blocked'}`}>
+              <h3>Database validation</h3>
+              {importPreflight.schema_errors?.length > 0 && (
+                <p>Required database tables or columns are missing: {importPreflight.schema_errors.join(', ')}</p>
+              )}
+              {importPreflight.duplicate_household_codes?.length > 0 && (
+                <p>
+                  {importPreflight.duplicate_household_codes.length.toLocaleString()} household code(s) already exist:
+                  {' '}{importPreflight.duplicate_household_codes.slice(0, 10).join(', ')}
+                  {importPreflight.duplicate_household_codes.length > 10 ? ', ...' : ''}
+                </p>
+              )}
+              {importPreflight.ready && (
+                <>
+                  <p>No household code duplicates were found. The database schema is ready for this batch.</p>
+                  {importPreflight.database_counts && (
+                    <p>
+                      Current database: {Number(importPreflight.database_counts.households).toLocaleString()} households,
+                      {' '}{Number(importPreflight.database_counts.members).toLocaleString()} people.
+                    </p>
+                  )}
+                  <label className="vin-admin-hh-import-acknowledge">
+                    <input
+                      type="checkbox"
+                      checked={importAcknowledged}
+                      onChange={(event) => setImportAcknowledged(event.target.checked)}
+                    />
+                    <span>
+                      I reviewed the summary and mappings. I understand that missing sex is inferred from names,
+                      missing age defaults to 0, unassigned locations require correction, and these values should be verified.
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    className="vin-admin-btn-register"
+                    onClick={() => setShowImportConfirmation(true)}
+                    disabled={!importAcknowledged || isCommittingImport}
+                  >
+                    Review and confirm import
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
+          <div className="vin-admin-hh-import-table-wrap">
+            <h3>Household sample (first 10)</h3>
+            <table>
+              <thead>
+                <tr>
+                  <th>Household code</th>
+                  <th>Head</th>
+                  <th>Barangay</th>
+                  <th>Purok</th>
+                  <th>Members</th>
+                  <th>Review status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {importPreview.households.slice(0, 10).map((household) => (
+                  <tr key={household.household_code}>
+                    <td>{household.household_code}</td>
+                    <td>{household.head_name}</td>
+                    <td>{household.barangay || 'Needs review'}</td>
+                    <td>{household.purok || 'Needs review'}</td>
+                    <td>{household.members.length.toLocaleString()}</td>
+                    <td>{household.review_status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="vin-admin-hh-import-safety-note">
+            No records are written until database validation passes and you confirm the import. Imports are atomic: a failed insert rolls back the full batch.
+          </p>
+        </section>
+      )}
+
       {householdFetchError && (
         <div role="alert" style={{ color: '#b91c1c', marginBottom: 12 }}>
           Could not load households from the database: {householdFetchError}
@@ -1377,22 +1622,6 @@ export default function Household() {
             Retry
           </button>
         </div>
-      )}
-
-      {showExportPicker && (
-        <ChoiceSelectSheet
-          selected=""
-          options={[
-            `Active evacuees (${activeEventHouseholds.length.toLocaleString()})`,
-            `Masterlist (${(dbTotalCount || households.length).toLocaleString()})`,
-          ]}
-          title="Choose a list to export"
-          onSelect={(choice) => exportHouseholdList(
-            choice.startsWith('Active evacuees') ? 'Active evacuees' : 'Masterlist'
-          )}
-          onClose={() => setShowExportPicker(false)}
-          allowEmpty={false}
-        />
       )}
 
       {/* ── View Tabs ── */}
@@ -2897,6 +3126,18 @@ export default function Household() {
         variant="warning"
         onConfirm={confirmDecamp}
         onCancel={() => setDecampTarget(null)}
+      />
+
+      <ConfirmModal
+        isOpen={showImportConfirmation}
+        title="Import reviewed household data?"
+        message={`This will add ${importPreview?.counts.households.toLocaleString() || 0} households and ${importPreview?.counts.members.toLocaleString() || 0} people. ${importPreview?.counts.inferredSex.toLocaleString() || 0} sex value(s) are inferred, ${importPreview?.counts.defaultedAges.toLocaleString() || 0} age value(s) default to 0, and ${((importPreview?.counts.unassignedBarangays || 0) + (importPreview?.counts.unassignedPuroks || 0)).toLocaleString()} location value(s) are unassigned. The whole batch will roll back if any database insert or verification fails.`}
+        confirmLabel={isCommittingImport ? 'Importing...' : 'Import and verify'}
+        variant="warning"
+        onConfirm={handleCommitImport}
+        onCancel={() => {
+          if (!isCommittingImport) setShowImportConfirmation(false);
+        }}
       />
 
       {/* ── Delete Confirmation Modal ── */}

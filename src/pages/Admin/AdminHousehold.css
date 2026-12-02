@@ -1747,3 +1747,227 @@
   background: #e2e8f0;
   color: #0f172a;
 }
+
+.vin-admin-hh-import-preview {
+  margin: 20px 0;
+  padding: 20px;
+  background: #ffffff;
+  border: 1px solid #dbe3ee;
+  border-radius: 14px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+
+.vin-admin-hh-import-preview-header,
+.vin-admin-hh-import-preview-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.vin-admin-hh-import-preview-header {
+  margin-bottom: 16px;
+}
+
+.vin-admin-hh-import-preview-header h2,
+.vin-admin-hh-import-issues h3,
+.vin-admin-hh-import-table-wrap h3 {
+  margin: 0;
+  color: #0f172a;
+}
+
+.vin-admin-hh-import-preview-header p {
+  margin: 5px 0 0;
+  color: #475569;
+  font-size: 0.88rem;
+}
+
+.vin-admin-hh-import-preview-actions {
+  flex-shrink: 0;
+}
+
+.vin-admin-hh-import-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  color: #475569;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.vin-admin-hh-import-close:hover {
+  background: #e2e8f0;
+}
+
+.vin-admin-hh-import-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.vin-admin-hh-import-counts > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+
+.vin-admin-hh-import-counts strong {
+  color: #0f172a;
+  font-size: 1.25rem;
+}
+
+.vin-admin-hh-import-counts span,
+.vin-admin-hh-import-sources {
+  color: #475569;
+  font-size: 0.82rem;
+}
+
+.vin-admin-hh-import-sources {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 16px;
+  overflow-wrap: anywhere;
+}
+
+.vin-admin-hh-import-issues {
+  margin: 12px 0 16px;
+  padding: 14px;
+  color: #7c2d12;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  border-radius: 10px;
+}
+
+.vin-admin-hh-import-issues h3 {
+  margin-bottom: 8px;
+  font-size: 0.95rem;
+}
+
+.vin-admin-hh-import-issues ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 20px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 0.84rem;
+}
+
+.vin-admin-hh-import-preflight {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0 16px;
+  padding: 14px;
+  color: #14532d;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 10px;
+}
+
+.vin-admin-hh-import-preflight h3,
+.vin-admin-hh-import-preflight p {
+  margin: 0;
+}
+
+.vin-admin-hh-import-preflight-blocked {
+  color: #7f1d1d;
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.vin-admin-hh-import-acknowledge {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: #334155;
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.vin-admin-hh-import-acknowledge input {
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  flex: 0 0 auto;
+}
+
+.vin-admin-hh-import-issue-examples {
+  max-height: 180px;
+  margin-top: 10px;
+  overflow: auto;
+  border-top: 1px solid #fed7aa;
+}
+
+.vin-admin-hh-import-issue-examples p {
+  margin: 8px 0;
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+
+.vin-admin-hh-import-table-wrap {
+  overflow-x: auto;
+}
+
+.vin-admin-hh-import-table-wrap h3 {
+  margin-bottom: 8px;
+  font-size: 0.95rem;
+}
+
+.vin-admin-hh-import-table-wrap table {
+  width: 100%;
+  min-width: 700px;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+
+.vin-admin-hh-import-table-wrap th,
+.vin-admin-hh-import-table-wrap td {
+  padding: 9px 10px;
+  border-bottom: 1px solid #e2e8f0;
+  text-align: left;
+}
+
+.vin-admin-hh-import-table-wrap th {
+  color: #334155;
+  background: #f8fafc;
+  font-weight: 700;
+}
+
+.vin-admin-hh-import-safety-note {
+  margin: 12px 0 0;
+  color: #475569;
+  font-size: 0.82rem;
+}
+
+@media (max-width: 640px) {
+  .vin-admin-hh-import-preview {
+    padding: 14px;
+  }
+
+  .vin-admin-hh-import-preview-header,
+  .vin-admin-hh-import-preview-actions {
+    align-items: flex-start;
+  }
+
+  .vin-admin-hh-import-preview-header {
+    flex-direction: column;
+  }
+
+  .vin-admin-hh-import-preview-actions {
+    width: 100%;
+  }
+
+  .vin-admin-hh-import-preview-actions .vin-admin-btn-export {
+    flex: 1;
+    white-space: normal;
+  }
+}
