@@ -7,6 +7,7 @@ import {
 import './AdminFeatures.css';
 import './AdminHousehold.css';
 import {
+  getCenterRoomName,
   useEvacuationCenters,
   isCenterMatch,
 } from '../../lib/evacuationCenters.js';
@@ -28,6 +29,48 @@ import {
 } from '../../lib/householdDetails.js';
 
 const STATUSES = ['All Status', 'Present', 'For Follow-up', 'Transferred', 'Absent'];
+
+function getMonitoringMembers(household) {
+  const householdId = household.id || 'household';
+  const members = (Array.isArray(household.members) ? household.members : [])
+    .map((member, index) => {
+      const name = typeof member === 'string'
+        ? member.trim()
+        : String(member?.name || member?.full_name || '').trim();
+      if (!name) return null;
+
+      return {
+        id: typeof member === 'object' && member ? member.id || null : null,
+        key: (typeof member === 'object' && member?.id) || `${householdId}-member-${index}`,
+        name,
+        isHead: Boolean(
+          member?.isHead ||
+          String(member?.relationship || '').trim().toLowerCase() === 'head'
+        ),
+        roomId: typeof member === 'object' && member ? member.roomId || null : null,
+      };
+    })
+    .filter(Boolean);
+
+  const headName = String(household.name || '').trim();
+  if (headName) {
+    const headMember = members.find((member) => member.isHead) ||
+      members.find((member) => member.name.toLowerCase() === headName.toLowerCase());
+    if (headMember) {
+      headMember.isHead = true;
+    } else {
+      members.unshift({
+        id: null,
+        key: `${householdId}-head`,
+        name: headName,
+        isHead: true,
+        roomId: household.roomId || null,
+      });
+    }
+  }
+
+  return members;
+}
 
 function getPaginationItems(currentPage, totalPages) {
   if (totalPages <= 7) {
@@ -136,16 +179,14 @@ export default function EvacueeMonitoring() {
         ? centerObj.name.replace(/[^a-zA-Z]/g, '').slice(0, 4).toUpperCase()
         : 'EVAC';
 
-      const headName = (h.name || '').trim();
-      const rawMemberList = (h.members || []).map((m) => (typeof m === 'string' ? m : m.name || '')).filter(Boolean);
-      const membersHasHead = rawMemberList.some((m) => m.toLowerCase() === headName.toLowerCase());
-      const allMembers = membersHasHead ? rawMemberList : (headName ? [headName, ...rawMemberList] : rawMemberList);
+      const allMembers = getMonitoringMembers(h);
       const totalCount = allMembers.length || 1;
 
       if (latestLog) {
         return {
           id: latestLog.id || `LOG-${h.id}`,
           household: h,
+          centerId: latestLog.centerId || h.centerId,
           code,
           reliefReceived: Boolean(h.stubIssued),
           center: latestLog.center || h.center || 'Unassigned Center',
@@ -182,6 +223,7 @@ export default function EvacueeMonitoring() {
       return {
         id: `HH-MON-${h.id || index + 1}`,
         household: h,
+        centerId: h.centerId,
         code,
         reliefReceived: Boolean(h.stubIssued),
         center: h.center || 'Unassigned Center',
@@ -209,8 +251,11 @@ export default function EvacueeMonitoring() {
           : 'Registered',
         status: 'Present',
         remarks: 'Registered evacuee family',
-        membersAttendance: allMembers.map((m) => ({
-          name: m,
+        membersAttendance: allMembers.map((member) => ({
+          member_id: member.id,
+          name: member.name,
+          room_id: member.roomId || h.roomId || null,
+          room_name: getCenterRoomName(centers, h.centerId, member.roomId || h.roomId) || h.room || 'Unassigned',
           status: 'Accounted For',
           check_in_time: null,
         })),
@@ -387,27 +432,40 @@ export default function EvacueeMonitoring() {
         : member
     ))
     .filter((member) => member && member.name);
-  const householdMemberNames = new Map();
-  if (selectedRecord?.householdHead) {
-    householdMemberNames.set(normalizeMemberName(selectedRecord.householdHead), selectedRecord.householdHead);
-  }
-  selectedHouseholdMembers.forEach((member) => {
-    const name = typeof member === 'string' ? member : member.name;
-    if (name) householdMemberNames.set(normalizeMemberName(name), name);
+  const householdMembersForAttendance = getMonitoringMembers({
+    id: selectedRecord?.household?.id,
+    name: selectedRecord?.householdHead,
+    members: selectedHouseholdMembers,
   });
-  const loggedAttendanceByName = new Map(
-    normalizedAttendance.map((member) => [normalizeMemberName(member.name), member])
+  const attendanceById = new Map(
+    normalizedAttendance
+      .filter((member) => member.member_id)
+      .map((member) => [member.member_id, member])
   );
-  const attendanceEntries = householdMemberNames.size
-    ? [
-        ...Array.from(householdMemberNames.entries()).map(([key, name]) => (
-          loggedAttendanceByName.get(key) || { name, status: 'Not Recorded' }
-        )),
-        ...normalizedAttendance.filter((member) => (
-          !householdMemberNames.has(normalizeMemberName(member.name))
-        )),
-      ]
-    : normalizedAttendance;
+  const legacyAttendanceByName = new Map();
+  normalizedAttendance
+    .filter((member) => !member.member_id)
+    .forEach((member) => {
+      const key = normalizeMemberName(member.name);
+      const entries = legacyAttendanceByName.get(key) || [];
+      entries.push(member);
+      legacyAttendanceByName.set(key, entries);
+    });
+  const matchedAttendance = new Set();
+  const attendanceEntries = householdMembersForAttendance.map((member) => {
+    const legacyEntries = legacyAttendanceByName.get(normalizeMemberName(member.name)) || [];
+    const loggedMember = (member.id && attendanceById.get(member.id)) ||
+      legacyEntries.find((entry) => !matchedAttendance.has(entry));
+    if (loggedMember) matchedAttendance.add(loggedMember);
+    return {
+      ...loggedMember,
+      member_id: loggedMember?.member_id || member.id,
+      name: member.name,
+      isHead: member.isHead,
+      status: loggedMember?.status || 'Not Recorded',
+    };
+  });
+  attendanceEntries.push(...normalizedAttendance.filter((member) => !matchedAttendance.has(member)));
 
   return (
     <div className="vin-feature-page">
@@ -832,9 +890,22 @@ export default function EvacueeMonitoring() {
                   const memName = typeof m === 'string' ? m : m.name;
                   const memStatus = typeof m === 'string' ? 'Accounted For' : (m.status || 'Accounted For');
                   const checkInTime = m.check_in_time;
-                  const memberProfile = selectedHouseholdMembers.find((member) => (
-                    normalizeMemberName(typeof member === 'string' ? member : member.name) === normalizeMemberName(memName)
-                  ));
+                  const roomName = m.room_name ||
+                    getCenterRoomName(
+                      centers,
+                      selectedRecord.centerId || selectedRecord.household?.centerId,
+                      m.room_id
+                    ) ||
+                    (!m.room_id ? selectedRecord.room : null) ||
+                    'Unassigned';
+                  const memberProfile = m.member_id
+                    ? selectedHouseholdMembers.find((member) => (
+                        typeof member !== 'string' && member.id === m.member_id
+                      ))
+                    : selectedHouseholdMembers.find((member) => (
+                        typeof member !== 'string' &&
+                        normalizeMemberName(member.name) === normalizeMemberName(memName)
+                      ));
                   const memberDetails = memberProfile && typeof memberProfile !== 'string'
                     ? getHouseholdPersonDetails(memberProfile, {
                         includeVulnerabilities: true,
@@ -857,10 +928,18 @@ export default function EvacueeMonitoring() {
                   }
 
                   return (
-                    <article className="vin-household-review-member" key={idx}>
+                    <article className="vin-household-review-member" key={m.member_id || `${memName}-${idx}`}>
                       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
                         <div style={{ minWidth: 0 }}>
                           <strong style={{ fontSize: '.88rem', color: '#0f172a' }}>{memName}</strong>
+                          {m.isHead && (
+                            <span style={{ marginLeft: 8, color: '#6b21a8', fontSize: '.72rem', fontWeight: 700 }}>
+                              Head
+                            </span>
+                          )}
+                          <div style={{ fontSize: '.75rem', color: '#475569', marginTop: 2 }}>
+                            Room: {roomName}
+                          </div>
                           {checkInTime && (
                             <div style={{ fontSize: '.75rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
                               <Clock size={12} /> Checked in: {checkInTime}

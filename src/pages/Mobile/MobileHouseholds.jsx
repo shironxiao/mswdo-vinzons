@@ -31,6 +31,7 @@ import {
   fetchHouseholdBarangays,
   fetchHouseholdPuroks,
   useHouseholds,
+  getHouseholdRoomOccupancy,
   usePaginatedMasterlist,
   createHousehold,
   updateHousehold,
@@ -417,19 +418,16 @@ function formatRoomLabel(roomName) {
   return /^room\b/i.test(clean) ? clean : `Room ${clean}`;
 }
 
-function getPlacementMemberCount(placement, householdsList = []) {
-  const matched = householdsList.find((h) => h.id === placement?.household_id);
-  if (matched?.familyCount) return matched.familyCount;
-  if (placement?.household?.familyCount) return placement.household.familyCount;
-  const members = Array.isArray(placement?.household?.members) ? placement.household.members : [];
-  if (members.length === 0) return 1;
-  const headName = String(placement?.household?.head_name || '').trim().toLowerCase();
-  const hasHead = members.some((m) =>
-    m.is_household_head ||
-    (m.relationship_to_head && String(m.relationship_to_head).trim().toLowerCase() === 'head') ||
-    (m.full_name && headName && String(m.full_name).trim().toLowerCase() === headName)
+function getPlacementMemberCount(placement, householdsList = [], roomId = null, roomName = null) {
+  const household = householdsList.find((item) => item.id === placement?.household_id) ||
+    placement?.household;
+  return getHouseholdRoomOccupancy(
+    household,
+    roomId,
+    roomName,
+    placement?.room_id || household?.roomId || null,
+    placement?.room?.room_name || placement?.room_name || household?.room || null
   );
-  return hasHead ? Math.max(1, members.length) : 1 + members.length;
 }
 
 /* ──────────────────────────────────────────────
@@ -1349,17 +1347,23 @@ export default function MobileHouseholds() {
     const hasPlacements = activeEventPlacements.length > 0;
     return Object.fromEntries(centers.map((center) => {
       const rooms = (center.rooms || []).map((room) => {
-        const matchingPlacements = activeEventPlacements.filter(
-          (p) =>
-            p.center_id === center.id &&
-            ((room.dbId && p.room_id === room.dbId) || p.room_id === room.id || p.room_name === room.name)
-        );
+        const centerPlacements = activeEventPlacements.filter((p) => p.center_id === center.id);
         const occupied = hasPlacements
-          ? matchingPlacements.reduce((sum, p) => sum + getPlacementMemberCount(p, households), 0)
+          ? centerPlacements.reduce((sum, placement) => sum + getPlacementMemberCount(
+            placement,
+            households,
+            room.dbId || null,
+            room.name || room.id
+          ), 0)
           : households
               .filter((h) => h.evacueeStatus === 'Active' && h.centerId === center.id)
-              .filter((h) => (room.dbId && h.roomId === room.dbId) || h.room === room.id || h.room === room.name)
-              .reduce((sum, h) => sum + (h.familyCount || 1), 0);
+              .reduce((sum, household) => sum + getHouseholdRoomOccupancy(
+                household,
+                room.dbId || null,
+                room.name || room.id,
+                household.roomId,
+                household.room
+              ), 0);
         return {
           ...room,
           occupied,
@@ -1689,7 +1693,13 @@ export default function MobileHouseholds() {
       purok: item.purok === 'Unassigned' ? '' : item.purok,
       headOccupation: item.headOccupation || '',
       vulnerabilities: Array.isArray(item.vulnerabilities) ? item.vulnerabilities : [],
-      members: (item.members || []).map((member) => ({
+      members: (item.members || [])
+        .filter((member) =>
+          !member.isHead &&
+          String(member.relationship || '').trim().toLowerCase() !== 'head' &&
+          String(member.name || '').trim().toLowerCase() !== String(item.name || '').trim().toLowerCase()
+        )
+        .map((member) => ({
         ...member, ...splitFullName(member.name || ''),
       })),
       monthlyIncome: item.monthlyIncome ?? '',

@@ -11,6 +11,7 @@ import './MobileMonitor.css';
 import checkIcon from '../../assets/check.png';
 import removeIcon from '../../assets/remove.png';
 import {
+  getCenterRoomName,
   isCenterMatch,
 } from '../../lib/evacuationCenters';
 import {
@@ -19,7 +20,7 @@ import {
   issueHouseholdStub,
   searchHouseholdsFromDatabase,
   getHouseholdReliefHistory,
-  updateHousehold,
+  updateHouseholdMemberRoomAssignments,
 } from '../../lib/householdService.js';
 import { useActiveEvent } from '../../lib/evacuationEventService.js';
 import { useMobileCenter } from '../../context/MobileCenterContext.jsx';
@@ -27,6 +28,47 @@ import { useMonitoringLogs, recordMonitoringLog } from '../../lib/monitoringServ
 import { RoomSelectSheet } from '../../components/CenterSelectSheet';
 
 const QrScannerModal = lazy(() => import('../../components/QrScannerModal'));
+
+function getMonitoringMembers(household) {
+  const householdId = household.id || household.householdId || 'household';
+  const members = (Array.isArray(household.members) ? household.members : [])
+    .map((member, index) => {
+      const name = typeof member === 'string' ? member.trim() : String(member?.name || '').trim();
+      if (!name) return null;
+
+      const id = typeof member === 'object' && member ? member.id || null : null;
+      return {
+        id,
+        key: id || `${householdId}-member-${index}`,
+        name,
+        isHead: Boolean(
+          member?.isHead ||
+          String(member?.relationship || '').trim().toLowerCase() === 'head'
+        ),
+        roomId: typeof member === 'object' && member ? member.roomId || null : null,
+      };
+    })
+    .filter(Boolean);
+
+  const headName = String(household.name || '').trim();
+  if (headName) {
+    const headMember = members.find((member) => member.isHead) ||
+      members.find((member) => member.name.toLowerCase() === headName.toLowerCase());
+    if (headMember) {
+      headMember.isHead = true;
+    } else {
+      members.unshift({
+        id: null,
+        key: `${householdId}-head`,
+        name: headName,
+        isHead: true,
+        roomId: household.roomId || null,
+      });
+    }
+  }
+
+  return members;
+}
 
 export default function MobileMonitor() {
   const { centers, assignedCenter, assignedCenterId, assignedCenterObj } = useMobileCenter();
@@ -65,6 +107,7 @@ export default function MobileMonitor() {
   const [loadingReliefHistory, setLoadingReliefHistory] = useState(false);
   const [attendance, setAttendance] = useState({});
   const [checkInTimes, setCheckInTimes] = useState({});
+  const [memberRoomSelections, setMemberRoomSelections] = useState({});
   const [showScanner, setShowScanner] = useState(false);
   const [reliefScanModal, setReliefScanModal] = useState(null);
   const [selectedLogDetails, setSelectedLogDetails] = useState(null);
@@ -154,11 +197,8 @@ export default function MobileMonitor() {
     });
 
     return assignedHouseholds.map((h, idx) => {
-      const headName = (h.name || '').trim();
-      const rawMemberList = (h.members || []).map((m) => (typeof m === 'string' ? m : m.name || '')).filter(Boolean);
-      const membersHasHead = rawMemberList.some((m) => m.toLowerCase() === headName.toLowerCase());
-      const allNames = membersHasHead ? rawMemberList : (headName ? [headName, ...rawMemberList] : rawMemberList);
-      const total = allNames.length || 1;
+      const members = getMonitoringMembers(h);
+      const total = members.length || 1;
 
       // Check if room/center can be resolved or augmented from active placement
       const activePlacement = centerPlacements.find(
@@ -231,13 +271,6 @@ export default function MobileMonitor() {
         if (override.timestamp) dateFormatted = override.timestamp;
       }
 
-      const memberRooms = {};
-      (h.members || []).forEach((m) => {
-        if (m && typeof m === 'object' && m.name && m.room) {
-          memberRooms[m.name] = m.room;
-        }
-      });
-
       return {
         id: h.id || idx + 1,
         householdId: h.id,
@@ -249,8 +282,7 @@ export default function MobileMonitor() {
         ratio,
         timestamp: dateFormatted,
         status,
-        members: allNames,
-        memberRooms,
+        members,
         latestLog,
         stubCode: h.stubCode,
         stubIssued: !!h.stubIssued,
@@ -313,32 +345,45 @@ export default function MobileMonitor() {
     const prevLog = centerLogs.find((l) => l.householdId === (family.householdId || family.id));
     const initAttendance = {};
     const initTimes = {};
+    const initRoomSelections = {};
 
-    family.members.forEach((m) => {
-      const prevMem = prevLog?.membersAttendance?.find((item) => item.name === m);
+    family.members.forEach((member) => {
+      const prevMem = prevLog?.membersAttendance?.find((item) => (
+        item && typeof item === 'object' && (
+          (member.id && item.member_id === member.id) ||
+          ((!member.id || !item.member_id) && item.name === member.name)
+        )
+      ));
       const memStatus = prevMem ? prevMem.status : 'Accounted For';
-      initAttendance[m] = memStatus;
-      initTimes[m] = prevMem?.check_in_time || currentTimeStr;
+      initAttendance[member.key] = memStatus;
+      initTimes[member.key] = prevMem?.check_in_time || currentTimeStr;
+      const savedRoomId = prevMem && Object.prototype.hasOwnProperty.call(prevMem, 'room_id')
+        ? prevMem.room_id
+        : member.roomId || null;
+      initRoomSelections[member.key] = savedRoomId && savedRoomId !== family.roomId
+        ? savedRoomId
+        : '';
     });
 
     setAttendance(initAttendance);
     setCheckInTimes(initTimes);
+    setMemberRoomSelections(initRoomSelections);
     setMonitorForm({
       householdStatus: prevLog ? prevLog.householdStatus : 'Present',
       remarks: '',
     });
   };
 
-  const handleToggleMember = (member, key) => {
+  const handleToggleMember = (memberKey, key) => {
     const now = new Date();
     const timeStr = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
-    const updated = { ...attendance, [member]: key };
+    const updated = { ...attendance, [memberKey]: key };
     setAttendance(updated);
 
     // Record timestamp for ANY status selected (Accounted For, Late, Absent, Decamped)
     setCheckInTimes((prev) => ({
       ...prev,
-      [member]: timeStr,
+      [memberKey]: timeStr,
     }));
 
     // Auto-suggest household status based on member attendance
@@ -367,17 +412,42 @@ export default function MobileMonitor() {
     setIsSavingMonitor(true);
 
     try {
+      const householdId = familyToSave.householdId || familyToSave.id;
+      const memberRooms = familyToSave.members.map((member) => {
+        const selectedRoomId = memberRoomSelections[member.key] || null;
+        const roomId = selectedRoomId || familyToSave.roomId || null;
+        const roomName = roomId
+          ? getCenterRoomName(centers, familyToSave.centerId, roomId) ||
+            (roomId === familyToSave.roomId ? familyToSave.room : null)
+          : null;
+        return {
+          memberId: member.id,
+          roomId: selectedRoomId,
+          roomName: selectedRoomId ? roomName : null,
+          logRoomId: roomId,
+          logRoomName: roomName || 'Unassigned',
+          member,
+        };
+      });
+      await updateHouseholdMemberRoomAssignments(
+        householdId,
+        memberRooms.map(({ memberId, roomId, roomName }) => ({ memberId, roomId, roomName }))
+      );
+
       const savedLog = await recordMonitoringLog({
-        householdId: familyToSave.householdId || familyToSave.id,
+        householdId,
         centerId: familyToSave.centerId,
         roomId: familyToSave.roomId,
         monitoringInterval: 'Every 2-3 hours',
         checkedBy: 'MSWDO Personnel',
         householdStatus: monitorForm.householdStatus,
-        membersAttendance: familyToSave.members.map((m) => ({
-          name: m,
-          status: attendance[m] || 'Accounted For',
-          check_in_time: checkInTimes[m] || null,
+        membersAttendance: memberRooms.map(({ logRoomId, logRoomName, member }) => ({
+          member_id: member.id,
+          name: member.name,
+          room_id: logRoomId,
+          room_name: logRoomName,
+          status: attendance[member.key] || 'Accounted For',
+          check_in_time: checkInTimes[member.key] || null,
         })),
         totalMembers: totalCount,
         presentCount: presentCount + lateCount,
@@ -405,8 +475,11 @@ export default function MobileMonitor() {
         err.code === '42501' ||
         /row-level security/i.test(err.message || '')
       );
-      setToastMsg(isRlsDenied
-        ? 'RLS denied this update. Check the active account, assigned center, household center, and Supabase project.'
+      const isMemberRoomRls = isRlsDenied && /member room assignment/i.test(err.message || '');
+      setToastMsg(isMemberRoomRls
+        ? 'RLS denied the member room update. Add an authorized UPDATE policy for household_members, then retry.'
+        : isRlsDenied
+          ? 'RLS denied this update. Check the active account, assigned center, household center, and Supabase project.'
         : `Could not save monitoring update: ${err.message || 'Please try again.'}`);
       window.setTimeout(() => setToastMsg(''), 6000);
     } finally {
@@ -546,9 +619,9 @@ export default function MobileMonitor() {
     const timeStr = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
     const updatedAtt = {};
     const updatedTimes = {};
-    activeFamily.members.forEach((m) => {
-      updatedAtt[m] = 'Accounted For';
-      updatedTimes[m] = timeStr;
+    activeFamily.members.forEach((member) => {
+      updatedAtt[member.key] = 'Accounted For';
+      updatedTimes[member.key] = timeStr;
     });
     setAttendance(updatedAtt);
     setCheckInTimes(updatedTimes);
@@ -969,78 +1042,54 @@ export default function MobileMonitor() {
               </button>
             </div>
 
-            {activeFamily.members.map((member) => {
-              const memberRoomOverride = activeFamily.memberRooms?.[member] || '';
+            {activeFamily.members.map((member, memberIndex) => {
+              const selectedRoomId = memberRoomSelections[member.key] ?? '';
               const centerObj = centers.find((c) => c.id === activeFamily.centerId || c.name === activeFamily.center || c.displayName === activeFamily.center);
-              const centerRoomList = centerObj?.rooms || [];
+              const centerRoomList = (centerObj?.rooms || []).filter((room) => room.dbId);
+              const selectedRoomIsListed = centerRoomList.some((room) => room.dbId === selectedRoomId);
+              const roomFieldId = `member-room-${member.key}`;
               return (
-              <div key={member} className="vin-mob-profile-card" style={{ padding: 14, gap: 10 }}>
+              <div key={member.key} className="vin-mob-profile-card vin-mon-member-card" style={{ padding: 14, gap: 10 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <span style={{ fontWeight: 700, fontSize: '.95rem' }}>{member}</span>
-                  <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
+                  <span style={{ fontWeight: 700, fontSize: '.95rem' }}>
+                    {member.name}
+                    {member.isHead && <span className="vin-mon-member-head-badge">Head</span>}
+                  </span>
+                </div>
+                <div className="vin-mon-member-room-field">
+                  <label htmlFor={roomFieldId} className="vin-mob-input-label">
+                    Room for {member.name}
+                  </label>
+                  <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
                     <select
-                      aria-label={`Room for ${member}`}
-                      value={memberRoomOverride}
-                      onChange={async (e) => {
-                        const nextRoom = e.target.value;
-                        setActiveFamily((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                memberRooms: {
-                                  ...(prev.memberRooms || {}),
-                                  [member]: nextRoom,
-                                },
-                              }
-                            : prev
-                        );
-                        const hhId = activeFamily.householdId || activeFamily.id;
-                        const hh = centerHouseholds.find((h) => h.id === hhId);
-                        if (hh) {
-                          const updatedMembers = (hh.members || []).map((m) =>
-                            typeof m === 'object' && m.name === member
-                              ? { ...m, room: nextRoom }
-                              : m
-                          );
-                          try {
-                            await updateHousehold(hh.id, { ...hh, members: updatedMembers });
-                          } catch (err) {
-                            console.warn('Could not update member room:', err);
-                          }
-                        }
-                      }}
-                      style={{
-                        appearance: 'none',
-                        WebkitAppearance: 'none',
-                        fontSize: '.8rem',
-                        fontWeight: 700,
-                        color: memberRoomOverride ? '#6d28d9' : '#334155',
-                        backgroundColor: memberRoomOverride ? '#f3e8ff' : '#f8fafc',
-                        border: memberRoomOverride ? '1px solid #c4b5fd' : '1px solid #cbd5e1',
-                        padding: '6px 28px 6px 12px',
-                        minHeight: 34,
-                        borderRadius: 999,
-                        cursor: 'pointer',
-                        maxWidth: 180,
-                      }}
+                      id={roomFieldId}
+                      className="vin-mon-member-room-select"
+                      aria-label={`Room for ${member.name}`}
+                      value={selectedRoomId}
+                      onChange={(e) => setMemberRoomSelections((prev) => ({
+                        ...prev,
+                        [member.key]: e.target.value,
+                      }))}
                     >
-                      <option value="">{activeFamily.room || 'Unassigned'}</option>
-                      {centerRoomList.map((r) => {
-                        const val = r.name || r.id;
-                        return (
-                          <option key={r.dbId || r.id} value={val}>
-                            {val}
-                          </option>
-                        );
-                      })}
+                      <option value="">
+                        Use household room ({activeFamily.room || 'Unassigned'})
+                      </option>
+                      {selectedRoomId && !selectedRoomIsListed && (
+                        <option value={selectedRoomId}>Previously recorded room</option>
+                      )}
+                      {centerRoomList.map((room) => (
+                        <option key={room.dbId} value={room.dbId}>
+                          {room.name || room.roomName || 'Room'}
+                        </option>
+                      ))}
                     </select>
                     <ChevronDown
                       size={14}
                       style={{
                         position: 'absolute',
-                        right: 10,
+                        right: 12,
                         pointerEvents: 'none',
-                        color: memberRoomOverride ? '#6d28d9' : '#64748b',
+                        color: selectedRoomId ? '#6d28d9' : '#64748b',
                       }}
                     />
                   </div>
@@ -1055,8 +1104,9 @@ export default function MobileMonitor() {
                     <button
                       key={key}
                       type="button"
-                      className={`vin-mob-att-btn ${attendance[member] === key ? cls : ''}`}
-                      onClick={() => handleToggleMember(member, key)}
+                      className={`vin-mob-att-btn ${attendance[member.key] === key ? cls : ''}`}
+                      aria-label={`Mark ${member.name}${member.isHead ? ', household head' : `, member ${memberIndex + 1}`} as ${label}`}
+                      onClick={() => handleToggleMember(member.key, key)}
                     >
                       {label || key}
                     </button>
@@ -1064,11 +1114,11 @@ export default function MobileMonitor() {
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#64748b', fontSize: '.78rem' }}>
                   <span style={{ fontWeight: 600, textTransform: 'uppercase' }}>
-                    {attendance[member] === 'Accounted For' ? 'PRESENT' : attendance[member] || 'STATUS'} TIME
+                    {attendance[member.key] === 'Accounted For' ? 'PRESENT' : attendance[member.key] || 'STATUS'} TIME
                   </span>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 700, color: '#1e293b' }}>
                     <Clock size={14} />
-                    {checkInTimes[member] || '--:-- --'}
+                    {checkInTimes[member.key] || '--:-- --'}
                   </span>
                 </div>
               </div>
@@ -1796,6 +1846,10 @@ export default function MobileMonitor() {
                   {Array.isArray(selectedLogDetails.membersAttendance) && selectedLogDetails.membersAttendance.length > 0 ? (
                     selectedLogDetails.membersAttendance.map((m, idx) => {
                       const mStatus = m.status || 'Accounted For';
+                      const memberRoomName = m.room_name ||
+                        getCenterRoomName(centers, selectedLogDetails.centerId, m.room_id) ||
+                        (!m.room_id ? selectedLogDetails.room : null) ||
+                        'Unassigned';
                       let statusBg = '#f3e8ff';
                       let statusColor = '#6b21a8';
                       if (mStatus === 'Absent') {
@@ -1811,7 +1865,7 @@ export default function MobileMonitor() {
 
                       return (
                         <div
-                          key={idx}
+                          key={m.member_id || `${m.name || 'member'}-${idx}`}
                           style={{
                             padding: '10px 12px',
                             borderRadius: 10,
@@ -1824,6 +1878,9 @@ export default function MobileMonitor() {
                         >
                           <div>
                             <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#0f172a' }}>{m.name}</div>
+                            <div style={{ fontSize: '0.75rem', color: '#475569', marginTop: 2 }}>
+                              Room: {memberRoomName}
+                            </div>
                             <div style={{ fontSize: '0.75rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
                               <Clock size={12} />
                               <span>{m.check_in_time || 'Time not recorded'}</span>

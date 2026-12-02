@@ -11,7 +11,13 @@ import {
   notifySyncQueueChanged,
   SYNC_QUEUE_EVENT,
 } from './offlineDb.js';
-import { HOUSEHOLD_DETAIL_SELECT, normalizeHousehold, VINZONS_BARANGAYS } from './householdService.js';
+import {
+  HOUSEHOLD_DETAIL_SELECT,
+  normalizeHousehold,
+  VINZONS_BARANGAYS,
+  syncHouseholdMemberRoomAssignments,
+  setAllHouseholdMemberRoomAssignments,
+} from './householdService.js';
 import { fetchBarangayEvacuationAssignments } from './barangayEvacuationAssignments.js';
 
 let isSyncing = false;
@@ -106,10 +112,16 @@ export async function flushPendingMutations() {
           { onConflict: 'household_id' }
         );
 
-        // Members insert
-        if (Array.isArray(payload.members) && payload.members.length > 0) {
-          const membersWithNames = payload.members.filter((m) => m && m.name && m.name.trim());
-          const memberRows = membersWithNames.map((m) => ({
+        // Keep the head in the member table so every evacuee has a stable member ID.
+        const headName = String(payload.head || '').trim();
+        const membersWithNames = (Array.isArray(payload.members) ? payload.members : [])
+          .filter((member) => member && String(member.name || '').trim());
+        const otherMembers = membersWithNames.filter((member) =>
+          !member.isHead &&
+          String(member.relationship || '').trim().toLowerCase() !== 'head' &&
+          String(member.name || '').trim().toLowerCase() !== headName.toLowerCase()
+        );
+        const memberRows = otherMembers.map((m) => ({
             household_id: insertedH.id,
             full_name: m.name.trim(),
             age: Number(m.ageValue ?? m.age) || 0,
@@ -119,12 +131,14 @@ export async function flushPendingMutations() {
             relationship_to_head: m.relationship || 'MEMBER',
             occupation: m.occupation || null,
             is_household_head: false,
+            room_id: m.roomId || null,
             vulnerabilities: Array.isArray(m.vulnerabilities) ? m.vulnerabilities : [],
           }));
-
-          if (memberRows.length > 0) {
-            await supabase.from('household_members').insert(memberRows);
-          }
+        if (memberRows.length > 0) {
+          const { error: memberInsertError } = await supabase
+            .from('household_members')
+            .insert(memberRows);
+          if (memberInsertError) throw memberInsertError;
         }
 
         // Update local Dexie record to replace temp id with server id
@@ -214,6 +228,8 @@ export async function flushPendingMutations() {
             .eq('id', householdId);
           if (hhUpdateErr) throw hhUpdateErr;
 
+          await setAllHouseholdMemberRoomAssignments(householdId, null);
+
           const localHH = await db.households.get(householdId);
           if (localHH) {
             await db.households.update(householdId, {
@@ -297,6 +313,8 @@ export async function flushPendingMutations() {
             .eq('id', householdId);
           if (hhUpdateErr) throw hhUpdateErr;
 
+          await setAllHouseholdMemberRoomAssignments(householdId, resolvedRoomId, roomName);
+
           const localHH = await db.households.get(householdId);
           if (localHH) {
             await db.households.update(householdId, {
@@ -338,6 +356,19 @@ export async function flushPendingMutations() {
           }
         }
 
+        let memberPlacementChanged = false;
+        if (!preservePlacement) {
+          const { data: previousPlacement, error: previousPlacementError } = await supabase
+            .from('households')
+            .select('center_id, room_id')
+            .eq('id', id)
+            .single();
+          if (previousPlacementError) throw previousPlacementError;
+          memberPlacementChanged =
+            previousPlacement.center_id !== centerId ||
+            previousPlacement.room_id !== roomId;
+        }
+
         const updatePayload = {
           head_name: formData.head,
           head_age: Number(formData.age) || 35,
@@ -359,6 +390,11 @@ export async function flushPendingMutations() {
           .update(updatePayload)
           .eq('id', id);
         if (updErr) throw updErr;
+        if (memberPlacementChanged) {
+          await setAllHouseholdMemberRoomAssignments(id, roomId, formData.room || null);
+        }
+      } else if (type === 'UPDATE_MEMBER_ROOMS') {
+        await syncHouseholdMemberRoomAssignments(payload.householdId, payload.assignments);
       } else if (type === 'LOG_MONITORING') {
         const { logData } = payload;
         const { data: insertedLog, error: logErr } = await supabase

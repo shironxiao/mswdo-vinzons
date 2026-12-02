@@ -30,6 +30,7 @@ import {
 } from '../../lib/householdProfileOptions.js';
 import { joinFullName, splitFullName } from '../../lib/householdNames.js';
 import {
+  getHouseholdRoomOccupancy,
   useHouseholds,
   usePaginatedMasterlist,
   useEventRoomPlacements,
@@ -729,20 +730,16 @@ export default function Household() {
     const householdsMap = new Map(households.map((h) => [h.id, h]));
 
     return effectiveRooms.map((room) => {
-      const roomOccupants = activePlacementsInCenter
-        .filter(
-          (p) =>
-            p.room_id === room.roomId ||
-            p.room_id === room.id ||
-            p.room_name === room.name
-        )
-        .map((p) => householdsMap.get(p.household_id))
-        .filter(Boolean);
-
-      const occupied = roomOccupants.reduce(
-        (sum, h) => sum + (h.familyCount || 1),
-        0
-      );
+      const occupied = activePlacementsInCenter.reduce((sum, placement) => {
+        const household = householdsMap.get(placement.household_id);
+        return sum + getHouseholdRoomOccupancy(
+          household,
+          room.roomId || null,
+          room.name,
+          placement.room_id,
+          placement.room_name || household?.room
+        );
+      }, 0);
 
       return {
         ...room,
@@ -1187,10 +1184,16 @@ export default function Household() {
       center: item.center || 'Unassigned Center',
       room: item.room || 'Unassigned',
       vulnerabilities: Array.isArray(item.vulnerabilities) ? item.vulnerabilities : [],
-      members: (item.members || []).map((member) => ({
-        ...member,
-        ...splitFullName(member.name || ''),
-      })),
+      members: (item.members || [])
+        .filter((member) =>
+          !member.isHead &&
+          String(member.relationship || '').trim().toLowerCase() !== 'head' &&
+          String(member.name || '').trim().toLowerCase() !== String(item.name || '').trim().toLowerCase()
+        )
+        .map((member) => ({
+          ...member,
+          ...splitFullName(member.name || ''),
+        })),
       monthlyIncome: item.monthlyIncome ?? '',
       hasWorkedDole: item.hasWorkedDole ?? null,
       doleEmploymentYear: item.doleEmploymentYear ?? '',
