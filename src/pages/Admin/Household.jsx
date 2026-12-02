@@ -387,7 +387,7 @@ function StubIssuanceModal({
               onClick={() => onDecamp(household.id)}
             >
               <LogOut size={16} />
-              Decamp Household (Evacuees Leaving Center)
+              Mark as Decamped
             </button>
           )}
 
@@ -1870,16 +1870,16 @@ export default function Household() {
                   )}
                   <td className="vin-hh-action-cell">
                     <div className="vin-hh-action-group">
-                      {/* ── PRIMARY: Check-In / Check-Out ── */}
+                      {/* ── PRIMARY: Check-In / Decamp ── */}
                       {activeTab === 'masterlist' && !isReadOnly && (
                         householdAlreadyPlaced.has(item.id) ? (
-                          /* Checked-In → show Check-Out (decamp) */
+                          /* Checked-in households can be marked as decamped */
                           <button
                             type="button"
                             className="vin-hh-btn vin-hh-btn--checkout"
                             onClick={(e) => { e.stopPropagation(); handleDecamp(item.id); }}
                           >
-                            <LogOut size={18} /> Check-Out
+                            <LogOut size={18} /> Mark as Decamped
                           </button>
                         ) : (
                           /* Not checked in → Check-In */
@@ -1899,7 +1899,7 @@ export default function Household() {
                           className="vin-hh-btn vin-hh-btn--checkout"
                           onClick={(e) => { e.stopPropagation(); handleDecamp(item.id); }}
                         >
-                          <LogOut size={18} /> Check-Out
+                          <LogOut size={18} /> Mark as Decamped
                         </button>
                       )}
 
@@ -3120,9 +3120,9 @@ export default function Household() {
 
       <ConfirmModal
         isOpen={Boolean(decampTarget)}
-        title="Check out this household?"
-        message={`This will check out ${decampTarget?.name || 'this household'} from ${selectedEvent?.event_name || 'the selected operation'} and mark the household as decamped.`}
-        confirmLabel="Check Out"
+        title="Mark household as decamped?"
+        message={`This will check out ${decampTarget?.name || 'this household'} from ${selectedEvent?.event_name || 'the selected operation'} and mark its status as decamped.`}
+        confirmLabel="Mark Decamped"
         variant="warning"
         onConfirm={confirmDecamp}
         onCancel={() => setDecampTarget(null)}

@@ -1,4 +1,4 @@
-﻿import { useState, useMemo, useContext } from 'react';
+import { useState, useMemo, useContext, useRef } from 'react';
 import {
   CheckCircle2, Clock, Building, ChevronLeft, ChevronRight,
   ChevronsLeft, ChevronsRight,
@@ -10,12 +10,22 @@ import {
   useEvacuationCenters,
   isCenterMatch,
 } from '../../lib/evacuationCenters.js';
-import { useEventRoomPlacements, useHouseholds } from '../../lib/householdService.js';
+import {
+  fetchHouseholdDetails,
+  fetchHouseholdMembers,
+  useEventRoomPlacements,
+  useHouseholds,
+} from '../../lib/householdService.js';
 import { useMonitoringLogs } from '../../lib/monitoringService.js';
 import { AdminFilterModal, AdminFilterBar } from '../../components/AdminFilterModal.jsx';
 import { PrintMonitorLogModal } from '../../components/PrintMonitorLogModal.jsx';
+import { HouseholdReviewDetails } from '../../components/HouseholdReviewModal.jsx';
 import { EventContext } from '../../context/eventContext.js';
 import AdminSearchInput from '../../components/AdminSearchInput.jsx';
+import {
+  getHouseholdDetailRows,
+  getHouseholdPersonDetails,
+} from '../../lib/householdDetails.js';
 
 const STATUSES = ['All Status', 'Present', 'For Follow-up', 'Transferred', 'Absent'];
 
@@ -56,6 +66,11 @@ export default function EvacueeMonitoring() {
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const [selectedRecord, setSelectedRecord] = useState(null);
+  const [selectedHouseholdDetails, setSelectedHouseholdDetails] = useState(null);
+  const [selectedHouseholdMembers, setSelectedHouseholdMembers] = useState([]);
+  const [isLoadingHouseholdDetails, setIsLoadingHouseholdDetails] = useState(false);
+  const [householdDetailsError, setHouseholdDetailsError] = useState('');
+  const selectedHouseholdDetailsRequest = useRef(0);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
 
@@ -130,6 +145,7 @@ export default function EvacueeMonitoring() {
       if (latestLog) {
         return {
           id: latestLog.id || `LOG-${h.id}`,
+          household: h,
           code,
           reliefReceived: Boolean(h.stubIssued),
           center: latestLog.center || h.center || 'Unassigned Center',
@@ -165,6 +181,7 @@ export default function EvacueeMonitoring() {
       // Default state when not yet inspected in latest round
       return {
         id: `HH-MON-${h.id || index + 1}`,
+        household: h,
         code,
         reliefReceived: Boolean(h.stubIssued),
         center: h.center || 'Unassigned Center',
@@ -202,28 +219,6 @@ export default function EvacueeMonitoring() {
     });
   }, [eventHouseholds, logs, centers]);
 
-  // Aggregate KPI summary metrics
-  const stats = useMemo(() => {
-    let totalMonitored = 0;
-    let presentCount = 0;
-    let followupCount = 0;
-    let transferredCount = 0;
-
-    monitoringRecords.forEach((r) => {
-      totalMonitored += r.totalCount || 0;
-      presentCount += r.presentCount || 0;
-      if (r.status === 'For Follow-up') followupCount++;
-      if (r.status === 'Transferred' || r.status === 'Decamped') transferredCount++;
-    });
-
-    return {
-      totalMonitored,
-      presentCount,
-      followupCount,
-      transferredCount,
-    };
-  }, [monitoringRecords]);
-
   const filtered = useMemo(() => {
     return monitoringRecords.filter((m) => {
       const matchCenter =
@@ -241,7 +236,7 @@ export default function EvacueeMonitoring() {
         filterStatus === 'All Status' ||
         (filterStatus === 'Present' && (m.status === 'Present' || m.status === 'Recorded' || m.status === 'Complete')) ||
         (filterStatus === 'For Follow-up' && (m.status === 'For Follow-up' || m.status === 'Pending')) ||
-        (filterStatus === 'Transferred' && m.status === 'Transferred') ||
+        (filterStatus === 'Transferred' && (m.status === 'Transferred' || m.status === 'Decamped')) ||
         (filterStatus === 'Absent' && m.status === 'Absent');
 
       const query = search.trim().toLowerCase();
@@ -259,9 +254,72 @@ export default function EvacueeMonitoring() {
     );
   }, [monitoringRecords, filterCenter, filterRoom, filterStatus, centers, search]);
 
+  const stats = useMemo(() => {
+    let totalMonitored = 0;
+    let presentCount = 0;
+    let followupCount = 0;
+    let transferredCount = 0;
+
+    filtered.forEach((record) => {
+      totalMonitored += record.totalCount || 0;
+      presentCount += record.presentCount || 0;
+      if (record.status === 'For Follow-up' || record.status === 'Pending') followupCount++;
+      if (record.status === 'Transferred' || record.status === 'Decamped') transferredCount++;
+    });
+
+    return {
+      totalMonitored,
+      presentCount,
+      followupCount,
+      transferredCount,
+    };
+  }, [filtered]);
+
   const totalPages = Math.ceil(filtered.length / pageSize) || 1;
   const startIndex = (currentPage - 1) * pageSize;
   const paginatedMonitoring = filtered.slice(startIndex, startIndex + pageSize);
+
+  const openRoundDetails = async (record) => {
+    const requestId = ++selectedHouseholdDetailsRequest.current;
+    setSelectedRecord(record);
+    setSelectedHouseholdDetails(null);
+    setSelectedHouseholdMembers(record.household?.members || []);
+    setHouseholdDetailsError('');
+    setIsLoadingHouseholdDetails(Boolean(record.household?.id));
+
+    if (!record.household?.id) return;
+
+    try {
+      const details = await fetchHouseholdDetails(record.household.id, centers);
+      if (requestId === selectedHouseholdDetailsRequest.current) {
+        setSelectedHouseholdDetails(details || record.household);
+      }
+      const members = await fetchHouseholdMembers(record.household.id);
+      if (requestId === selectedHouseholdDetailsRequest.current) {
+        setSelectedHouseholdMembers(
+          members.length ? members : details?.members || record.household?.members || []
+        );
+      }
+    } catch (error) {
+      console.error('Could not load household member details:', error);
+      if (requestId === selectedHouseholdDetailsRequest.current) {
+        setHouseholdDetailsError(error.message || 'Could not load household member details.');
+      }
+    } finally {
+      if (requestId === selectedHouseholdDetailsRequest.current) {
+        setIsLoadingHouseholdDetails(false);
+      }
+    }
+  };
+
+  const closeRoundDetails = () => {
+    selectedHouseholdDetailsRequest.current += 1;
+    setSelectedRecord(null);
+    setSelectedHouseholdDetails(null);
+    setSelectedHouseholdMembers([]);
+    setIsLoadingHouseholdDetails(false);
+    setHouseholdDetailsError('');
+  };
 
   const getStatusBadge = (status) => {
     if (status === 'Present' || status === 'Complete') {
@@ -303,6 +361,53 @@ export default function EvacueeMonitoring() {
       </span>
     );
   };
+
+  const selectedHousehold = selectedRecord?.household
+    ? {
+        ...selectedRecord.household,
+        ...(selectedHouseholdDetails?.id === selectedRecord.household.id ? selectedHouseholdDetails : {}),
+      }
+    : null;
+  const householdDetailRows = selectedHousehold && selectedRecord
+    ? getHouseholdDetailRows({
+        ...selectedHousehold,
+        name: selectedRecord.householdHead || selectedHousehold.name,
+        center: selectedRecord.center || selectedHousehold.center,
+        room: selectedRecord.room || selectedHousehold.room,
+      })
+    : [];
+  const normalizeMemberName = (name) => String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const loggedAttendance = Array.isArray(selectedRecord?.membersAttendance)
+    ? selectedRecord.membersAttendance
+    : [];
+  const normalizedAttendance = loggedAttendance
+    .map((member) => (
+      typeof member === 'string'
+        ? { name: member, status: 'Accounted For' }
+        : member
+    ))
+    .filter((member) => member && member.name);
+  const householdMemberNames = new Map();
+  if (selectedRecord?.householdHead) {
+    householdMemberNames.set(normalizeMemberName(selectedRecord.householdHead), selectedRecord.householdHead);
+  }
+  selectedHouseholdMembers.forEach((member) => {
+    const name = typeof member === 'string' ? member : member.name;
+    if (name) householdMemberNames.set(normalizeMemberName(name), name);
+  });
+  const loggedAttendanceByName = new Map(
+    normalizedAttendance.map((member) => [normalizeMemberName(member.name), member])
+  );
+  const attendanceEntries = householdMemberNames.size
+    ? [
+        ...Array.from(householdMemberNames.entries()).map(([key, name]) => (
+          loggedAttendanceByName.get(key) || { name, status: 'Not Recorded' }
+        )),
+        ...normalizedAttendance.filter((member) => (
+          !householdMemberNames.has(normalizeMemberName(member.name))
+        )),
+      ]
+    : normalizedAttendance;
 
   return (
     <div className="vin-feature-page">
@@ -494,7 +599,7 @@ export default function EvacueeMonitoring() {
                     <button
                       type="button"
                       className="vin-btn-details"
-                      onClick={() => setSelectedRecord(item)}
+                      onClick={() => openRoundDetails(item)}
                     >
                       <Eye size={13} />
                       <span>Details</span>
@@ -610,7 +715,7 @@ export default function EvacueeMonitoring() {
 
       {/* ── Attendance Detail Modal ── */}
       {selectedRecord && (
-        <div className="vin-admin-modal-overlay" onClick={() => setSelectedRecord(null)}>
+        <div className="vin-admin-modal-overlay" onClick={closeRoundDetails}>
           <div
             className="vin-admin-modal-card"
             style={{ maxWidth: 700 }}
@@ -626,19 +731,21 @@ export default function EvacueeMonitoring() {
               <button
                 type="button"
                 className="vin-admin-modal-close"
-                onClick={() => setSelectedRecord(null)}
+                onClick={closeRoundDetails}
               >
                 <X size={18} />
               </button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 16, marginBottom: 20, padding: '20px 24px 0' }}>
+            <div className="vin-monitoring-round-summary">
               <div style={{ padding: '14px 16px', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0' }}>
                 <span style={{ fontSize: '.72rem', color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>
-                  Family Head
+                  Attendance Summary
                 </span>
-                <div style={{ fontWeight: 800, color: '#0f172a' }}>{selectedRecord.householdHead}</div>
-                <div style={{ fontSize: '.78rem', color: '#64748b' }}>{selectedRecord.householdCode}</div>
+                <div style={{ fontWeight: 800, color: '#0f172a' }}>{selectedRecord.checked} present</div>
+                <div style={{ fontSize: '.78rem', color: '#64748b' }}>
+                  Absent: {selectedRecord.absentCount || 0} · Late: {selectedRecord.lateCount || 0}
+                </div>
               </div>
 
               <div style={{ padding: '14px 16px', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0' }}>
@@ -662,21 +769,79 @@ export default function EvacueeMonitoring() {
                 </span>
                 <div style={{ fontWeight: 700, color: '#0f172a' }}>{selectedRecord.time}</div>
                 <div style={{ fontSize: '.78rem', color: '#6b21a8', fontWeight: 700 }}>
-                  {selectedRecord.checked} Present
+                  {selectedRecord.round}
                 </div>
               </div>
             </div>
 
-            <h4 style={{ margin: '0 0 10px', fontSize: '1rem', fontWeight: 800, color: '#0f172a', padding: '0 24px' }}>
-              Family Members Attendance
+            {selectedHousehold && (
+              <section className="vin-household-review-section vin-monitoring-household-profile">
+                <h4 className="vin-household-review-members-title">
+                  Household Profile
+                </h4>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 14 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                    <div className="vin-admin-hh-avatar-wrap" style={{ width: 44, height: 44, flexShrink: 0 }}>
+                      <Users size={21} />
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                      <strong style={{ display: 'block', color: '#0f172a', overflowWrap: 'anywhere' }}>
+                        {selectedRecord.householdHead}
+                      </strong>
+                      <span style={{ fontSize: '.8rem', color: '#64748b' }}>
+                        Household Head · {selectedHousehold.familyCount || selectedRecord.totalCount} Members
+                      </span>
+                      <span style={{ display: 'block', fontSize: '.78rem', color: '#64748b' }}>
+                        {selectedRecord.householdCode}
+                      </span>
+                    </div>
+                  </div>
+                  <span style={{
+                    flexShrink: 0,
+                    padding: '5px 10px',
+                    borderRadius: 9999,
+                    background: selectedRecord.reliefReceived ? '#f3e8ff' : '#f1f5f9',
+                    color: selectedRecord.reliefReceived ? '#6b21a8' : '#64748b',
+                    fontSize: '.75rem',
+                    fontWeight: 700,
+                  }}>
+                    {selectedRecord.reliefReceived ? 'Relief Received' : 'No Relief Recorded'}
+                  </span>
+                </div>
+                <HouseholdReviewDetails details={householdDetailRows} />
+                {isLoadingHouseholdDetails && (
+                  <p className="vin-household-review-empty" role="status">
+                    Loading family member details…
+                  </p>
+                )}
+                {householdDetailsError && (
+                  <p className="vin-household-review-empty" role="alert">
+                    {householdDetailsError}
+                  </p>
+                )}
+              </section>
+            )}
+
+            <h4 className="vin-monitoring-attendance-title">
+              Family Members & Attendance ({attendanceEntries.length})
             </h4>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 320, overflowY: 'auto', padding: '0 24px' }}>
-              {selectedRecord.membersAttendance && selectedRecord.membersAttendance.length > 0 ? (
-                selectedRecord.membersAttendance.map((m, idx) => {
+            <div className="vin-household-review-members vin-monitoring-attendance-list">
+              {attendanceEntries.length > 0 ? (
+                attendanceEntries.map((m, idx) => {
                   const memName = typeof m === 'string' ? m : m.name;
                   const memStatus = typeof m === 'string' ? 'Accounted For' : (m.status || 'Accounted For');
                   const checkInTime = m.check_in_time;
+                  const memberProfile = selectedHouseholdMembers.find((member) => (
+                    normalizeMemberName(typeof member === 'string' ? member : member.name) === normalizeMemberName(memName)
+                  ));
+                  const memberDetails = memberProfile && typeof memberProfile !== 'string'
+                    ? getHouseholdPersonDetails(memberProfile, {
+                        includeVulnerabilities: true,
+                        includeHouseholdCharacteristics: true,
+                        household: selectedHousehold,
+                      })
+                    : [];
 
                   let badgeColor = '#6b21a8';
                   let badgeBg = '#f3e8ff';
@@ -686,42 +851,40 @@ export default function EvacueeMonitoring() {
                   } else if (memStatus === 'Absent') {
                     badgeColor = '#b91c1c';
                     badgeBg = '#fee2e2';
+                  } else if (memStatus === 'Not Recorded' || memStatus === 'Pending') {
+                    badgeColor = '#64748b';
+                    badgeBg = '#f1f5f9';
                   }
 
                   return (
-                    <div
-                      key={idx}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: '8px 12px',
-                        background: '#f8fafc',
-                        borderRadius: 8,
-                        border: '1px solid #e2e8f0',
-                      }}
-                    >
-                      <div>
-                        <strong style={{ fontSize: '.88rem', color: '#0f172a' }}>{memName}</strong>
-                        {checkInTime && (
-                          <div style={{ fontSize: '.75rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
-                            <Clock size={12} /> Checked in: {checkInTime}
-                          </div>
-                        )}
+                    <article className="vin-household-review-member" key={idx}>
+                      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
+                        <div style={{ minWidth: 0 }}>
+                          <strong style={{ fontSize: '.88rem', color: '#0f172a' }}>{memName}</strong>
+                          {checkInTime && (
+                            <div style={{ fontSize: '.75rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                              <Clock size={12} /> Checked in: {checkInTime}
+                            </div>
+                          )}
+                        </div>
+                        <span
+                          style={{
+                            flexShrink: 0,
+                            fontSize: '.75rem',
+                            fontWeight: 700,
+                            padding: '3px 8px',
+                            borderRadius: 9999,
+                            backgroundColor: badgeBg,
+                            color: badgeColor,
+                          }}
+                        >
+                          {memStatus}
+                        </span>
                       </div>
-                      <span
-                        style={{
-                          fontSize: '.75rem',
-                          fontWeight: 700,
-                          padding: '3px 8px',
-                          borderRadius: 9999,
-                          backgroundColor: badgeBg,
-                          color: badgeColor,
-                        }}
-                      >
-                        {memStatus}
-                      </span>
-                    </div>
+                      {memberDetails.length > 0 && (
+                        <HouseholdReviewDetails details={memberDetails} />
+                      )}
+                    </article>
                   );
                 })
               ) : (
@@ -741,7 +904,7 @@ export default function EvacueeMonitoring() {
               <button
                 type="button"
                 className="vin-btn-secondary"
-                onClick={() => setSelectedRecord(null)}
+                onClick={closeRoundDetails}
               >
                 Close
               </button>

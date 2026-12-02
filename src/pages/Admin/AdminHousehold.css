@@ -1366,18 +1366,19 @@
   box-shadow: 0 4px 10px rgba(22, 163, 74, 0.3);
 }
 
-/* Check-Out — solid blue, white text */
+/* Decamp — light red to distinguish the departure action from check-in */
 .vin-hh-btn--checkout {
-  background: #2563eb;
-  color: #ffffff;
-  border: 1px solid #2563eb;
-  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+  box-shadow: 0 1px 3px rgba(185, 28, 28, 0.12);
 }
 .vin-hh-btn--checkout:hover:not(:disabled) {
-  background: #1d4ed8;
-  border-color: #1d4ed8;
+  background: #fee2e2;
+  border-color: #fca5a5;
+  color: #991b1b;
   transform: translateY(-1px);
-  box-shadow: 0 4px 10px rgba(37, 99, 235, 0.3);
+  box-shadow: 0 3px 8px rgba(185, 28, 28, 0.16);
 }
 
 /* View — white background with gray outline (secondary) */

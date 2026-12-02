@@ -36,6 +36,34 @@ function getHouseholdStubCode(stubCode, householdCode, householdId) {
   return `STB-${String(householdId).replace(/-/g, '').toUpperCase()}`;
 }
 
+function normalizeHouseholdMember(member) {
+  const memberProfile = Array.isArray(member.profile) ? member.profile[0] : member.profile;
+  return {
+    id: member.id,
+    name: member.full_name,
+    age: member.age,
+    ageValue: member.age_value !== null && member.age_value !== undefined ? member.age_value : member.age,
+    ageUnit: member.age_unit || 'Years',
+    sex: member.sex,
+    relationship: member.relationship_to_head || 'MEMBER',
+    occupation: member.occupation || '',
+    isHead: Boolean(member.is_household_head),
+    vulnerabilities: Array.isArray(member.vulnerabilities) ? member.vulnerabilities : [],
+    monthlyIncome: memberProfile?.monthly_income ?? '',
+    hasWorkedDole: memberProfile?.has_worked_dole ?? null,
+    doleEmploymentYear: memberProfile?.dole_employment_year ?? '',
+    hasReceivedGovernmentAssistance: memberProfile?.has_received_government_assistance ?? null,
+    govAssistanceAvailed: Array.isArray(memberProfile?.gov_assistance_availed)
+      ? memberProfile.gov_assistance_availed
+      : [],
+    governmentAssistanceYear: memberProfile?.government_assistance_year ?? '',
+    hasReceivedReliefAssistance: memberProfile?.has_received_relief_assistance ?? null,
+    otherIncomeSource: memberProfile?.other_income_source || '',
+    floodDepthLevel: memberProfile?.flood_depth_level || '',
+    characteristicsRemarks: memberProfile?.characteristics_remarks || '',
+  };
+}
+
 /**
  * Normalizes raw Supabase joined records into the shape used across Mobile and Admin components
  */
@@ -66,33 +94,7 @@ export function normalizeHousehold(row, centersList = []) {
       ? 'Active'
       : 'Not Active';
   const members = Array.isArray(row.members)
-    ? row.members.map((m) => {
-        const memberProfile = Array.isArray(m.profile) ? m.profile[0] : m.profile;
-        return {
-          id: m.id,
-          name: m.full_name,
-          age: m.age,
-          ageValue: m.age_value !== null && m.age_value !== undefined ? m.age_value : m.age,
-          ageUnit: m.age_unit || 'Years',
-          sex: m.sex,
-          relationship: m.relationship_to_head || 'MEMBER',
-          occupation: m.occupation || '',
-          isHead: Boolean(m.is_household_head),
-          vulnerabilities: Array.isArray(m.vulnerabilities) ? m.vulnerabilities : [],
-          monthlyIncome: memberProfile?.monthly_income ?? '',
-          hasWorkedDole: memberProfile?.has_worked_dole ?? null,
-          doleEmploymentYear: memberProfile?.dole_employment_year ?? '',
-          hasReceivedGovernmentAssistance: memberProfile?.has_received_government_assistance ?? null,
-          govAssistanceAvailed: Array.isArray(memberProfile?.gov_assistance_availed)
-            ? memberProfile.gov_assistance_availed
-            : [],
-          governmentAssistanceYear: memberProfile?.government_assistance_year ?? '',
-          hasReceivedReliefAssistance: memberProfile?.has_received_relief_assistance ?? null,
-          otherIncomeSource: memberProfile?.other_income_source || '',
-          floodDepthLevel: memberProfile?.flood_depth_level || '',
-          characteristicsRemarks: memberProfile?.characteristics_remarks || '',
-        };
-      })
+    ? row.members.map(normalizeHouseholdMember)
     : [];
 
   const headNameClean = (row.head_name || '').trim().toLowerCase();
@@ -232,6 +234,41 @@ export async function fetchHouseholdDetails(id, centersList = []) {
     } catch {}
     throw cloudErr;
   }
+}
+
+export async function fetchHouseholdMembers(id) {
+  if (!id) return [];
+
+  const { data, error } = await supabase
+    .from('household_members')
+    .select(`
+      id,
+      full_name,
+      age,
+      age_value,
+      age_unit,
+      sex,
+      relationship_to_head,
+      occupation,
+      is_household_head,
+      vulnerabilities,
+      profile:household_member_profiles (
+        monthly_income,
+        has_worked_dole,
+        dole_employment_year,
+        has_received_government_assistance,
+        gov_assistance_availed,
+        government_assistance_year,
+        has_received_relief_assistance,
+        other_income_source,
+        flood_depth_level,
+        characteristics_remarks
+      )
+    `)
+    .eq('household_id', id);
+
+  if (error) throw error;
+  return (data || []).map(normalizeHouseholdMember);
 }
 
 export const VINZONS_BARANGAYS = [
@@ -933,6 +970,7 @@ export function useHouseholds(centersList = [], {
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [error, setError] = useState(null);
   const fetchSequence = useRef(0);
+  const hasLoadedHouseholdsRef = useRef(Boolean(cachedHouseholds?.rows?.length));
 
   const fetchOfflineRows = useCallback(async () => {
     const rows = centerId
@@ -950,6 +988,7 @@ export function useHouseholds(centersList = [], {
       try {
         const offlineRows = await fetchOfflineRows();
         if (offlineRows.length > 0 && isMounted) {
+          hasLoadedHouseholdsRef.current = true;
           setHouseholds((curr) => (curr.length === 0 ? offlineRows : curr));
           setTotalCount((curr) => (curr === 0 ? offlineRows.length : curr));
           setLoading(false);
@@ -963,10 +1002,12 @@ export function useHouseholds(centersList = [], {
 
   const fetchHouseholds = useCallback(async (force = false) => {
     const requestId = ++fetchSequence.current;
+    const isInitialLoad = !hasLoadedHouseholdsRef.current;
     if (!isOnline()) {
       try {
         const offlineRows = await fetchOfflineRows();
         if (requestId === fetchSequence.current) {
+          if (offlineRows.length > 0) hasLoadedHouseholdsRef.current = true;
           setHouseholds((current) => (
             offlineRows.length > 0 || current.length === 0 ? offlineRows : current
           ));
@@ -993,6 +1034,7 @@ export function useHouseholds(centersList = [], {
       Date.now() - cached.updatedAt < ADMIN_DATA_CACHE_TTL_MS
     ) {
       setHouseholds(cached.rows.map((row) => normalizeHousehold(row, centersList)).filter(Boolean));
+      hasLoadedHouseholdsRef.current = true;
       setTotalCount(cached.totalCount);
       setLoading(false);
       setIsLoadingMore(false);
@@ -1000,8 +1042,8 @@ export function useHouseholds(centersList = [], {
       return;
     }
 
-    setLoading(!cached?.rows?.length);
-    setIsLoadingMore(Boolean(centerId || fetchAll));
+    setLoading(!hasLoadedHouseholdsRef.current && !cached?.rows?.length);
+    setIsLoadingMore(Boolean(centerId || fetchAll) && isInitialLoad);
     try {
       // 1. Fetch exact total count first (super fast HEAD count query)
       let countQuery = supabase
@@ -1044,7 +1086,7 @@ export function useHouseholds(centersList = [], {
         setHouseholds(householdRows.map((row) => normalizeHousehold(row, centersList)).filter(Boolean));
       };
 
-      if (!cached?.rows?.length && progressiveLoading) publishRows();
+      if (isInitialLoad && !cached?.rows?.length && progressiveLoading) publishRows();
 
       if (centerId || fetchAll) {
         if (typeof count === 'number') {
@@ -1057,14 +1099,14 @@ export function useHouseholds(centersList = [], {
             const batches = await Promise.all(offsets.map(fetchHouseholdBatch));
             if (requestId !== fetchSequence.current) return;
             batches.forEach((batch) => householdRows.push(...batch));
-            if (!cached?.rows?.length && progressiveLoading) publishRows();
+            if (isInitialLoad && !cached?.rows?.length && progressiveLoading) publishRows();
           }
         } else {
           for (let offset = BATCH_SIZE; ; offset += BATCH_SIZE) {
             if (requestId !== fetchSequence.current) return;
             const batch = await fetchHouseholdBatch(offset);
             householdRows.push(...batch);
-            if (!cached?.rows?.length && progressiveLoading) publishRows();
+            if (isInitialLoad && !cached?.rows?.length && progressiveLoading) publishRows();
             if (batch.length < BATCH_SIZE) break;
           }
         }
@@ -1083,6 +1125,7 @@ export function useHouseholds(centersList = [], {
         .map((row) => normalizeHousehold(row, centersList))
         .filter(Boolean);
 
+      hasLoadedHouseholdsRef.current = true;
       setHouseholds(firstNormalized);
       setTotalCount(typeof count === 'number' ? count : householdRows.length);
       setLoading(false);
@@ -1099,6 +1142,7 @@ export function useHouseholds(centersList = [], {
       try {
         const offlineRows = await fetchOfflineRows();
         if (offlineRows.length > 0) {
+          hasLoadedHouseholdsRef.current = true;
           setHouseholds(offlineRows);
           setTotalCount(offlineRows.length);
           setLoading(false);

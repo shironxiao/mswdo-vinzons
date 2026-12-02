@@ -186,6 +186,50 @@
   border-bottom: none;
 }
 
+.vin-monitoring-round-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
+  padding: 20px 24px 0;
+}
+
+.vin-monitoring-household-profile {
+  margin: 0 24px 18px;
+}
+
+.vin-monitoring-attendance-title {
+  margin: 0 0 10px;
+  padding: 0 24px;
+  color: #0f172a;
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+.vin-monitoring-attendance-list {
+  max-height: 320px;
+  padding: 0 24px;
+  overflow-y: auto;
+}
+
+@media (max-width: 540px) {
+  .vin-monitoring-round-summary {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 16px 14px 0;
+  }
+
+  .vin-monitoring-household-profile {
+    margin: 0 14px 16px;
+  }
+
+  .vin-monitoring-attendance-title,
+  .vin-monitoring-attendance-list {
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+}
+
 .vin-room-placement-table-wrap {
   width: 100%;
   min-width: 0;
@@ -755,6 +799,42 @@
 
 .vin-btn-submit:hover {
   background: #d1a52b;
+}
+
+.vin-relief-stubs-table {
+  min-width: 1050px;
+}
+
+.vin-relief-stubs-table td:last-child {
+  min-width: 210px;
+  white-space: nowrap;
+}
+
+.vin-relief-stub-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.vin-relief-stub-actions .vin-btn-submit {
+  flex: 0 0 auto;
+  min-width: 112px;
+  min-height: 44px;
+  padding: 8px 12px;
+  white-space: nowrap;
+}
+
+.vin-relief-stub-actions .vin-btn-submit:disabled {
+  background: #e2e8f0;
+  color: #64748b;
+  cursor: not-allowed;
+}
+
+.vin-relief-stub-actions .vin-btn-submit:focus-visible,
+.vin-relief-stub-actions .vin-btn-view-relief-history:focus-visible {
+  outline: 3px solid #7c3aed;
+  outline-offset: 2px;
 }
 
 /* ==========================================================
@@ -1445,6 +1525,8 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  flex: 0 0 auto;
+  min-height: 44px;
   background: #ffffff;
   border: 1px solid #cbd5e1;
   color: #475569;
