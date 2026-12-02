@@ -410,14 +410,16 @@ export function normalizeHousehold(row, centersList = []) {
   const roomName = row.room?.room_name || 'Unassigned';
   const centerId = row.center_id || row.center?.id || null;
   const roomId = row.room_id || row.room?.id || null;
-  const evacueeStatus = row.evacuee_status === 'Decamped'
-    ? 'Decamped'
-    : isAssignedToRoom(centerId, roomId)
-      ? 'Active'
-      : 'Not Active';
   const members = Array.isArray(row.members)
     ? row.members.map(normalizeHouseholdMember)
     : [];
+  const storedStatus = String(row.evacuee_status || '').trim().toLowerCase();
+  const hasAssignedMemberRoom = members.some((member) => member.roomId);
+  const evacueeStatus = storedStatus === 'decamped' || storedStatus === 'returned home'
+    ? 'Decamped'
+    : isAssignedToRoom(centerId, roomId) || (centerId && hasAssignedMemberRoom)
+      ? 'Active'
+      : 'Not Active';
 
   const headNameClean = (row.head_name || '').trim().toLowerCase();
   const headIncludedInMembers = members.some((m) =>
@@ -1743,6 +1745,7 @@ export function useEventRoomPlacements(eventId, {
     window.addEventListener('online', refreshWhenOnline);
     window.addEventListener('focus', refreshWhenOnline);
     window.addEventListener('pageshow', refreshWhenOnline);
+    window.addEventListener(HOUSEHOLDS_CHANGED_EVENT, scheduleRefresh);
     document.addEventListener('visibilitychange', refreshWhenVisible);
 
     return () => {
@@ -1753,6 +1756,7 @@ export function useEventRoomPlacements(eventId, {
       window.removeEventListener('online', refreshWhenOnline);
       window.removeEventListener('focus', refreshWhenOnline);
       window.removeEventListener('pageshow', refreshWhenOnline);
+      window.removeEventListener(HOUSEHOLDS_CHANGED_EVENT, scheduleRefresh);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
       householdSyncChannel?.removeEventListener('message', scheduleRefresh);
       supabase.removeChannel(channel);
@@ -2263,13 +2267,16 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
       }
     }
     notifyHouseholdChanges();
+    return { id, isOffline: false };
   } catch (err) {
+    if (!isNetworkFailure(err)) throw err;
     console.warn('Cloud updateHousehold failed, queued offline mutation:', err);
     await queuePendingMutation('UPDATE_HOUSEHOLD', 'households', {
       id,
       formData,
       preservePlacement,
     });
+    return { id, isOffline: true };
   }
 }
 
@@ -2889,11 +2896,18 @@ export async function transferHouseholdRoom({
 }
 
 export async function decampHousehold(householdId, eventId = null) {
+  const decampedAt = new Date().toISOString();
+  const { error: memberRoomError } = await supabase
+    .from('household_members')
+    .update({ room_id: null })
+    .eq('household_id', householdId);
+  if (memberRoomError) throw memberRoomError;
+
   let placementUpdate = supabase
     .from('room_placements')
     .update({
       status: 'Decamped',
-      check_out_at: new Date().toISOString(),
+      check_out_at: decampedAt,
     })
     .eq('household_id', householdId)
     .eq('status', 'Evacuated');
@@ -2905,9 +2919,9 @@ export async function decampHousehold(householdId, eventId = null) {
   const { error: hErr } = await supabase
     .from('households')
     .update({
-      evacuee_status: 'Not Active',
+      evacuee_status: 'Decamped',
       room_id: null,
-      updated_at: new Date().toISOString(),
+      updated_at: decampedAt,
     })
     .eq('id', householdId);
 

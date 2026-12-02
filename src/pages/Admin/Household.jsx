@@ -494,6 +494,7 @@ export default function Household() {
   const [showImportConfirmation, setShowImportConfirmation] = useState(false);
   const importFileInputRef = useRef(null);
   const [actionError, setActionError] = useState('');
+  const [successDialog, setSuccessDialog] = useState(null);
   const [modalMode, setModalMode] = useState(null);            // 'register' | 'edit' | null
   const [showHouseholdReview, setShowHouseholdReview] = useState(false);
   const [validationErrors, setValidationErrors] = useState({});
@@ -631,11 +632,16 @@ export default function Household() {
         if (!household) return null;
         const center = centers.find((item) => item.id === placement.center_id);
         const room = databaseRooms.find((item) => item.id === placement.room_id);
+        const evacueeStatus = household.evacueeStatus === 'Decamped' || placement.status === 'Decamped'
+          ? 'Decamped'
+          : placement.status === 'Evacuated' && household.evacueeStatus === 'Active'
+            ? 'Active'
+            : 'Not Active';
         return {
           ...household,
           center: center?.displayName || center?.name || household.center,
           room: room?.roomName || household.room,
-          evacueeStatus: placement.status === 'Evacuated' ? 'Active' : 'Decamped',
+          evacueeStatus,
           placementId: placement.id,
           eventId: placement.event_id,
         };
@@ -664,12 +670,20 @@ export default function Household() {
     () => eventHouseholds.filter((household) => household.evacueeStatus === 'Active'),
     [eventHouseholds]
   );
-  const householdAlreadyPlaced = useMemo(
-    () => new Set(currentEventPlacements
-      .filter((placement) => placement.status === 'Evacuated')
-      .map((placement) => placement.household_id)),
-    [currentEventPlacements]
-  );
+  const householdAlreadyPlaced = useMemo(() => {
+    const activeHouseholdIds = new Set(
+      households
+        .filter((household) => household.evacueeStatus === 'Active')
+        .map((household) => household.id)
+    );
+    return new Set(
+      currentEventPlacements
+        .filter((placement) =>
+          placement.status === 'Evacuated' && activeHouseholdIds.has(placement.household_id)
+        )
+        .map((placement) => placement.household_id)
+    );
+  }, [currentEventPlacements, households]);
 
   /* ── Room allocation calculations for Check-In / Assign Room ── */
   const selectedCenterObj = useMemo(() => {
@@ -732,6 +746,7 @@ export default function Household() {
     return effectiveRooms.map((room) => {
       const occupied = activePlacementsInCenter.reduce((sum, placement) => {
         const household = householdsMap.get(placement.household_id);
+        if (household?.evacueeStatus !== 'Active') return sum;
         return sum + getHouseholdRoomOccupancy(
           household,
           room.roomId || null,
@@ -750,8 +765,6 @@ export default function Household() {
 
   /* ── Filter logic ── */
   const activeEvacueesCount = activeEventHouseholds.length;
-  const issuedCount = activeEventHouseholds.filter((h) => h.stubIssued).length;
-  const pendingCount = Math.max(0, activeEvacueesCount - issuedCount);
 
   // Active tab filtering (runs in-memory over ~0-200 records, instant < 1ms)
   const filteredActive = useMemo(() => {
@@ -790,6 +803,43 @@ export default function Household() {
       { sensitivity: 'base', numeric: true }
     ));
   }, [isReadOnly, eventHouseholds, activeEventHouseholds, search, filterStub, filterCenter, filterRoom, centers]);
+
+  const filteredMasterlist = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return households.filter((household) => {
+      const matchSearch = !query || [
+        household.name,
+        household.householdCode,
+        household.id,
+        household.barangay,
+        household.purok,
+        household.center,
+        household.room,
+        household.stubCode,
+        ...(household.members || []).map((member) => member.name),
+      ].some((value) => String(value || '').toLowerCase().includes(query));
+      const matchStub =
+        filterStub === 'All' ||
+        (filterStub === 'Issued' && household.stubIssued) ||
+        (filterStub === 'Not Issued' && !household.stubIssued);
+      const matchCenter =
+        filterCenter === 'All Centers' ||
+        household.center === filterCenter ||
+        isCenterMatch(household.center, filterCenter, centers);
+      const matchRoom =
+        filterRoom === 'All Rooms' ||
+        household.room === filterRoom ||
+        (household.room && household.room.toLowerCase().includes(filterRoom.toLowerCase())) ||
+        (filterRoom.startsWith('Room') && household.room &&
+          household.room.includes(filterRoom.replace('Room', '').trim()));
+      return matchSearch && matchStub && matchCenter && matchRoom;
+    });
+  }, [households, search, filterStub, filterCenter, filterRoom, centers]);
+
+  const metricHouseholds = activeTab === 'active' ? filteredActive : filteredMasterlist;
+  const metricTotalCount = metricHouseholds.length;
+  const issuedCount = metricHouseholds.filter((household) => household.stubIssued).length;
+  const pendingCount = Math.max(0, metricTotalCount - issuedCount);
 
   // Masterlist uses server-side pagination; Active tab uses client-side slicing of placed records
   const totalCount = activeTab === 'active'
@@ -843,6 +893,11 @@ export default function Household() {
       await decampHousehold(target.id, selectedEvent.id);
       closeHouseholdDetails();
       await Promise.all([refreshHouseholds(), refreshPlacements()]);
+      setActionError('');
+      setSuccessDialog({
+        title: 'Household marked as decamped',
+        message: `${target.name} is now marked Decamped and has been removed from active room occupancy.`,
+      });
     } catch (err) {
       setActionError(`Could not decamp household: ${err.message || 'Unknown error'}`);
     }
@@ -851,6 +906,7 @@ export default function Household() {
   /* ── Delete household (with confirmation modal) ── */
   const confirmDelete = async () => {
     if (!deleteTarget) return;
+    const deletedHouseholdName = deleteTarget.name || 'The household';
     setIsDeletingHousehold(true);
     setDeleteError('');
     try {
@@ -858,6 +914,10 @@ export default function Household() {
       setDeleteTarget(null);
       closeHouseholdDetails();
       await Promise.all([refreshHouseholds(), refreshPlacements()]);
+      setSuccessDialog({
+        title: 'Household deleted',
+        message: `${deletedHouseholdName} and its records were deleted successfully.`,
+      });
     } catch (err) {
       setDeleteError(err.message || 'Could not delete household.');
     } finally {
@@ -1348,6 +1408,7 @@ export default function Household() {
         setIsSavingHousehold(false);
       }
     } else if (modalMode === 'edit') {
+      const editedHouseholdName = activeForm.head || 'Household';
       // Optimistic UI update
       setHouseholds((prev) =>
         prev.map((h) =>
@@ -1381,10 +1442,21 @@ export default function Household() {
 
       // Async update in Supabase
       try {
-        await updateHousehold(activeForm.id, activeForm, centers, { preservePlacement: true });
-        refreshHouseholds();
+        const result = await updateHousehold(activeForm.id, activeForm, centers, { preservePlacement: true });
+        await refreshHouseholds();
+        setActionError('');
+        setSuccessDialog(result?.isOffline
+          ? {
+              title: 'Changes queued to sync',
+              message: `Changes for ${editedHouseholdName} were saved on this device and will sync when the connection is restored.`,
+            }
+          : {
+              title: 'Household updated',
+              message: `${editedHouseholdName}'s household profile was updated successfully.`,
+            });
       } catch (err) {
-        console.warn('Could not update household in Supabase:', err);
+        await refreshHouseholds();
+        setActionError(`Could not update household: ${err.message || 'Unknown error'}`);
       }
     }
   };
@@ -1684,7 +1756,7 @@ export default function Household() {
         <div className="vin-admin-hh-stat-card">
           <div className="vin-admin-hh-stat-info">
             <span className="vin-admin-hh-stat-label">Total Households</span>
-            <span className="vin-admin-hh-stat-value">{totalCount.toLocaleString()}</span>
+            <span className="vin-admin-hh-stat-value">{metricTotalCount.toLocaleString()}</span>
           </div>
           <div className="vin-admin-hh-stat-icon total">
             <Users size={22} />
@@ -3178,6 +3250,17 @@ export default function Household() {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        isOpen={Boolean(successDialog)}
+        title={successDialog?.title || 'Success'}
+        message={successDialog?.message || ''}
+        confirmLabel="OK"
+        showCancelButton={false}
+        variant="success"
+        onConfirm={() => setSuccessDialog(null)}
+        onCancel={() => setSuccessDialog(null)}
+      />
     </div>
   );
 }

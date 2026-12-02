@@ -1,4 +1,4 @@
-import { useState, useMemo, useContext } from 'react';
+import { useState, useMemo, useContext, useEffect } from 'react';
 import { Building, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Users, X, ArrowRightLeft, Sparkles, AlertCircle, CheckCircle2, Clock } from 'lucide-react';
 import './AdminFeatures.css';
 import './AdminHousehold.css';
@@ -7,6 +7,7 @@ import {
   isCenterMatch,
 } from '../../lib/evacuationCenters.js';
 import {
+  HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT,
   getHouseholdRoomMembers,
   getHouseholdRoomOccupancy,
   useEventRoomPlacements,
@@ -61,6 +62,16 @@ export default function RoomPlacement() {
   const [transferError, setTransferError] = useState('');
   const [transferSuccessDialog, setTransferSuccessDialog] = useState(null);
 
+  useEffect(() => {
+    const refreshMemberRoomAssignments = () => {
+      void refreshHouseholds();
+    };
+    window.addEventListener(HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT, refreshMemberRoomAssignments);
+    return () => {
+      window.removeEventListener(HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT, refreshMemberRoomAssignments);
+    };
+  }, [refreshHouseholds]);
+
   // Clean room name by stripping redundant "- Capacity <number>"
   const cleanRoomName = (name) =>
     String(name || '')
@@ -73,20 +84,25 @@ export default function RoomPlacement() {
     );
     if (selectedEvent?.status !== 'Active') return eventPlacements;
 
-    const placedHouseholdIds = new Set(eventPlacements.map((placement) => placement.household_id));
+    const placedHouseholdIds = new Set(
+      eventPlacements
+        .filter((placement) => placement.status === 'Evacuated')
+        .map((placement) => placement.household_id)
+    );
     const directPlacements = households
       .filter((household) => (
         household.evacueeStatus === 'Active' &&
         household.centerId &&
-        household.roomId &&
-        household.room &&
-        household.room.trim().toLowerCase() !== 'unassigned' &&
+        (
+          (household.roomId && household.room && household.room.trim().toLowerCase() !== 'unassigned') ||
+          household.members?.some((member) => member.roomId || member.room_id)
+        ) &&
         !placedHouseholdIds.has(household.id)
       ))
       .map((household) => ({
         household_id: household.id,
         center_id: household.centerId,
-        room_id: household.roomId,
+        room_id: household.roomId || null,
         event_id: selectedEvent.id,
         status: 'Evacuated',
         check_in_at: household.createdAt,
@@ -294,7 +310,7 @@ export default function RoomPlacement() {
       .filter((placement) => placement.center_id === centerId)
       .map((placement) => {
         const household = householdsById.get(placement.household_id);
-        if (!household) return null;
+        if (!household || household.evacueeStatus !== 'Active') return null;
         const roomMembers = getHouseholdRoomMembers(
           household,
           roomId,
@@ -332,7 +348,7 @@ export default function RoomPlacement() {
     const list = [];
     centers.forEach((center) => {
       (center.rooms || []).forEach((r) => {
-        const roomOccupants = householdsForRoom(null, center.id, r.name || r.id);
+        const roomOccupants = householdsForRoom(r.dbId || null, center.id, r.name || r.id);
         const occupied = roomOccupants.reduce((sum, household) => sum + household.roomMemberCount, 0);
         const isFull = occupied >= (r.capacity || 25);
 
@@ -354,6 +370,9 @@ export default function RoomPlacement() {
       (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base', numeric: true })
     );
   }, [dbRooms, centers, households, currentEventPlacements]);
+  const selectedRoomData = selectedRoom
+    ? allRooms.find((room) => room.id === selectedRoom.id) || selectedRoom
+    : null;
 
   const filtered = useMemo(() => {
     return allRooms.filter((r) => {
@@ -665,7 +684,7 @@ export default function RoomPlacement() {
       )}
 
       {/* ── View Households In Room Modal Panel ── */}
-      {selectedRoom && (
+      {selectedRoomData && (
         <div className="vin-modal-overlay" onClick={() => setSelectedRoom(null)}>
           <div
             className="vin-room-households-modal"
@@ -677,19 +696,19 @@ export default function RoomPlacement() {
                 <div className="vin-room-modal-badge-row">
                   <span className="vin-room-center-badge">
                     <Building size={13} color="#2563eb" />
-                    {selectedRoom.center}
+                    {selectedRoomData.center}
                   </span>
-                  <span className={`vin-status-tag ${selectedRoom.status === 'Full' ? 'pending' : 'active'}`}>
-                    {selectedRoom.status}
+                  <span className={`vin-status-tag ${selectedRoomData.status === 'Full' ? 'pending' : 'active'}`}>
+                    {selectedRoomData.status}
                   </span>
                 </div>
                 <h2 className="vin-room-modal-title">
-                  {selectedRoom.name}
+                  {selectedRoomData.name}
                 </h2>
                 <p className="vin-room-modal-subtitle">
-                  Occupancy: <strong>{selectedRoom.occupied} / {selectedRoom.capacity} persons</strong>
+                  Occupancy: <strong>{selectedRoomData.occupied} / {selectedRoomData.capacity} persons</strong>
                   {' • '}
-                  <strong>{selectedRoom.households.length}</strong> {selectedRoom.households.length === 1 ? 'household' : 'households'} assigned
+                  <strong>{selectedRoomData.households.length}</strong> {selectedRoomData.households.length === 1 ? 'household' : 'households'} assigned
                 </p>
               </div>
               <button
@@ -704,17 +723,17 @@ export default function RoomPlacement() {
 
             {/* Modal Body */}
             <div className="vin-room-modal-body">
-              {selectedRoom.households.length === 0 ? (
+              {selectedRoomData.households.length === 0 ? (
                 <div className="vin-room-households-empty">
                   <Users size={44} className="vin-room-empty-icon" />
                   <h4 className="vin-room-empty-title">No Households Assigned</h4>
                   <p className="vin-room-empty-desc">
-                    There are currently no evacuated households allocated to {selectedRoom.name}.
+                    There are currently no evacuated households allocated to {selectedRoomData.name}.
                   </p>
                 </div>
               ) : (
                 <div className="vin-room-households-list">
-                  {selectedRoom.households.map((hh, idx) => {
+                  {selectedRoomData.households.map((hh, idx) => {
                     const roomMembers = Array.isArray(hh.roomMembers) ? hh.roomMembers : (hh.members || []);
                     const memberCount = hh.roomMemberCount || hh.familyCount || (() => {
                       const members = Array.isArray(hh.members) ? hh.members : [];
@@ -777,7 +796,7 @@ export default function RoomPlacement() {
                           <button
                             type="button"
                             className="vin-btn-transfer-action"
-                            onClick={() => handleOpenTransfer(hh, selectedRoom)}
+                            onClick={() => handleOpenTransfer(hh, selectedRoomData)}
                             disabled={isReadOnly}
                             title="Transfer household to another center or room"
                           >
