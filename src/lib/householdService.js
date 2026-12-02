@@ -37,11 +37,11 @@ function notifyHouseholdChanges({ refreshCurrentTab = true } = {}) {
   }
 }
 
-function notifyHouseholdMemberRoomsChanged(householdId) {
+function notifyHouseholdMemberRoomsChanged(householdId, assignments) {
   notifyHouseholdChanges({ refreshCurrentTab: false });
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT, {
-      detail: { householdId },
+      detail: { householdId, assignments },
     }));
   }
 }
@@ -222,7 +222,10 @@ export function getHouseholdRoomMembers(
     .map((member) => typeof member === 'string' ? { name: member } : ({
       ...member,
       roomId: member.roomId || member.room_id || member.room?.id || null,
-      roomName: member.roomName || member.room?.room_name || null,
+      roomName: member.roomName ||
+        member.room_name ||
+        member.room?.room_name ||
+        (typeof member.room === 'string' ? member.room : null),
       relationship: member.relationship || member.relationship_to_head,
       isHead: member.isHead || member.is_household_head,
     }))
@@ -262,6 +265,87 @@ export function getHouseholdRoomOccupancy(
     fallbackRoomId,
     fallbackRoomName
   ).length;
+}
+
+export function getHouseholdRoomSummary(
+  household,
+  fallbackRoomId = household?.roomId || null,
+  fallbackRoomName = household?.room || null
+) {
+  if (!household) {
+    return { roomId: null, roomName: 'Unassigned', rooms: [], isMultiple: false };
+  }
+
+  const members = (Array.isArray(household.members) ? household.members : [])
+    .map((member) => typeof member === 'string'
+      ? { name: member }
+      : {
+          ...member,
+          roomId: member.roomId || member.room_id || member.room?.id || null,
+          roomName: member.roomName ||
+            member.room_name ||
+            member.room?.room_name ||
+            (typeof member.room === 'string' ? member.room : null),
+          relationship: member.relationship || member.relationship_to_head,
+          isHead: member.isHead || member.is_household_head,
+        })
+    .filter((member) => getMemberName(member));
+
+  if (!members.length) {
+    members.push({
+      name: household.name || household.headName || household.head_name || '',
+      isHead: true,
+    });
+  } else if (!householdHasHeadMember(household, members)) {
+    members.unshift({
+      name: household.name || household.headName || household.head_name || '',
+      relationship: 'HEAD',
+      isHead: true,
+    });
+  }
+
+  const resolveMemberRoom = (member) => {
+    const roomId = member.roomId || fallbackRoomId || null;
+    const roomName = member.roomId ? member.roomName : fallbackRoomName;
+    return { roomId, roomName: roomName || null };
+  };
+
+  const headName = String(household.name || household.headName || household.head_name || '')
+    .trim()
+    .toLowerCase();
+  const headMember = members.find((member) =>
+    member.isHead ||
+    member.is_household_head ||
+    String(member.relationship || '').trim().toLowerCase() === 'head' ||
+    String(member.relationship_to_head || '').trim().toLowerCase() === 'head'
+  ) || members.find((member) =>
+    headName && getMemberName(member).toLowerCase() === headName
+  ) || members[0];
+
+  const roomsByKey = new Map();
+  members.forEach((member) => {
+    const { roomId, roomName } = resolveMemberRoom(member);
+    const key = roomId
+      ? `id:${roomId}`
+      : roomName
+        ? `name:${String(roomName).trim().toLowerCase()}`
+        : 'unassigned';
+    const current = roomsByKey.get(key);
+    if (!current || (!current.roomName && roomName)) {
+      roomsByKey.set(key, { roomId, roomName: roomName || null });
+    }
+  });
+
+  const rooms = [...roomsByKey.values()];
+  const room = resolveMemberRoom(headMember) ||
+    rooms[0] ||
+    { roomId: fallbackRoomId || null, roomName: fallbackRoomName || null };
+  return {
+    roomId: room.roomId,
+    roomName: room.roomName || 'Unassigned',
+    rooms,
+    isMultiple: rooms.length > 1,
+  };
 }
 
 function getHouseholdStubCode(stubCode, householdCode, householdId) {
@@ -521,7 +605,7 @@ export async function updateHouseholdMemberRoomAssignments(householdId, assignme
       householdId,
       assignments: normalizedAssignments,
     });
-    notifyHouseholdMemberRoomsChanged(householdId);
+    notifyHouseholdMemberRoomsChanged(householdId, normalizedAssignments);
     return { success: true, isOffline: true };
   }
 
@@ -535,11 +619,11 @@ export async function updateHouseholdMemberRoomAssignments(householdId, assignme
       householdId,
       assignments: normalizedAssignments,
     });
-    notifyHouseholdMemberRoomsChanged(householdId);
+    notifyHouseholdMemberRoomsChanged(householdId, normalizedAssignments);
     return { success: true, isOffline: true };
   }
   await updateCachedMemberRooms(householdId, normalizedAssignments);
-  notifyHouseholdMemberRoomsChanged(householdId);
+  notifyHouseholdMemberRoomsChanged(householdId, normalizedAssignments);
   return { success: true };
 }
 
@@ -548,7 +632,7 @@ export async function syncHouseholdMemberRoomAssignments(householdId, assignment
   const normalizedAssignments = normalizeMemberRoomAssignments(assignments);
   await writeMemberRoomAssignments(householdId, normalizedAssignments);
   await updateCachedMemberRooms(householdId, normalizedAssignments);
-  notifyHouseholdMemberRoomsChanged(householdId);
+  notifyHouseholdMemberRoomsChanged(householdId, normalizedAssignments);
 }
 
 export async function setAllHouseholdMemberRoomAssignments(
