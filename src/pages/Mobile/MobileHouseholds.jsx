@@ -843,6 +843,7 @@ function TransferCenterSheet({ household, centers, centerRooms, currentStationId
   const [showCenterPicker, setShowCenterPicker] = useState(false);
   const [assignLater, setAssignLater] = useState(true);
   const [selectedRoom, setSelectedRoom] = useState(null);
+  const [confirmTransferOpen, setConfirmTransferOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
@@ -915,6 +916,11 @@ function TransferCenterSheet({ household, centers, centerRooms, currentStationId
       }
     }
 
+    setConfirmTransferOpen(true);
+  };
+
+  const executeTransfer = async () => {
+    setConfirmTransferOpen(false);
     setIsSubmitting(true);
     try {
       const result = await onTransfer(household.id, {
@@ -1018,6 +1024,46 @@ function TransferCenterSheet({ household, centers, centerRooms, currentStationId
             }}
             onClose={() => setShowCenterPicker(false)}
           />
+        )}
+
+        {/* Transfer confirmation dialog */}
+        {confirmTransferOpen && (
+          <div className="vin-room-result-overlay" onClick={() => setConfirmTransferOpen(false)}>
+            <div
+              className="vin-room-result-panel info"
+              role="alertdialog"
+              aria-modal="true"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="vin-room-result-icon">
+                <AlertTriangle size={24} />
+              </div>
+              <h3>Confirm Center Transfer</h3>
+              <p>
+                Transfer <strong>{household.name}</strong> ({neededSlots} member{neededSlots === 1 ? '' : 's'}) to{' '}
+                <strong>{targetCenterName}</strong>
+                {assignLater
+                  ? ' with no room assigned yet?'
+                  : ` (${selectedRoom?.name || selectedRoom?.id})?`}
+              </p>
+              <div style={{ display: 'flex', gap: 10, width: '100%' }}>
+                <button
+                  type="button"
+                  style={{ flex: 1, background: '#f1f5f9', color: '#334155' }}
+                  onClick={() => setConfirmTransferOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  style={{ flex: 1, background: '#6d28d9', color: '#ffffff' }}
+                  onClick={executeTransfer}
+                >
+                  Confirm Transfer
+                </button>
+              </div>
+            </div>
+          </div>
         )}
 
         {/* Optional Room Selection Toggle */}
@@ -1447,6 +1493,7 @@ export default function MobileHouseholds() {
   const [isSaving, setIsSaving] = useState(false);
   const [memberDraft, setMemberDraft] = useState(null);
   const [memberDraftError, setMemberDraftError] = useState('');
+  const [confirmDeleteMember, setConfirmDeleteMember] = useState(null);
 
   /* ── Form pickers for register/edit ── */
   const [showFormCenterPicker, setShowFormCenterPicker] = useState(false);
@@ -2022,6 +2069,14 @@ export default function MobileHouseholds() {
     setMemberDraftError('');
   };
   const removeMember = (idx) => {
+    const target = activeForm.members[idx];
+    const displayName = target?.name || [target?.firstName, target?.lastName].filter(Boolean).join(' ') || `Member #${idx + 1}`;
+    setConfirmDeleteMember({ idx, name: displayName });
+  };
+  const confirmRemoveMember = () => {
+    if (!confirmDeleteMember) return;
+    const { idx } = confirmDeleteMember;
+    setConfirmDeleteMember(null);
     setValidationErrors((previous) => Object.fromEntries(
       Object.entries(previous).filter(([field]) => !field.startsWith('member-'))
     ));
@@ -2319,8 +2374,10 @@ export default function MobileHouseholds() {
                           className="vin-mob-row-edit"
                           onClick={(e) => openEdit(item, e)}
                           aria-label={`Edit ${item.name}`}
+                          style={{ width: 'auto', padding: '0 10px', gap: 4, display: 'inline-flex', alignItems: 'center', fontSize: '.75rem', fontWeight: 700 }}
                         >
                           <Edit size={13} />
+                          <span>Edit</span>
                         </button>
                       </div>
                     </td>
@@ -2704,8 +2761,9 @@ export default function MobileHouseholds() {
                       value={m.lastName ?? ''} onChange={(e) => setMemberNamePart(idx, 'lastName', e.target.value)}
                       style={{ padding: '8px', minWidth: 0 }} />
                     <button type="button" onClick={() => removeMember(idx)}
-                      style={{ background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', padding: 6 }}>
-                      <Trash2 size={16} />
+                      style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#dc2626', cursor: 'pointer', padding: '6px 10px', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '.75rem', fontWeight: 700 }}>
+                      <Trash2 size={14} />
+                      <span>Delete</span>
                     </button>
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.3fr', gap: 8 }}>
@@ -3249,6 +3307,45 @@ export default function MobileHouseholds() {
                   Add Member
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmDeleteMember && (
+        <div
+          className="vin-room-result-overlay"
+          style={{ zIndex: 1100 }}
+          onClick={() => setConfirmDeleteMember(null)}
+        >
+          <div
+            className="vin-room-result-panel error"
+            role="alertdialog"
+            aria-modal="true"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="vin-room-result-icon">
+              <AlertTriangle size={24} />
+            </div>
+            <h3>Delete Family Member</h3>
+            <p>
+              Are you sure you want to remove <strong>{confirmDeleteMember.name}</strong> from this household?
+            </p>
+            <div style={{ display: 'flex', gap: 10, width: '100%' }}>
+              <button
+                type="button"
+                style={{ flex: 1, background: '#f1f5f9', color: '#334155' }}
+                onClick={() => setConfirmDeleteMember(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                style={{ flex: 1, background: '#dc2626', color: '#ffffff' }}
+                onClick={confirmRemoveMember}
+              >
+                Delete
+              </button>
             </div>
           </div>
         </div>

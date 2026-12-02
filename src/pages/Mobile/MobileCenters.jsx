@@ -403,18 +403,6 @@ function RoomsSheet({ center, centersList, onClose, onRefresh }) {
               className={`vin-ctr-room-tile ${roomColorClass(room)}`}
               style={{ cursor: isCurrentStation ? 'pointer' : 'default', position: 'relative' }}
             >
-              {/* Delete button — top-right corner, only for active station */}
-              {isCurrentStation && center.rooms.length > 1 && (
-                <button
-                  type="button"
-                  className="vin-ctr-room-del-btn"
-                  onClick={(e) => { e.stopPropagation(); setDeletingRoom(room); }}
-                  title={room.occupied > 0 ? 'Has occupants — transfer first' : `Delete ${room.name || room.id}`}
-                  disabled={room.occupied > 0}
-                >
-                  <Trash2 size={11} />
-                </button>
-              )}
               <div
                 className="vin-ctr-room-tile-inner"
                 onClick={() => { if (isCurrentStation) handleOpenEditRoom(room); }}
@@ -552,6 +540,41 @@ function RoomsSheet({ center, centersList, onClose, onRefresh }) {
                     {isUpdatingCap ? 'Saving...' : 'Update Capacity'}
                   </button>
                 </div>
+
+                {center.rooms.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = editingRoom;
+                      setEditingRoom(null);
+                      setDeletingRoom(target);
+                    }}
+                    disabled={isUpdatingCap || editingRoom.occupied > 0}
+                    title={editingRoom.occupied > 0 ? 'Has occupants — transfer first' : `Delete ${editingRoom.name || editingRoom.id}`}
+                    style={{
+                      width: '100%',
+                      padding: '10px 12px',
+                      borderRadius: 12,
+                      border: '1px solid #fecaca',
+                      background: editingRoom.occupied > 0 ? '#f8fafc' : '#fef2f2',
+                      color: editingRoom.occupied > 0 ? '#94a3b8' : '#dc2626',
+                      fontWeight: 700,
+                      fontSize: '0.84rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 6,
+                      cursor: editingRoom.occupied > 0 ? 'not-allowed' : 'pointer',
+                    }}
+                  >
+                    <Trash2 size={14} />
+                    <span>
+                      {editingRoom.occupied > 0
+                        ? 'Cannot Delete (Room Has Occupants)'
+                        : 'Delete Room'}
+                    </span>
+                  </button>
+                )}
               </form>
             </div>
           </div>

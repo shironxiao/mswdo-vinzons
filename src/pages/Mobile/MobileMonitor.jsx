@@ -114,6 +114,7 @@ export default function MobileMonitor() {
 
   const [showFilterSheet, setShowFilterSheet] = useState(false);
   const [activeFamily, setActiveFamily] = useState(null);
+  const [memberRoomPickerTarget, setMemberRoomPickerTarget] = useState(null);
   const [historyFamily, setHistoryFamily] = useState(null);
   const [historyTab, setHistoryTab] = useState('attendance'); // 'attendance' | 'relief'
   const [familyReliefHistory, setFamilyReliefHistory] = useState([]);
@@ -1081,39 +1082,36 @@ export default function MobileMonitor() {
                   <label htmlFor={roomFieldId} className="vin-mob-input-label">
                     Room for {member.name}
                   </label>
-                  <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                    <select
-                      id={roomFieldId}
-                      className="vin-mon-member-room-select"
-                      aria-label={`Room for ${member.name}`}
-                      value={selectedRoomId}
-                      onChange={(e) => setMemberRoomSelections((prev) => ({
-                        ...prev,
-                        [member.key]: e.target.value,
-                      }))}
-                    >
-                      <option value="">
-                        Use household room ({activeFamily.room || 'Unassigned'})
-                      </option>
-                      {selectedRoomId && !selectedRoomIsListed && (
-                        <option value={selectedRoomId}>Previously recorded room</option>
-                      )}
-                      {centerRoomList.map((room) => (
-                        <option key={room.dbId} value={room.dbId}>
-                          {room.name || room.roomName || 'Room'}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown
-                      size={14}
-                      style={{
-                        position: 'absolute',
-                        right: 12,
-                        pointerEvents: 'none',
-                        color: selectedRoomId ? '#6d28d9' : '#64748b',
-                      }}
-                    />
-                  </div>
+                  <button
+                    type="button"
+                    id={roomFieldId}
+                    className="vin-mon-member-room-select"
+                    aria-label={`Room for ${member.name}`}
+                    onClick={() =>
+                      setMemberRoomPickerTarget({
+                        memberKey: member.key,
+                        memberName: member.name,
+                        currentRoomId: selectedRoomId,
+                        centerRoomList,
+                      })
+                    }
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <span>
+                      {selectedRoomId
+                        ? (centerRoomList.find((r) => r.dbId === selectedRoomId)?.name ||
+                           centerRoomList.find((r) => r.dbId === selectedRoomId)?.roomName ||
+                           'Previously recorded room')
+                        : `Use household room (${activeFamily.room || 'Unassigned'})`}
+                    </span>
+                    <ChevronDown size={14} style={{ color: selectedRoomId ? '#6d28d9' : '#64748b', flexShrink: 0 }} />
+                  </button>
                 </div>
                 <div className="vin-mob-attendance-group">
                   {[
@@ -1953,6 +1951,72 @@ export default function MobileMonitor() {
           </div>
         </div>
       )}
+      {memberRoomPickerTarget && activeFamily && (
+        <div
+          className="vin-mob-sheet-overlay"
+          style={{ zIndex: 1100 }}
+          onClick={() => setMemberRoomPickerTarget(null)}
+        >
+          <div className="vin-mob-sheet-content" onClick={(e) => e.stopPropagation()}>
+            <div className="vin-mob-sheet-header">
+              <h2 className="vin-mob-sheet-title" style={{ fontSize: '1.05rem' }}>
+                Assign Room — {memberRoomPickerTarget.memberName}
+              </h2>
+              <button
+                type="button"
+                className="vin-mob-sheet-close"
+                onClick={() => setMemberRoomPickerTarget(null)}
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {[
+                { value: '', label: `Use household room (${activeFamily.room || 'Unassigned'})` },
+                ...memberRoomPickerTarget.centerRoomList.map((r) => ({
+                  value: r.dbId,
+                  label: `${r.name || r.roomName || 'Room'} (${r.occupied ?? 0}/${r.capacity ?? 0})`,
+                })),
+              ].map((opt) => {
+                const isSelected = (memberRoomPickerTarget.currentRoomId || '') === opt.value;
+                return (
+                  <button
+                    key={opt.value || '__default'}
+                    type="button"
+                    onClick={() => {
+                      const nextRoomId = opt.value;
+                      const targetKey = memberRoomPickerTarget.memberKey;
+                      setMemberRoomPickerTarget(null);
+                      setMemberRoomSelections((prev) => ({
+                        ...prev,
+                        [targetKey]: nextRoomId,
+                      }));
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '12px 14px',
+                      borderRadius: 12,
+                      border: isSelected ? '2px solid #6d28d9' : '1px solid #e2e8f0',
+                      backgroundColor: isSelected ? '#f5f3ff' : '#ffffff',
+                      color: isSelected ? '#5b21b6' : '#1e293b',
+                      fontWeight: isSelected ? 700 : 600,
+                      fontSize: '.9rem',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <span>{opt.label}</span>
+                    {isSelected && <CheckCircle2 size={16} style={{ color: '#6d28d9' }} />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -2085,6 +2149,72 @@ function MonFilterSheet({ filterStatus, filterRelief, filterRoom, centerName, re
           onSelect={(r) => setDraftRoom(r)}
           onClose={() => setShowRoomPicker(false)}
         />
+      )}
+      {memberRoomPickerTarget && activeFamily && (
+        <div
+          className="vin-mob-sheet-overlay"
+          style={{ zIndex: 1100 }}
+          onClick={() => setMemberRoomPickerTarget(null)}
+        >
+          <div className="vin-mob-sheet-content" onClick={(e) => e.stopPropagation()}>
+            <div className="vin-mob-sheet-header">
+              <h2 className="vin-mob-sheet-title" style={{ fontSize: '1.05rem' }}>
+                Assign Room — {memberRoomPickerTarget.memberName}
+              </h2>
+              <button
+                type="button"
+                className="vin-mob-sheet-close"
+                onClick={() => setMemberRoomPickerTarget(null)}
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {[
+                { value: '', label: `Use household room (${activeFamily.room || 'Unassigned'})` },
+                ...memberRoomPickerTarget.centerRoomList.map((r) => ({
+                  value: r.dbId,
+                  label: `${r.name || r.roomName || 'Room'} (${r.occupied ?? 0}/${r.capacity ?? 0})`,
+                })),
+              ].map((opt) => {
+                const isSelected = (memberRoomPickerTarget.currentRoomId || '') === opt.value;
+                return (
+                  <button
+                    key={opt.value || '__default'}
+                    type="button"
+                    onClick={() => {
+                      const nextRoomId = opt.value;
+                      const targetKey = memberRoomPickerTarget.memberKey;
+                      setMemberRoomPickerTarget(null);
+                      setMemberRoomSelections((prev) => ({
+                        ...prev,
+                        [targetKey]: nextRoomId,
+                      }));
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '12px 14px',
+                      borderRadius: 12,
+                      border: isSelected ? '2px solid #6d28d9' : '1px solid #e2e8f0',
+                      backgroundColor: isSelected ? '#f5f3ff' : '#ffffff',
+                      color: isSelected ? '#5b21b6' : '#1e293b',
+                      fontWeight: isSelected ? 700 : 600,
+                      fontSize: '.9rem',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <span>{opt.label}</span>
+                    {isSelected && <CheckCircle2 size={16} style={{ color: '#6d28d9' }} />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
