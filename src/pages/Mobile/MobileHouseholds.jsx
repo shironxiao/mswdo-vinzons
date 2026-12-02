@@ -2243,18 +2243,6 @@ export default function MobileHouseholds() {
                         </button>
                         <button
                           type="button"
-                          className="vin-mob-row-transfer"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setTransferringHousehold(item);
-                          }}
-                          aria-label={`Transfer ${item.name} to another center`}
-                          title="Transfer to another center"
-                        >
-                          <ArrowRightLeft size={13} />
-                        </button>
-                        <button
-                          type="button"
                           className="vin-mob-row-edit"
                           onClick={(e) => openEdit(item, e)}
                           aria-label={`Edit ${item.name}`}
