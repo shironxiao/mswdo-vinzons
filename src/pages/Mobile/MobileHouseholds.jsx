@@ -155,13 +155,33 @@ function findDuplicateHolder(households, targetHHId, memberName) {
   );
 }
 
+function getMobileMemberName(member) {
+  if (typeof member === 'string') return member.trim();
+  const nameParts = [
+    member?.firstName || member?.first_name,
+    member?.middleName || member?.middle_name,
+    member?.lastName || member?.last_name,
+  ].filter(Boolean);
+  return nameParts.join(' ').trim() ||
+    String(member?.fullName || member?.full_name || member?.name || '').trim();
+}
+
+function getMemberCategoryText(categories) {
+  const values = Array.isArray(categories) ? categories : categories ? [categories] : [];
+  const labels = values.map((value) => String(value).trim()).filter(Boolean);
+  return labels.length ? labels.join(', ') : 'None';
+}
+
 /* ──────────────────────────────────────────────
    Household Details & QR Panel
    ────────────────────────────────────────────── */
 function StubIssuancePanel({ household, households, onClose }) {
   const members = Array.isArray(household?.members) ? household.members : [];
   const duplicates = members
-    .map((m) => ({ member: m.name, holder: findDuplicateHolder(households, household.id, m.name) }))
+    .map((m) => {
+      const name = getMobileMemberName(m);
+      return { member: name, holder: findDuplicateHolder(households, household.id, name) };
+    })
     .filter((d) => d.holder);
   const alreadyIssued = !!household.stubIssued;
   const isDecamped = household.evacueeStatus === 'Decamped';
@@ -241,18 +261,19 @@ function StubIssuancePanel({ household, households, onClose }) {
               {(household?.familyCount || 1) > 1 ? 'Loading family members...' : 'No additional members registered'}
             </div>
           ) : (
-            members.map((m, i) => (
+            members.map((m, i) => {
+              const memberName = getMobileMemberName(m);
+              const memberRoom = m?.roomName || m?.room?.room_name || m?.room || household?.room;
+              return (
               <div key={i} className="vin-hh-member-row">
                 <User size={14} className="vin-hh-member-icon" />
-                <span>{m.name}</span>
-                <span className="vin-hh-member-meta">{m.age} • {m.sex} •{' '}
-                  {Array.isArray(m.vulnerabilities) && m.vulnerabilities.length > 0
-                    ? m.vulnerabilities.join(', ')
-                    : 'None'}
-                  {(m.room || household?.room) ? ` • ${formatRoomLabel(m.room || household.room)}` : ''}
+                <span>{memberName}</span>
+                <span className="vin-hh-member-meta">{m.age} • {m.sex} • Category: {getMemberCategoryText(m.vulnerabilities)}
+                  {memberRoom ? ` • ${formatRoomLabel(memberRoom)}` : ''}
                 </span>
               </div>
-            ))
+              );
+            })
           )}
         </div>
 
@@ -1168,6 +1189,30 @@ export default function MobileHouseholds() {
   const [assignmentReload, setAssignmentReload] = useState(0);
   const pageSize = 10;
 
+  const selectedHouseholdDetails = useMemo(() => {
+    if (!selectedHousehold) return null;
+    const latestHousehold = households.find((item) => item.id === selectedHousehold.id);
+    if (!latestHousehold) return selectedHousehold;
+    const latestMembers = new Map(
+      (latestHousehold.members || [])
+        .filter((member) => member.id)
+        .map((member) => [String(member.id), member])
+    );
+    return {
+      ...selectedHousehold,
+      members: (selectedHousehold.members || []).map((member) => {
+        const latestMember = member.id ? latestMembers.get(String(member.id)) : null;
+        if (!latestMember) return member;
+        return {
+          ...member,
+          name: getMobileMemberName(latestMember) || getMobileMemberName(member),
+          roomId: latestMember.roomId || null,
+          roomName: latestMember.roomName || null,
+        };
+      }),
+    };
+  }, [households, selectedHousehold]);
+
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedSearch(search);
@@ -1329,17 +1374,17 @@ export default function MobileHouseholds() {
   const masterlistLoading = listLoading || assignmentsLoading;
 
   const displayedSelectedHousehold = useMemo(() => {
-    if (!selectedHousehold || !queryCenterId) return selectedHousehold;
+    if (!selectedHouseholdDetails || !queryCenterId) return selectedHouseholdDetails;
     const assignedToSelectedCenter = centerAssignments.some((assignment) =>
-      assignmentMatchesHousehold(assignment, selectedHousehold)
+      assignmentMatchesHousehold(assignment, selectedHouseholdDetails)
     );
-    if (!assignedToSelectedCenter) return selectedHousehold;
+    if (!assignedToSelectedCenter) return selectedHouseholdDetails;
 
     return {
-      ...selectedHousehold,
+      ...selectedHouseholdDetails,
       assignedCommunityCenter: assignedCenterObj?.displayName || assignedCenterObj?.name || assignedCenter,
     };
-  }, [selectedHousehold, queryCenterId, centerAssignments, assignedCenterObj, assignedCenter]);
+  }, [selectedHouseholdDetails, queryCenterId, centerAssignments, assignedCenterObj, assignedCenter]);
   const displayedAssigningHousehold = assigningHousehold;
 
   const centerRooms = useMemo(() => {

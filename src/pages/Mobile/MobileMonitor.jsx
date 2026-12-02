@@ -33,7 +33,17 @@ function getMonitoringMembers(household) {
   const householdId = household.id || household.householdId || 'household';
   const members = (Array.isArray(household.members) ? household.members : [])
     .map((member, index) => {
-      const name = typeof member === 'string' ? member.trim() : String(member?.name || '').trim();
+      const nameParts = typeof member === 'object' && member
+        ? [
+            member.firstName || member.first_name,
+            member.middleName || member.middle_name,
+            member.lastName || member.last_name,
+          ].filter(Boolean)
+        : [];
+      const name = typeof member === 'string'
+        ? member.trim()
+        : nameParts.join(' ').trim() ||
+          String(member?.fullName || member?.full_name || member?.name || '').trim();
       if (!name) return null;
 
       const id = typeof member === 'object' && member ? member.id || null : null;
@@ -41,6 +51,9 @@ function getMonitoringMembers(household) {
         id,
         key: id || `${householdId}-member-${index}`,
         name,
+        categories: typeof member === 'object' && member && member.vulnerabilities
+          ? (Array.isArray(member.vulnerabilities) ? member.vulnerabilities : [member.vulnerabilities])
+          : [],
         isHead: Boolean(
           member?.isHead ||
           String(member?.relationship || '').trim().toLowerCase() === 'head'
@@ -1055,6 +1068,9 @@ export default function MobileMonitor() {
                     {member.name}
                     {member.isHead && <span className="vin-mon-member-head-badge">Head</span>}
                   </span>
+                </div>
+                <div style={{ fontSize: '.8rem', color: '#64748b' }}>
+                  Category: {member.categories.length ? member.categories.join(', ') : 'None'}
                 </div>
                 <div className="vin-mon-member-room-field">
                   <label htmlFor={roomFieldId} className="vin-mob-input-label">
