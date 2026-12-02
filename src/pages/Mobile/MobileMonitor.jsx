@@ -495,6 +495,7 @@ export default function MobileMonitor() {
 
     try {
       const householdId = familyToSave.householdId || familyToSave.id;
+      const isHouseholdDeparting = ['Decamped', 'Returned Home'].includes(monitorForm.householdStatus);
       const memberRooms = familyToSave.members.map((member) => {
         const selectedRoomId = memberRoomSelections[member.key] || null;
         const roomId = selectedRoomId || familyToSave.roomId || null;
@@ -513,8 +514,31 @@ export default function MobileMonitor() {
       });
       await updateHouseholdMemberRoomAssignments(
         householdId,
-        memberRooms.map(({ memberId, roomId, roomName }) => ({ memberId, roomId, roomName }))
+        memberRooms.map(({ memberId, roomId, roomName }) => ({
+          memberId,
+          roomId: isHouseholdDeparting ? null : roomId,
+          roomName: isHouseholdDeparting ? null : roomName,
+        }))
       );
+
+      if (isHouseholdDeparting) {
+        const household = centerHouseholds.find((item) => item.id === householdId);
+        if (!household) throw new Error('Could not find the household record to update its evacuation status.');
+        await updateHousehold(householdId, {
+          head: household.name,
+          age: household.age,
+          sex: household.sex,
+          headOccupation: household.headOccupation,
+          barangay: household.barangay,
+          purok: household.purok,
+          vulnerabilities: household.vulnerabilities || [],
+          centerId: household.centerId,
+          center: household.center,
+          room: 'Unassigned',
+          roomId: null,
+          evacueeStatus: 'Decamped',
+        });
+      }
 
       const savedLog = await recordMonitoringLog({
         householdId,
