@@ -39,61 +39,6 @@
   margin: 0;
 }
 
-/* 4 Metric Summary Cards */
-.vin-reports-metrics-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 18px;
-}
-
-.vin-rep-metric-card {
-  border-radius: 14px;
-  padding: 22px 24px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  border: 1px solid transparent;
-}
-
-.vin-rep-metric-card.card-green {
-  background-color: #f5f3ff;
-  border-color: #ddd6fe;
-}
-
-.vin-rep-metric-card.card-yellow {
-  background-color: #fdfaf0;
-  border-color: #faefce;
-}
-
-.vin-rep-metric-number {
-  font-size: 2.2rem;
-  font-weight: 800;
-  line-height: 1.1;
-  letter-spacing: -0.02em;
-}
-
-.vin-rep-metric-card.card-green .vin-rep-metric-number {
-  color: #7c3aed;
-}
-
-.vin-rep-metric-card.card-yellow .vin-rep-metric-number {
-  color: #a67c13;
-}
-
-.vin-rep-metric-label {
-  font-size: 0.85rem;
-  font-weight: 600;
-  margin-top: 6px;
-}
-
-.vin-rep-metric-card.card-green .vin-rep-metric-label {
-  color: #6b21a8;
-}
-
-.vin-rep-metric-card.card-yellow .vin-rep-metric-label {
-  color: #795d17;
-}
-
 .dromic-report-card {
   display: flex;
   flex-direction: column;
@@ -480,16 +425,7 @@
 }
 
 /* Responsive */
-@media (max-width: 1100px) {
-  .vin-reports-metrics-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-
 @media (max-width: 768px) {
-  .vin-reports-metrics-grid {
-    grid-template-columns: 1fr;
-  }
   .dromic-report-card {
     padding: 14px;
   }

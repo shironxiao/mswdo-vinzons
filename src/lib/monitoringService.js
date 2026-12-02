@@ -75,7 +75,7 @@ export function normalizeMonitoringLog(row, centersList = []) {
     roomId: row.room_id,
     room: roomName,
     monitoringInterval: row.monitoring_interval || 'Every 2-3 hours',
-    checkedBy: row.checked_by || 'MSWDO Staff',
+    checkedBy: row.checked_by || null,
     checkedByUserId: row.checked_by_user_id || null,
     householdStatus: row.household_status || 'Present',
     membersAttendance: Array.isArray(row.members_attendance) ? row.members_attendance : [],

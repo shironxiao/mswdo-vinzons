@@ -201,8 +201,7 @@ export default function EvacueeMonitoring() {
           totalCount: latestLog.totalMembers,
           absentCount: latestLog.absentCount,
           lateCount: latestLog.lateCount,
-          round: latestLog.monitoringInterval || 'Every 2-3 hours',
-          checkedBy: latestLog.checkedBy || 'MSWDO Staff',
+          checkedBy: latestLog.checkedBy || null,
           time: latestLog.createdAt
             ? new Date(latestLog.createdAt).toLocaleString('en-US', {
                 month: 'short',
@@ -238,8 +237,7 @@ export default function EvacueeMonitoring() {
         totalCount,
         absentCount: 0,
         lateCount: 0,
-        round: 'Every 2-3 hours',
-        checkedBy: 'Camp Manager',
+        checkedBy: null,
         time: h.createdAt
           ? new Date(h.createdAt).toLocaleString('en-US', {
               month: 'short',
@@ -250,7 +248,7 @@ export default function EvacueeMonitoring() {
             })
           : 'Registered',
         status: 'Present',
-        remarks: 'Registered evacuee family',
+        remarks: null,
         membersAttendance: allMembers.map((member) => ({
           member_id: member.id,
           name: member.name,
@@ -647,7 +645,7 @@ export default function EvacueeMonitoring() {
                     {item.reliefReceived ? 'Received' : 'Not Received'}
                   </td>
                   <td style={{ color: '#334155' }}>
-                    {item.checkedBy}
+                    {item.checkedBy || '—'}
                   </td>
                   <td>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
@@ -822,8 +820,9 @@ export default function EvacueeMonitoring() {
                 <span style={{ fontSize: '.72rem', color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>
                   Checked By
                 </span>
-                <div style={{ fontWeight: 700, color: '#0f172a' }}>{selectedRecord.checkedBy}</div>
-                <div style={{ fontSize: '.78rem', color: '#64748b' }}>{selectedRecord.round}</div>
+                <div style={{ fontWeight: 700, color: '#0f172a' }}>
+                  {selectedRecord.checkedBy || 'Not recorded'}
+                </div>
               </div>
 
               <div style={{ padding: '14px 16px', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0' }}>
@@ -831,9 +830,6 @@ export default function EvacueeMonitoring() {
                   Inspection Time
                 </span>
                 <div style={{ fontWeight: 700, color: '#0f172a' }}>{selectedRecord.time}</div>
-                <div style={{ fontSize: '.78rem', color: '#6b21a8', fontWeight: 700 }}>
-                  {selectedRecord.round}
-                </div>
               </div>
             </div>
 

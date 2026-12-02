@@ -207,9 +207,8 @@
 }
 
 .vin-monitoring-attendance-list {
-  max-height: 320px;
+  flex: 0 0 auto;
   padding: 0 24px;
-  overflow-y: auto;
 }
 
 @media (max-width: 540px) {

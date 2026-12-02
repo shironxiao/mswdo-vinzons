@@ -18,6 +18,7 @@ import {
   useEventRoomPlacements,
   useHouseholds,
 } from '../../lib/householdService.js';
+import { useMonitoringLogs } from '../../lib/monitoringService.js';
 
 const AGE_GROUPS = [
   { label: 'INFANT (0-11 MOS)', min: 0, max: 1, units: 'months' },
@@ -148,16 +149,31 @@ function getPaginationItems(currentPage, totalPages) {
 }
 
 function normalizedVulnerabilities(values = []) {
-  return values.map((value) => String(value).toUpperCase().replace(/[^A-Z0-9]/g, ''));
+  const list = Array.isArray(values) ? values : values == null ? [] : [values];
+  return list.map((value) => String(value).toUpperCase().replace(/[^A-Z0-9]/g, ''));
+}
+
+function asValues(value) {
+  return Array.isArray(value) ? value : value == null ? [] : [value];
 }
 
 function hasVulnerability(values, pattern) {
   return normalizedVulnerabilities(values).some((value) => value.includes(pattern));
 }
 
+function isTerminalHouseholdStatus(status) {
+  return ['decamped', 'returned home'].includes(String(status || '').trim().toLowerCase());
+}
+
 function ageInYears(person) {
-  const ageValue = Number(person.ageValue ?? person.age) || 0;
   const unit = String(person.ageUnit || 'Years').toLowerCase();
+  const normalizedAgeValue = Number(person.ageValue);
+  const fallbackAge = Number(person.age) || 0;
+  const ageValue = normalizedAgeValue === 0 && fallbackAge > 0
+    ? fallbackAge
+    : Number.isFinite(normalizedAgeValue)
+      ? normalizedAgeValue
+      : fallbackAge;
   if (unit.startsWith('month')) return ageValue / 12;
   if (unit.startsWith('day')) return ageValue / 365;
   return ageValue;
@@ -169,31 +185,63 @@ function personDromicRow(person, household, isHead) {
   const sexOffset = isFemale ? 1 : 0;
   const years = ageInYears(person);
   const vulnerabilities = [
-    ...(isHead ? household.vulnerabilities || [] : []),
-    ...(person.vulnerabilities || []),
+    ...asValues(person.category),
+    ...asValues(person.vulnerabilities),
+    ...(isHead ? asValues(household.vulnerabilities) : []),
+  ];
+  const familyCategories = [
+    ...asValues(household.vulnerabilities),
+    ...asValues(person.category),
+    ...asValues(person.vulnerabilities),
+    ...(household.members || []).flatMap((member) => [
+      ...asValues(member.category),
+      ...asValues(member.vulnerabilities),
+    ]),
+  ];
+  const assistanceCategories = [
+    ...asValues(household.govAssistanceAvailed),
+    ...asValues(person.govAssistanceAvailed),
   ];
 
   let ageGroupIndex = AGE_GROUPS.findIndex((group) => years >= group.min && years < group.max);
   if (ageGroupIndex < 0 && String(person.ageUnit || '').toLowerCase().startsWith('month') && years < 1) {
     ageGroupIndex = 0;
   }
-  if (ageGroupIndex >= 0) row[1 + ageGroupIndex * 2 + sexOffset] = 1;
+  if (ageGroupIndex >= 0 && person.ageKnown !== false) {
+    row[1 + ageGroupIndex * 2 + sexOffset] = 1;
+  }
 
   if (isFemale && hasVulnerability(vulnerabilities, 'PREGNANT')) row[15] = 1;
   if (isFemale && hasVulnerability(vulnerabilities, 'LACTAT')) row[16] = 1;
-  if (isHead && years < 18) row[17 + sexOffset] = 1;
-  if (isHead && hasVulnerability(vulnerabilities, 'SINGLEHEADED')) row[19 + sexOffset] = 1;
   if (isHead && (
-    hasVulnerability(vulnerabilities, 'SOLOPARENT') ||
-    hasVulnerability(vulnerabilities, 'SINGLEPARENT')
-  )) row[21] = 1;
+    (person.ageKnown !== false && years < 18) ||
+    hasVulnerability(familyCategories, 'CHILDHEADED')
+  )) {
+    row[17 + sexOffset] = 1;
+  }
+  if (
+    isHead &&
+    (
+      hasVulnerability(familyCategories, 'SINGLEHEADED') ||
+      hasVulnerability(familyCategories, 'SINGLEPARENT')
+    )
+  ) row[19 + sexOffset] = 1;
+  if (isHead && hasVulnerability(familyCategories, 'SOLOPARENT')) row[21] = 1;
   if (hasVulnerability(vulnerabilities, 'DISABIL') || hasVulnerability(vulnerabilities, 'PWD')) {
     row[22 + sexOffset] = 1;
   }
-  if (hasVulnerability(vulnerabilities, 'INDIGENOUS') || hasVulnerability(vulnerabilities, 'IP')) {
+  if (
+    hasVulnerability(vulnerabilities, 'INDIGENOUS') ||
+    normalizedVulnerabilities(vulnerabilities).some((value) => value === 'IP' || value === 'IPS')
+  ) {
     row[24 + sexOffset] = 1;
   }
-  if (hasVulnerability(vulnerabilities, '4PS') || hasVulnerability(vulnerabilities, 'FOURPS')) {
+  if (
+    hasVulnerability(vulnerabilities, '4PS') ||
+    hasVulnerability(vulnerabilities, 'FOURPS') ||
+    hasVulnerability(assistanceCategories, '4PS') ||
+    hasVulnerability(assistanceCategories, 'FOURPS')
+  ) {
     row[26 + sexOffset] = 1;
   }
 
@@ -201,24 +249,72 @@ function personDromicRow(person, household, isHead) {
   return row;
 }
 
+function normalizePersonName(value) {
+  return String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function findAttendanceEntry(person, attendance) {
+  const personId = person.id || person.member_id;
+  const personName = normalizePersonName(person.name || person.full_name);
+  return attendance.find((entry) => {
+    if (typeof entry === 'string') return normalizePersonName(entry) === personName;
+    if (!entry || typeof entry !== 'object') return false;
+    const entryId = entry.member_id || entry.memberId;
+    return (personId && entryId === personId) ||
+      normalizePersonName(entry.name || entry.full_name) === personName;
+  });
+}
+
+function isPresentInMonitoringLog(person, attendance) {
+  if (!attendance.length) return true;
+  const entry = findAttendanceEntry(person, attendance);
+  if (!entry) return false;
+  if (typeof entry === 'string') return true;
+  const status = String(entry.status || 'Accounted For').trim().toLowerCase();
+  return !['absent', 'not recorded', 'pending', 'not present'].includes(status);
+}
+
 function buildDromicRows(households) {
   return households.map((household) => {
     const headName = household.name || household.head_name || household.householdHead || '';
+    const sourceMembers = Array.isArray(household.members) ? household.members : [];
+    const normalizedHeadName = normalizePersonName(headName);
+    const headMember = sourceMembers.find((member) => (
+      member.isHead ||
+      String(member.relationship || member.relationship_to_head || '').trim().toLowerCase() === 'head' ||
+      normalizePersonName(member.name || member.full_name) === normalizedHeadName
+    ));
     const head = {
+      ...headMember,
       name: headName,
-      age: household.age || household.head_age || 0,
-      ageValue: household.ageValue ?? household.age ?? household.head_age ?? 0,
-      ageUnit: household.ageUnit || 'Years',
-      sex: household.sex || household.head_sex || '',
-      vulnerabilities: household.vulnerabilities || [],
+      age: household.age ?? household.head_age ?? headMember?.age ?? 0,
+      ageValue: headMember?.ageValue ?? household.ageValue ?? household.age ?? household.head_age ?? 0,
+      ageUnit: headMember?.ageUnit || household.ageUnit || 'Years',
+      ageKnown: [
+        headMember?.ageValue,
+        headMember?.age,
+        household.ageValue,
+        household.age,
+        household.head_age,
+      ].some((value) => value !== null && value !== undefined && value !== ''),
+      sex: household.sex || household.head_sex || headMember?.sex || '',
+      vulnerabilities: [
+        ...asValues(household.vulnerabilities),
+        ...asValues(headMember?.vulnerabilities),
+      ],
+      category: headMember?.category || null,
+      govAssistanceAvailed: [
+        ...asValues(household.govAssistanceAvailed),
+        ...asValues(headMember?.govAssistanceAvailed),
+      ],
     };
-    const headNameClean = String(headName).trim().toLowerCase();
-    const members = (household.members || []).filter((member) => {
-      const memberName = String(member.name || member.full_name || '').trim().toLowerCase();
+    const members = sourceMembers.filter((member) => {
+      const memberName = normalizePersonName(member.name || member.full_name);
       return (
+        member !== headMember &&
         !member.isHead &&
         String(member.relationship || member.relationship_to_head || '').trim().toLowerCase() !== 'head' &&
-        (!headNameClean || memberName !== headNameClean)
+        (!normalizedHeadName || memberName !== normalizedHeadName)
       );
     }).map((member) => ({
       ...member,
@@ -226,12 +322,29 @@ function buildDromicRows(households) {
       age: member.age ?? 0,
       ageValue: member.ageValue ?? member.age_value ?? member.age ?? 0,
       ageUnit: member.ageUnit || member.age_unit || 'Years',
+      ageKnown: [
+        member.ageValue,
+        member.age_value,
+        member.age,
+      ].some((value) => value !== null && value !== undefined && value !== ''),
       sex: member.sex || '',
       vulnerabilities: member.vulnerabilities || [],
     }));
+    const attendance = Array.isArray(household.monitoringLog?.membersAttendance)
+      ? household.monitoringLog.membersAttendance
+      : [];
+    const headPresent = isPresentInMonitoringLog(head, attendance);
+    const presentMembers = members.filter((member) => isPresentInMonitoringLog(member, attendance));
+    if (!headPresent && !presentMembers.length) return null;
+
+    const headRow = personDromicRow(head, { ...household, members }, true);
+    if (!headPresent) {
+      for (let column = 1; column <= 16; column += 1) headRow[column] = 0;
+      for (let column = 22; column < DROMIC_COLUMN_COUNT; column += 1) headRow[column] = 0;
+    }
     const personRows = [
-      personDromicRow(head, household, true),
-      ...members.map((member) => personDromicRow(member, household, false)),
+      headRow,
+      ...presentMembers.map((member) => personDromicRow(member, { ...household, members }, false)),
     ];
     const familyRow = [...personRows[0]];
 
@@ -242,7 +355,7 @@ function buildDromicRows(households) {
     });
 
     return familyRow;
-  }).sort((a, b) =>
+  }).filter(Boolean).sort((a, b) =>
     String(a[0] || '').localeCompare(String(b[0] || ''), undefined, { sensitivity: 'base', numeric: true })
   );
 }
@@ -465,24 +578,19 @@ function filterByDateRange(dateValue, startDate, endDate) {
   const d = String(itemDate.getDate()).padStart(2, '0');
   const itemYmd = `${y}-${m}-${d}`;
 
-  if (startDate && endDate) {
-    const min = startDate <= endDate ? startDate : endDate;
-    const max = startDate <= endDate ? endDate : startDate;
-    return itemYmd >= min && itemYmd <= max;
-  }
-  if (startDate && !endDate) {
-    return itemYmd === startDate;
-  }
-  if (!startDate && endDate) {
-    return itemYmd <= endDate;
-  }
-  return true;
+  const min = startDate && endDate
+    ? (startDate <= endDate ? startDate : endDate)
+    : startDate;
+  const max = startDate && endDate
+    ? (startDate <= endDate ? endDate : startDate)
+    : endDate;
+  return (!min || itemYmd >= min) && (!max || itemYmd <= max);
 }
 
 export default function Reports() {
   const { selectedEvent } = useContext(EventContext);
   const { centers } = useEvacuationCenters();
-  const { households, totalCount: masterlistCount } = useHouseholds(centers, { fetchAll: true });
+  const { households } = useHouseholds(centers, { fetchAll: true });
   const { placements } = useEventRoomPlacements(selectedEvent?.id, { includeMemberAgeDetails: true });
   const initialDisasterType = selectedEvent?.event_type || 'Typhoon';
   const [selectedCenterId, setSelectedCenterId] = useState('');
@@ -529,6 +637,20 @@ export default function Reports() {
   }, []);
 
   const selectedCenter = centers.find((center) => center.id === selectedCenterId) || centers[0];
+  const eventCenterIds = useMemo(() => [...new Set([
+    ...placements
+      .filter((placement) => placement.event_id === selectedEvent?.id)
+      .map((placement) => placement.center_id),
+    ...(selectedEvent?.status === 'Active'
+      ? households
+        .filter((household) => household.evacueeStatus === 'Active' && household.centerId)
+        .map((household) => household.centerId)
+      : []),
+  ].filter(Boolean))].sort(), [placements, selectedEvent?.id, selectedEvent?.status, households]);
+  const {
+    logs: monitoringLogs,
+    loading: monitoringLogsLoading,
+  } = useMonitoringLogs(centers, null, eventCenterIds);
 
   // Derive all active evacuee households for the current operation (matching EvacueeMonitoring)
   const eventHouseholds = useMemo(() => {
@@ -539,9 +661,18 @@ export default function Reports() {
       ))
       .map((placement) => {
         const found = households.find((item) => item.id === placement.household_id);
-        const household = found
-          ? found
-          : (placement.household ? normalizeHousehold(placement.household, centers) : null);
+        const detailedHousehold = placement.household
+          ? normalizeHousehold(placement.household, centers)
+          : null;
+        const household = detailedHousehold
+          ? {
+              ...(found || {}),
+              ...detailedHousehold,
+              members: detailedHousehold.members?.length
+                ? detailedHousehold.members
+                : found?.members || [],
+            }
+          : found;
         if (!household) return null;
         const center = centers.find((item) => item.id === placement.center_id);
         return {
@@ -609,47 +740,89 @@ export default function Reports() {
 
   // Derived effective selected barangay (strictly from assigned barangays)
   const selectedBarangay = useMemo(() => {
+    if (barangayName === 'ALL') return 'ALL';
     if (barangayName && assignedBarangaysForCenter.includes(barangayName)) {
       return barangayName;
     }
-    return assignedBarangaysForCenter[0] || '';
+    return assignedBarangaysForCenter.length > 1
+      ? 'ALL'
+      : assignedBarangaysForCenter[0] || '';
   }, [barangayName, assignedBarangaysForCenter]);
 
   // Filtered evacuee households for the selected center, assigned barangay, and date range
   const centerHouseholds = useMemo(() => {
     if (!selectedCenter?.id) return [];
 
-    return centerEvacueesAll.filter((household) => {
+    const reportHouseholds = [];
+    const seenHouseholdIds = new Set();
+    centerEvacueesAll.forEach((household) => {
+      if (seenHouseholdIds.has(household.id)) return;
+
       // 1. Strictly filter to the assigned barangay of this center
-      const targetBarangay = selectedBarangay || assignedBarangaysForCenter[0];
+      const targetBarangay = selectedBarangay && selectedBarangay !== 'ALL'
+        ? selectedBarangay
+        : '';
       if (targetBarangay) {
-        if (household.barangay !== targetBarangay) return false;
+        if (household.barangay !== targetBarangay) return;
       } else if (assignedBarangaysForCenter.length > 0) {
-        if (!assignedBarangaysForCenter.includes(household.barangay)) return false;
+        if (!assignedBarangaysForCenter.includes(household.barangay)) return;
       }
 
-      // 2. Date range filter
-      if (startDate || endDate) {
-        const placement = household.eventPlacement;
-        const dateVal =
-          placement?.check_in_at ||
-          placement?.created_at ||
-          household.evacuatedAt ||
-          household.createdAt;
-        if (!filterByDateRange(dateVal, startDate, endDate)) {
-          return false;
-        }
-      }
+      const placement = household.eventPlacement;
+      const placementCenterId = placement?.center_id || household.centerId;
+      const placementStartValue = placement?.check_in_at ||
+        selectedEvent?.declared_at ||
+        household.createdAt;
+      const parsedPlacementStart = Date.parse(placementStartValue || '');
+      const placementStart = Number.isFinite(parsedPlacementStart) ? parsedPlacementStart : -Infinity;
+      const parsedPlacementEnd = placement?.check_out_at
+        ? Date.parse(placement.check_out_at)
+        : Infinity;
+      const placementEnd = Number.isFinite(parsedPlacementEnd) ? parsedPlacementEnd : Infinity;
+      const operationLogs = monitoringLogs
+        .filter((log) => {
+          if (log.householdId !== household.id || log.centerId !== placementCenterId) return false;
+          const createdAt = Date.parse(log.createdAt);
+          return Number.isFinite(createdAt) && createdAt >= placementStart && createdAt <= placementEnd;
+        })
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      const currentLog = operationLogs[0];
+      const reportLog = operationLogs.find((log) => (
+        filterByDateRange(log.createdAt, startDate, endDate)
+      ));
 
-      return true;
+      if (!reportLog) return;
+      if (selectedEvent?.status === 'Active' && household.evacueeStatus !== 'Active') return;
+      if (selectedEvent?.status === 'Active' && isTerminalHouseholdStatus(currentLog?.householdStatus)) return;
+      if (isTerminalHouseholdStatus(reportLog.householdStatus)) return;
+      if (
+        reportLog.membersAttendance?.length > 0 &&
+        Number(reportLog.presentCount) === 0
+      ) return;
+
+      seenHouseholdIds.add(household.id);
+      reportHouseholds.push({ ...household, monitoringLog: reportLog });
     });
-  }, [selectedCenter, centerEvacueesAll, selectedBarangay, assignedBarangaysForCenter, startDate, endDate]);
+    return reportHouseholds;
+  }, [
+    selectedCenter,
+    centerEvacueesAll,
+    selectedBarangay,
+    assignedBarangaysForCenter,
+    startDate,
+    endDate,
+    monitoringLogs,
+    selectedEvent,
+  ]);
 
   const dromicRows = useMemo(() => buildDromicRows(centerHouseholds), [centerHouseholds]);
-  const centerEvacueesCount = centerHouseholds.reduce(
-    (total, household) => total + (household.familyCount || 1),
-    0
-  );
+  const centerEvacueesCount = centerHouseholds.reduce((total, household) => {
+    const log = household.monitoringLog;
+    const loggedCount = Number(log?.presentCount);
+    return total + (log?.membersAttendance?.length > 0 && Number.isFinite(loggedCount)
+      ? Math.max(0, loggedCount)
+      : Number(household.familyCount) || 1);
+  }, 0);
   const reportTotalPages = Math.max(1, Math.ceil(dromicRows.length / reportPageSize));
   const currentReportPage = Math.min(reportPage, reportTotalPages);
   const reportStartIndex = (currentReportPage - 1) * reportPageSize;
@@ -671,35 +844,10 @@ export default function Reports() {
       if (startDate === endDate) return startDate;
       return `${startDate} to ${endDate}`;
     }
-    if (startDate) return startDate;
-    if (endDate) return `Up to ${endDate}`;
-    if (selectedEvent?.declared_at) {
-      return new Date(selectedEvent.declared_at).toISOString().slice(0, 10);
-    }
+    if (startDate) return `From ${startDate}`;
+    if (endDate) return endDate;
     return 'All Dates';
-  }, [startDate, endDate, selectedEvent]);
-
-  // Overall operation KPI metrics
-  const totalEvacuees = useMemo(() => {
-    return eventHouseholds.reduce((sum, household) => sum + (household.familyCount || 1), 0);
-  }, [eventHouseholds]);
-
-  const activeCenterCount = useMemo(() => {
-    const centersWithEvacuees = new Set();
-    eventHouseholds.forEach((h) => {
-      if (h.centerId) {
-        centersWithEvacuees.add(h.centerId);
-      } else if (h.center) {
-        const match = centers.find((c) => isCenterMatch(h.center, c.displayName, centers));
-        if (match) centersWithEvacuees.add(match.id);
-      }
-    });
-    return centersWithEvacuees.size;
-  }, [eventHouseholds, centers]);
-
-  const issuedStubCount = useMemo(() => {
-    return eventHouseholds.filter((household) => household.stubIssued).length;
-  }, [eventHouseholds]);
+  }, [startDate, endDate]);
 
   const handleDownloadDromic = () => {
     if (!selectedCenter) return;
@@ -748,37 +896,31 @@ export default function Reports() {
         </p>
       </header>
 
-      <section className="vin-reports-metrics-grid">
-        <div className="vin-rep-metric-card card-green">
-          <span className="vin-rep-metric-number">{activeCenterCount}</span>
-          <span className="vin-rep-metric-label">Centers With Evacuees</span>
-        </div>
-        <div className="vin-rep-metric-card card-yellow">
-          <span className="vin-rep-metric-number">{masterlistCount}</span>
-          <span className="vin-rep-metric-label">Households On Masterlist</span>
-        </div>
-        <div className="vin-rep-metric-card card-yellow">
-          <span className="vin-rep-metric-number">{totalEvacuees}</span>
-          <span className="vin-rep-metric-label">Evacuees Across All Centers</span>
-        </div>
-        <div className="vin-rep-metric-card card-green">
-          <span className="vin-rep-metric-number">{issuedStubCount}</span>
-          <span className="vin-rep-metric-label">Relief Stubs Issued</span>
-        </div>
-      </section>
-
       <section className="dromic-report-card">
         <div className="dromic-report-heading">
           <div>
             <span className="vin-reports-eyebrow">OFFICIAL DSWD INCIDENT REPORT</span>
             <h2>DROMIC Report</h2>
-            <p>Excel-style family and sex/age distribution table for one evacuation center.</p>
+            <p>
+              Based on families with monitoring logs in this operation. The default includes all
+              barangays assigned to this center.
+            </p>
           </div>
           <div className="dromic-actions">
-            <button type="button" className="vin-download-btn" onClick={handleDownloadDromic}>
+            <button
+              type="button"
+              className="vin-download-btn"
+              onClick={handleDownloadDromic}
+              disabled={monitoringLogsLoading || !selectedCenter}
+            >
               <FileSpreadsheet size={16} /> Download Excel
             </button>
-            <button type="button" className="vin-download-btn dromic-print-btn" onClick={handlePrintDromic}>
+            <button
+              type="button"
+              className="vin-download-btn dromic-print-btn"
+              onClick={handlePrintDromic}
+              disabled={monitoringLogsLoading || !selectedCenter}
+            >
               <Printer size={16} /> Print Preview
             </button>
           </div>
@@ -815,9 +957,14 @@ export default function Reports() {
               ) : assignedBarangaysForCenter.length === 0 ? (
                 <option value="">No assigned barangay</option>
               ) : (
-                assignedBarangaysForCenter.map((barangay) => (
-                  <option key={barangay} value={barangay}>{barangay}</option>
-                ))
+                <>
+                  {assignedBarangaysForCenter.length > 1 && (
+                    <option value="ALL">All assigned barangays</option>
+                  )}
+                  {assignedBarangaysForCenter.map((barangay) => (
+                    <option key={barangay} value={barangay}>{barangay}</option>
+                  ))}
+                </>
               )}
             </select>
           </label>
@@ -896,7 +1043,7 @@ export default function Reports() {
             <span>{selectedCenter?.displayName || selectedCenter?.name || 'No center selected'}</span>
             {(startDate || endDate) && (
               <span className="dromic-date-filter-badge">
-                {startDate && endDate ? `${startDate} to ${endDate}` : startDate ? `${startDate}` : `Up to ${endDate}`}
+                {headerDate}
                 <button
                   type="button"
                   onClick={() => { setStartDate(''); setEndDate(''); setReportPage(1); }}
@@ -947,13 +1094,15 @@ export default function Reports() {
               {dromicRows.length === 0 ? (
                 <tr>
                   <td colSpan={DROMIC_COLUMN_COUNT}>
-                    {centerEvacueesAll.length === 0
+                    {monitoringLogsLoading
+                      ? 'Loading monitoring log data...'
+                      : centerEvacueesAll.length === 0
                       ? 'No evacuee households are placed at this center for the current operation.'
                       : (startDate || endDate)
-                        ? `No evacuee households found for the selected date (${headerDate}).`
+                        ? `No monitoring logs found for the selected period (${headerDate}).`
                         : selectedBarangay && selectedBarangay !== 'ALL'
-                          ? `No evacuee households from ${selectedBarangay} are placed at this center.`
-                          : 'No households found matching the current filters.'}
+                          ? `No monitored evacuees from ${selectedBarangay} are recorded at this center.`
+                          : 'No current evacuees with monitoring logs found for this operation.'}
                   </td>
                 </tr>
               ) : paginatedDromicRows.map((row, index) => (

@@ -366,6 +366,7 @@ function normalizeHouseholdMember(member) {
     ageUnit: member.age_unit || 'Years',
     sex: member.sex,
     relationship: member.relationship_to_head || 'MEMBER',
+    category: member.category || null,
     occupation: member.occupation || '',
     isHead: Boolean(member.is_household_head),
     roomId: member.room_id || member.room?.id || null,
@@ -488,7 +489,7 @@ export const HOUSEHOLD_DETAIL_SELECT = `
   center:evacuation_centers!households_center_id_fkey ( id, name, location ),
   room:rooms ( id, room_name ),
   profile:household_profiles ( monthly_income, has_worked_dole, dole_employment_year, has_received_government_assistance, gov_assistance_availed, government_assistance_year, has_received_relief_assistance, other_income_source, flood_depth_level, characteristics_remarks ),
-  members:household_members ( id, full_name, age, age_value, age_unit, sex, relationship_to_head, occupation, is_household_head, room_id, room:rooms ( id, room_name ), vulnerabilities, profile:household_member_profiles ( monthly_income, has_worked_dole, dole_employment_year, has_received_government_assistance, gov_assistance_availed, government_assistance_year, has_received_relief_assistance, other_income_source, flood_depth_level, characteristics_remarks ) )
+  members:household_members ( id, full_name, age, age_value, age_unit, sex, category, relationship_to_head, occupation, is_household_head, room_id, room:rooms ( id, room_name ), vulnerabilities, profile:household_member_profiles ( monthly_income, has_worked_dole, dole_employment_year, has_received_government_assistance, gov_assistance_availed, government_assistance_year, has_received_relief_assistance, other_income_source, flood_depth_level, characteristics_remarks ) )
 `;
 
 export const HOUSEHOLD_SUMMARY_SELECT = `
@@ -510,7 +511,8 @@ export const HOUSEHOLD_SUMMARY_SELECT = `
   created_at,
   center:evacuation_centers!households_center_id_fkey ( id, name, location ),
   room:rooms ( id, room_name ),
-  members:household_members ( id, full_name, age, sex, relationship_to_head, is_household_head, room_id, room:rooms ( id, room_name ), vulnerabilities )
+  profile:household_profiles ( gov_assistance_availed ),
+  members:household_members ( id, full_name, age, age_value, age_unit, sex, category, relationship_to_head, is_household_head, room_id, room:rooms ( id, room_name ), vulnerabilities, profile:household_member_profiles ( gov_assistance_availed ) )
 `;
 
 export const HOUSEHOLD_JOIN_SELECT = HOUSEHOLD_SUMMARY_SELECT;

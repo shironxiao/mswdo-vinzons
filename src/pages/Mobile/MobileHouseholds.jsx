@@ -2216,7 +2216,7 @@ export default function MobileHouseholds() {
           <h1 className="vin-mob-title">Households</h1>
           <p className="vin-mob-subtitle">
             {assignedCenterObj ? (
-              `Station: ${assignedCenterObj.displayName || assignedCenter} (${(masterlistTotalCount || 0).toLocaleString()} families)`
+              `Station: ${assignedCenterObj.displayName || assignedCenter} (${(masterlistTotalCount || 0).toLocaleString()} matching registered households)`
             ) : (
               `${(masterlistTotalCount || dbTotalCount || households.length).toLocaleString()} registered households`
             )}
