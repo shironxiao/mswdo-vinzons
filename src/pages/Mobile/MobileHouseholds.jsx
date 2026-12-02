@@ -438,6 +438,7 @@ function RoomAssignSheet({ household, center, centers = [], centerRooms, onAssig
   const [selectedCenterId, setSelectedCenterId] = useState(center?.id || household.centerId || '');
   const [showCenterPicker, setShowCenterPicker] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const [capacityWarningRoom, setCapacityWarningRoom] = useState(null);
 
   const activeCenter = centers.find((c) => c.id === selectedCenterId) || (!selectedCenterId ? null : center);
   const selectedCenter = activeCenter?.displayName || activeCenter?.name || '';
@@ -521,9 +522,10 @@ function RoomAssignSheet({ household, center, centers = [], centerRooms, onAssig
 
     const remaining = room.capacity - room.occupied;
     if (remaining < neededSlots) {
-      setFeedback({
-        type: 'error',
-        message: `Validation Failed: ${formatRoomLabel(room.name || room.id)} only has ${remaining} slots available, but ${household.name} needs ${neededSlots} slots.`,
+      setCapacityWarningRoom({
+        room,
+        remaining: Math.max(0, remaining),
+        projected: room.occupied + neededSlots,
       });
       return;
     }
@@ -624,6 +626,57 @@ function RoomAssignSheet({ household, center, centers = [], centerRooms, onAssig
           />
         )}
 
+        {/* Over-capacity warning confirmation */}
+        {capacityWarningRoom && (
+          <div
+            className="vin-room-result-overlay"
+            onClick={() => setCapacityWarningRoom(null)}
+          >
+            <div
+              className="vin-room-result-panel error"
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="vin-room-cap-warn-title"
+              aria-describedby="vin-room-cap-warn-message"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="vin-room-result-icon">
+                <AlertTriangle size={24} />
+              </div>
+              <h3 id="vin-room-cap-warn-title">Room Capacity Warning</h3>
+              <p id="vin-room-cap-warn-message">
+                {formatRoomLabel(capacityWarningRoom.room.name || capacityWarningRoom.room.id)} only has{' '}
+                <strong>{capacityWarningRoom.remaining}</strong> free slots, but {household.name} needs{' '}
+                <strong>{neededSlots}</strong>. Assigning will bring occupancy to{' '}
+                <strong>{capacityWarningRoom.projected}/{capacityWarningRoom.room.capacity}</strong>.
+              </p>
+              <div style={{ display: 'flex', gap: 10, width: '100%' }}>
+                <button
+                  type="button"
+                  style={{ flex: 1, background: '#f1f5f9', color: '#334155' }}
+                  onClick={() => setCapacityWarningRoom(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  style={{ flex: 1, background: '#d97706', color: '#ffffff' }}
+                  onClick={() => {
+                    const targetRoom = capacityWarningRoom.room;
+                    setCapacityWarningRoom(null);
+                    assignRoom(
+                      targetRoom,
+                      `Assigned ${household.name} to ${formatRoomLabel(targetRoom.name || targetRoom.id)} (over capacity).`
+                    );
+                  }}
+                >
+                  Assign Anyway
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Assignment result dialog */}
         {feedback && (
           <div
@@ -715,9 +768,13 @@ function RoomAssignSheet({ household, center, centers = [], centerRooms, onAssig
                     {isCurrent ? (
                       <span className="vin-badge-green-txt">Assigned</span>
                     ) : hasCapacity ? (
-                      <span className="vin-badge-green-txt">Fits {neededSlots} pers.</span>
+                      <span className={remaining - neededSlots <= 2 || percentFilled >= 80 ? 'vin-badge-amber-txt' : 'vin-badge-green-txt'}>
+                        {remaining - neededSlots <= 2 || percentFilled >= 80
+                          ? `Fits ${neededSlots} (Near capacity)`
+                          : `Fits ${neededSlots} pers.`}
+                      </span>
                     ) : isFull ? (
-                      <span className="vin-badge-red-txt">No space</span>
+                      <span className="vin-badge-red-txt">No space (Over capacity)</span>
                     ) : (
                       <span className="vin-badge-amber-txt">Needs {neededSlots} slots</span>
                     )}
@@ -727,7 +784,7 @@ function RoomAssignSheet({ household, center, centers = [], centerRooms, onAssig
                 {/* Assign Button */}
                 <button
                   type="button"
-                  disabled={isCurrent || (!hasCapacity && !isCurrent)}
+                  disabled={isCurrent}
                   className={`vin-room-select-btn ${isCurrent ? 'btn-current' : hasCapacity ? 'btn-fit' : 'btn-disabled'}`}
                   onClick={() => handleManualAssign(room)}
                 >
