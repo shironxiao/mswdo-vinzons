@@ -567,7 +567,6 @@ export default function ReliefGoodsStubs() {
                 <tr key={household.id}>
                   <td>
                     <div style={{ fontWeight: 700, color: '#0f172a' }}>{household.name}</div>
-                    <small style={{ color: '#64748b' }}>{household.householdCode}</small>
                   </td>
                   <td style={{ fontWeight: 600 }}>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>

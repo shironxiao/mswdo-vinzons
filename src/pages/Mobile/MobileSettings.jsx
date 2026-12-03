@@ -689,7 +689,7 @@ export default function MobileSettings() {
                   containIntrinsicSize: '78px',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: '8px' }}>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                       <span style={{ fontSize: '0.88rem', fontWeight: 700, color: '#0f172a' }}>
@@ -720,7 +720,7 @@ export default function MobileSettings() {
                     </span>
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px', flexWrap: 'wrap' }}>
                     {pack && !isDownloadingThis && (
                       <button
                         type="button"
@@ -728,7 +728,8 @@ export default function MobileSettings() {
                         disabled={Boolean(downloadingCenterId) || isDownloadingAll}
                         title="Delete downloaded data"
                         style={{
-                          padding: '7px 10px',
+                          height: '38px',
+                          padding: '0 10px',
                           borderRadius: '8px',
                           border: '1px solid #fecaca',
                           backgroundColor: '#fef2f2',
@@ -751,8 +752,9 @@ export default function MobileSettings() {
                       onClick={() => handleDownloadCenter(center)}
                       disabled={Boolean(downloadingCenterId) || isDownloadingAll || (!isDownloadingThis && !centerNeedsUpdate)}
                       style={{
-                        padding: '7px 12px',
-                        minHeight: '44px',
+                        height: '38px',
+                        minHeight: '38px',
+                        padding: '0 10px',
                         borderRadius: '8px',
                         border: 'none',
                         backgroundColor: isDownloadingThis ? '#581c87' : centerNeedsUpdate ? '#7c3aed' : '#15803d',
@@ -762,6 +764,9 @@ export default function MobileSettings() {
                         cursor: downloadingCenterId || isDownloadingAll || !centerNeedsUpdate ? 'not-allowed' : 'pointer',
                         display: 'flex',
                         alignItems: 'center',
+                        justifyContent: 'center',
+                        whiteSpace: 'nowrap',
+                        flexShrink: 0,
                         gap: '5px',
                         opacity: (downloadingCenterId || isDownloadingAll) && !isDownloadingThis ? 0.5 : 1,
                       }}

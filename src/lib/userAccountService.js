@@ -172,6 +172,10 @@ export async function updateUserAccount(id, userData, centersList = []) {
   return normalizeUserAccount(result.user, centersList);
 }
 
+export async function updateUserPassword(id, password) {
+  await invokeUserManagement('set-password', { id, password });
+}
+
 export async function deleteUserAccount(id) {
   await invokeUserManagement('delete', { id });
   publishAdminAccountUpdated();

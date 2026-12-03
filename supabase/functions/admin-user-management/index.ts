@@ -155,6 +155,27 @@ Deno.serve(async (request) => {
       return respond({ users: data || [] });
     }
 
+    if (action === 'set-password') {
+      const id = requiredText(body.id, 'User ID', 80);
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (password.length < 8) throw new RequestError('Password must be at least 8 characters.');
+
+      const { data: target, error: targetError } = await serviceClient
+        .from('user_accounts')
+        .select('id, role')
+        .eq('id', id)
+        .maybeSingle();
+      if (targetError) throw new RequestError(`Could not verify target account: ${targetError.message}`, 500);
+      if (!target) throw new RequestError('User account was not found.', 404);
+      if (target.role === 'MSWD Officer' || target.role === 'admin') {
+        throw new RequestError('Use Admin Account Information to change the administrator password.', 403);
+      }
+
+      const { error: passwordError } = await serviceClient.auth.admin.updateUserById(id, { password });
+      if (passwordError) throw new RequestError(`Could not update user password: ${passwordError.message}`, 400);
+      return respond({ success: true });
+    }
+
     if (action === 'create') {
       const user = validateUser(body.user || {}, true);
       if (user.assignedCenterId) {

@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react';
 import {
   Plus, Shield, UserCheck, X, Edit2, Trash2, CheckCircle2, AlertCircle, ChevronDown,
-  ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight,
+  ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, KeyRound, Eye, EyeOff,
 } from 'lucide-react';
 import './UserManagement.css';
 import { useEvacuationCenters, isCenterMatch } from '../../lib/evacuationCenters.js';
@@ -16,6 +16,7 @@ import {
   useUserAccounts,
   createUserAccount,
   updateUserAccount,
+  updateUserPassword,
   deleteUserAccount,
   MSWDO_ROLES,
 } from '../../lib/userAccountService.js';
@@ -58,14 +59,14 @@ export default function UserManagement() {
   const { centers, refetch: refreshCenters } = useEvacuationCenters({
     pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
   });
-  const { filterCenter, setFilterCenter, defaultFilterCenter } = useAdminCenterFilter(centers);
+  const { filterCenter, setFilterCenter, defaultFilterCenter } = useAdminCenterFilter(centers, { defaultAll: true });
   const {
     users,
     loading: usersLoading,
     error: usersError,
     refresh: refreshUsers,
   } = useUserAccounts(centers);
-  const [filterRole, setFilterRole] = useState('All Roles');
+  const [filterRole, setFilterRole] = useState(ROLES[0]);
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(5);
@@ -77,6 +78,11 @@ export default function UserManagement() {
   const [dialog, setDialog] = useState(null);
   const [isSavingUser, setIsSavingUser] = useState(false);
   const [isDeletingUser, setIsDeletingUser] = useState(false);
+  const [editPassword, setEditPassword] = useState('');
+  const [confirmEditPassword, setConfirmEditPassword] = useState('');
+  const [passwordError, setPasswordError] = useState('');
+  const [showEditPassword, setShowEditPassword] = useState(false);
+  const [showConfirmEditPassword, setShowConfirmEditPassword] = useState(false);
 
   // Form states
   const [form, setForm] = useState({
@@ -194,6 +200,11 @@ export default function UserManagement() {
       status: user.status || 'Active',
     });
     setEditErrors({});
+    setEditPassword('');
+    setConfirmEditPassword('');
+    setPasswordError('');
+    setShowEditPassword(false);
+    setShowConfirmEditPassword(false);
   };
 
   const handleSaveEdit = async (e) => {
@@ -204,16 +215,39 @@ export default function UserManagement() {
       return;
     }
 
+    const isChangingPassword = editingUser.roleType !== 'admin' && Boolean(editPassword || confirmEditPassword);
+    if (isChangingPassword && editPassword.length < 8) {
+      setPasswordError('Password must be at least 8 characters.');
+      return;
+    }
+    if (isChangingPassword && editPassword !== confirmEditPassword) {
+      setPasswordError('Password and confirmation do not match.');
+      return;
+    }
+
     setIsSavingUser(true);
+    setPasswordError('');
     try {
       const updated = await updateUserAccount(editingUser.id, editForm, centers);
+      if (isChangingPassword) {
+        try {
+          await updateUserPassword(editingUser.id, editPassword);
+        } catch (error) {
+          setPasswordError(`User details were saved, but the password could not be changed: ${error.message}`);
+          return;
+        }
+      }
       setEditingUser(null);
+      setEditPassword('');
+      setConfirmEditPassword('');
       try {
         await refreshUsers();
         setDialog({
           type: 'success',
           title: 'User Updated',
-          message: `${updated.name} was updated successfully.`,
+          message: isChangingPassword
+            ? `${updated.name}'s details and password were updated successfully.`
+            : `${updated.name} was updated successfully.`,
         });
       } catch (refreshError) {
         setDialog({
@@ -385,8 +419,8 @@ export default function UserManagement() {
                         type="button"
                         className="vin-user-row-btn edit"
                         onClick={() => handleStartEdit(item)}
-                        title={`Edit ${item.name}`}
-                        aria-label="Edit user"
+                        title={item.roleType === 'admin' ? `Edit ${item.name}` : `Edit ${item.name} and change password`}
+                        aria-label={item.roleType === 'admin' ? 'Edit administrator account' : 'Edit user account and password'}
                       >
                         <Edit2 size={15} />
                       </button>
@@ -754,6 +788,54 @@ export default function UserManagement() {
                   <ChevronDown size={16} color="#64748b" />
                 </button>
               </div>
+
+              {editingUser.roleType !== 'admin' && (
+                <section className="vin-user-password-section" aria-labelledby="vin-user-password-title">
+                  <h3 id="vin-user-password-title"><KeyRound size={16} /> Change Password</h3>
+                  <p>Set a new sign-in password for this account. The password must contain at least 8 characters.</p>
+                  <label htmlFor="edit-user-password">New Password</label>
+                  <div className="vin-user-password-input-wrap">
+                    <input
+                      id="edit-user-password"
+                      type={showEditPassword ? 'text' : 'password'}
+                      className="vin-form-input"
+                      autoComplete="new-password"
+                      value={editPassword}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') event.preventDefault();
+                      }}
+                      onChange={(event) => {
+                        setEditPassword(event.target.value);
+                        setPasswordError('');
+                      }}
+                    />
+                    <button type="button" className="vin-user-password-eye" aria-label={showEditPassword ? 'Hide password' : 'Show password'} onClick={() => setShowEditPassword((show) => !show)}>
+                      {showEditPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                    </button>
+                  </div>
+                  <label htmlFor="confirm-edit-user-password">Confirm New Password</label>
+                  <div className="vin-user-password-input-wrap">
+                    <input
+                      id="confirm-edit-user-password"
+                      type={showConfirmEditPassword ? 'text' : 'password'}
+                      className="vin-form-input"
+                      autoComplete="new-password"
+                      value={confirmEditPassword}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') event.preventDefault();
+                      }}
+                      onChange={(event) => {
+                        setConfirmEditPassword(event.target.value);
+                        setPasswordError('');
+                      }}
+                    />
+                    <button type="button" className="vin-user-password-eye" aria-label={showConfirmEditPassword ? 'Hide password confirmation' : 'Show password confirmation'} onClick={() => setShowConfirmEditPassword((show) => !show)}>
+                      {showConfirmEditPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                    </button>
+                  </div>
+                  {passwordError && <span className="vin-form-error" role="alert">{passwordError}</span>}
+                </section>
+              )}
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px' }}>
                 <button
