@@ -42,7 +42,10 @@ const MONITORING_LOG_DETAILS_SELECT = `
   room:rooms ( id, room_name )
 `;
 
-function notifyMonitoringLogsChanged() {
+export function notifyMonitoringLogsChanged() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('vinzons-monitoring-logs-updated'));
+  }
   if (typeof BroadcastChannel !== 'undefined') {
     const channel = new BroadcastChannel('vinzons-monitoring-logs');
     channel.postMessage({ type: 'updated' });
@@ -259,7 +262,7 @@ export function useMonitoringLogs(
           : await db.monitoring_logs.toArray();
         if (offlineList.length > 0 && isMounted) {
           const formatted = offlineList.map((item) => {
-            const log = item.raw || item;
+            const log = normalizeCachedMonitoringLog(item, centersList) || item;
             return includeDetails ? log : { ...log, membersAttendance: [], remarks: '' };
           });
           setLogState((prev) => ({ ...prev, logs: formatted }));
@@ -405,6 +408,7 @@ export function useMonitoringLogs(
     window.addEventListener('online', refreshWhenOnline);
     window.addEventListener('focus', refreshWhenOnline);
     window.addEventListener('pageshow', refreshWhenOnline);
+    window.addEventListener('vinzons-monitoring-logs-updated', refreshFromOtherTab);
     document.addEventListener('visibilitychange', refreshWhenVisible);
 
     return () => {
@@ -414,6 +418,7 @@ export function useMonitoringLogs(
       window.removeEventListener('online', refreshWhenOnline);
       window.removeEventListener('focus', refreshWhenOnline);
       window.removeEventListener('pageshow', refreshWhenOnline);
+      window.removeEventListener('vinzons-monitoring-logs-updated', refreshFromOtherTab);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
       crossTabChannel?.removeEventListener('message', refreshFromOtherTab);
       crossTabChannel?.close();

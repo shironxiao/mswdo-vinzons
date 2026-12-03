@@ -25,6 +25,7 @@ import {
   updateHouseholdMemberRoomAssignments,
   getHouseholdRoomSummary,
   HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT,
+  RELIEF_HISTORY_CHANGED_EVENT,
 } from '../../lib/householdService.js';
 import { useActiveEvent } from '../../lib/evacuationEventService.js';
 import { useMobileCenter } from '../../context/MobileCenterContext.jsx';
@@ -193,20 +194,34 @@ export default function MobileMonitor() {
 
   // Load relief assistance history whenever the family log modal is opened
   useEffect(() => {
-    if (historyFamily) {
-      const famId = historyFamily.householdId || historyFamily.id;
-      setLoadingReliefHistory(true);
-      getHouseholdReliefHistory(famId)
-        .then((res) => setFamilyReliefHistory(res || []))
-        .catch((err) => {
-          console.warn('Error loading relief history for family:', err);
-          setFamilyReliefHistory([]);
-        })
-        .finally(() => setLoadingReliefHistory(false));
-    } else {
+    if (!historyFamily) {
       setFamilyReliefHistory([]);
       setHistoryTab('attendance');
+      return undefined;
     }
+
+    let active = true;
+    const famId = historyFamily.householdId || historyFamily.id;
+    const loadHistory = () => {
+      setLoadingReliefHistory(true);
+      getHouseholdReliefHistory(famId)
+        .then((res) => {
+          if (active) setFamilyReliefHistory(res || []);
+        })
+        .catch((err) => {
+          console.warn('Error loading relief history for family:', err);
+          if (active) setFamilyReliefHistory([]);
+        })
+        .finally(() => {
+          if (active) setLoadingReliefHistory(false);
+        });
+    };
+    loadHistory();
+    window.addEventListener(RELIEF_HISTORY_CHANGED_EVENT, loadHistory);
+    return () => {
+      active = false;
+      window.removeEventListener(RELIEF_HISTORY_CHANGED_EVENT, loadHistory);
+    };
   }, [historyFamily]);
 
   const formatDateTime = (dateStr) => {

@@ -15,6 +15,18 @@ db.version(1).stores({
   sync_metadata: 'key',
 });
 
+db.version(2).stores({
+  households: 'id, householdCode, headName, barangay, purok, centerId, roomId, evacueeStatus, stubIssued, updatedAt',
+  household_details: 'id, updatedAt',
+  centers: 'id, name, displayName',
+  rooms: 'id, centerId, name',
+  monitoring_logs: 'id, householdId, centerId, roomId, createdAt',
+  relief_goods_stubs: 'id, household_id, event_id, stub_issued_at',
+  barangay_assignments: 'id, centerId, barangay, purok',
+  pending_mutations: '++id, type, table, clientTimestamp, status',
+  sync_metadata: 'key',
+});
+
 /**
  * Determine whether device is currently online
  */
