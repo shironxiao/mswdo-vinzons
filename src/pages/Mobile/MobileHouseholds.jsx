@@ -2567,9 +2567,35 @@ export default function MobileHouseholds() {
               <h2 className="vin-mob-sheet-title">
                 {modalMode === 'register' ? 'Register Household' : 'Edit Household'}
               </h2>
-              <button type="button" className="vin-mob-sheet-close" onClick={requestCloseFormModal}>
-                <X size={18} />
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {modalMode === 'edit' && activeForm?.id && (
+                  <button
+                    type="button"
+                    disabled={isSaving || isDeletingHousehold}
+                    onClick={() => setConfirmDeleteHousehold({ id: activeForm.id, name: activeForm.head || 'this household' })}
+                    aria-label="Delete household"
+                    style={{
+                      padding: '6px 10px',
+                      borderRadius: 999,
+                      border: '1px solid #fecaca',
+                      backgroundColor: '#fef2f2',
+                      color: '#dc2626',
+                      fontWeight: 700,
+                      fontSize: '.75rem',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <Trash2 size={13} />
+                    <span>Delete</span>
+                  </button>
+                )}
+                <button type="button" className="vin-mob-sheet-close" onClick={requestCloseFormModal}>
+                  <X size={18} />
+                </button>
+              </div>
             </div>
             <form noValidate onSubmit={handleSaveHousehold} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               {modalMode === 'register' && draftRestored && (
@@ -3066,32 +3092,6 @@ export default function MobileHouseholds() {
               <button type="submit" className="vin-mob-sheet-submit-btn" disabled={isSaving}>
                 {isSaving ? 'Saving household...' : 'Review Information'}
               </button>
-              {modalMode === 'edit' && activeForm?.id && (
-                <button
-                  type="button"
-                  disabled={isSaving || isDeletingHousehold}
-                  onClick={() => setConfirmDeleteHousehold({ id: activeForm.id, name: activeForm.head || 'this household' })}
-                  style={{
-                    width: '100%',
-                    marginTop: 8,
-                    padding: '12px',
-                    borderRadius: 12,
-                    border: '1px solid #fecaca',
-                    backgroundColor: '#fef2f2',
-                    color: '#dc2626',
-                    fontWeight: 700,
-                    fontSize: '.9rem',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 6,
-                    cursor: 'pointer',
-                  }}
-                >
-                  <Trash2 size={15} />
-                  <span>Delete Household</span>
-                </button>
-              )}
             </form>
           </div>
         </div>
