@@ -487,7 +487,9 @@ function RoomAssignSheet({ household, center, centers = [], centerRooms, onAssig
   const selectedCenter = activeCenter?.displayName || activeCenter?.name || '';
   const rooms = (activeCenter?.id && centerRooms?.[activeCenter.id]) || activeCenter?.rooms || [];
   const neededSlots = household.familyCount || 1;
+  const householdHasActiveRoom = household.evacueeStatus === 'Active';
   const isCurrentRoom = (room) =>
+    householdHasActiveRoom &&
     Boolean(activeCenter?.id) &&
     (household.centerId === activeCenter.id || household.center === selectedCenter) &&
     ((room.dbId && household.roomId === room.dbId) || household.room === room.id || household.room === room.name);
@@ -603,8 +605,8 @@ function RoomAssignSheet({ household, center, centers = [], centerRooms, onAssig
               <div className="vin-room-hh-sub">
                 <span><strong>{neededSlots}</strong> family members</span>
                 <span className="vin-mob-sub-dot">•</span>
-                <span>Current: <strong className={household.room === 'Unassigned' || !household.room ? 'vin-txt-amber' : 'vin-txt-green'}>
-                  {formatRoomLabel(household.room)}
+                <span>Current: <strong className={!householdHasActiveRoom || household.room === 'Unassigned' || !household.room ? 'vin-txt-amber' : 'vin-txt-green'}>
+                  {formatRoomLabel(householdHasActiveRoom ? household.room : 'Unassigned')}
                 </strong></span>
               </div>
             </div>

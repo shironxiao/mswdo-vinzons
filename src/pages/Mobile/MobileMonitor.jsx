@@ -21,6 +21,7 @@ import {
   searchHouseholdsFromDatabase,
   getHouseholdReliefHistory,
   updateHousehold,
+  decampHousehold,
   updateHouseholdMemberRoomAssignments,
   getHouseholdRoomSummary,
   HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT,
@@ -555,6 +556,10 @@ export default function MobileMonitor() {
           roomId: null,
           evacueeStatus: 'Decamped',
         });
+        const eventId = activeEvent?.status === 'Active' && activeEvent.id !== 'default-active-event'
+          ? activeEvent.id
+          : null;
+        await decampHousehold(householdId, eventId);
       }
 
       const savedLog = await recordMonitoringLog({
@@ -579,17 +584,6 @@ export default function MobileMonitor() {
         lateCount,
         remarks: monitorForm.remarks,
       });
-      if (monitorForm.householdStatus === 'Decamped' || monitorForm.householdStatus === 'Returned Home') {
-        const hh = centerHouseholds.find((h) => h.id === householdId);
-        if (hh) {
-          await updateHousehold(hh.id, {
-            ...hh,
-            evacueeStatus: 'Decamped',
-            room: 'Unassigned',
-            roomId: null,
-          });
-        }
-      }
       const newLog = savedLog.isOffline
         ? savedLog
         : normalizeMonitoringLog(savedLog, centers);
@@ -2435,6 +2429,10 @@ export default function MobileMonitor() {
                       room: 'Unassigned',
                       roomId: null,
                     });
+                    const eventId = activeEvent?.status === 'Active' && activeEvent.id !== 'default-active-event'
+                      ? activeEvent.id
+                      : null;
+                    await decampHousehold(hh.id, eventId);
                     setConfirmReliefDepartOpen(false);
                     setReliefScanModal(null);
                     setReturnedHomeDoneMsg({
@@ -2518,6 +2516,10 @@ export default function MobileMonitor() {
                         room: 'Unassigned',
                         roomId: null,
                       });
+                      const eventId = activeEvent?.status === 'Active' && activeEvent.id !== 'default-active-event'
+                        ? activeEvent.id
+                        : null;
+                      await decampHousehold(hh.id, eventId);
                     }
                     const decampedMap = {};
                     (activeFamily.members || []).forEach((m) => {
