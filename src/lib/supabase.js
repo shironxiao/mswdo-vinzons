@@ -2,10 +2,10 @@ import { createClient } from '@supabase/supabase-js';
 
 const supabaseUrl =
   (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) ||
-  'https://yfzhifdxneetglhdxipx.supabase.co';
+  'https://dthbtvdnzaphyfkeqxfv.supabase.co';
 
 const supabaseAnonKey =
   (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_ANON_KEY) ||
-  'sb_publishable_s4YJ8mFdjmzZDhpC7P_itQ_bXxQ7n54';
+  'sb_publishable_3RsibVlv-EA8LybfsHJzvA_y4Yc9yn6';
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
