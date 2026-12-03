@@ -1,6 +1,7 @@
 import Dexie from 'dexie';
+import { supabaseProjectStorageKey } from './supabase.js';
 
-export const db = new Dexie('VinzonsOfflineDB');
+export const db = new Dexie(supabaseProjectStorageKey('VinzonsOfflineDB'));
 
 // Database schema definition
 db.version(1).stores({

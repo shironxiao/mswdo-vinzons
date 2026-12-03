@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { supabase } from './supabase.js';
+import { supabase, supabaseProjectStorageKey } from './supabase.js';
 
 
-const STORAGE_KEY = 'vinzons_cached_evac_centers';
-const ROOM_NAMES_KEY = 'vinzons_center_room_names';
+const STORAGE_KEY = supabaseProjectStorageKey('vinzons_cached_evac_centers');
+const ROOM_NAMES_KEY = supabaseProjectStorageKey('vinzons_center_room_names');
 let evacuationCentersChannelSequence = 0;
 
 /**

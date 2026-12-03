@@ -3,10 +3,11 @@ import {
   getCenterHouseholdLatestUpdatedAt,
   getCenterOfflinePacks,
 } from './syncService.js';
+import { supabaseProjectStorageKey } from './supabase.js';
 import { isOnline } from './offlineDb.js';
 import { fetchBarangayEvacuationAssignments } from './barangayEvacuationAssignments.js';
 
-const STORAGE_KEY = 'mswdo_offline_pack_download_job';
+const STORAGE_KEY = supabaseProjectStorageKey('mswdo_offline_pack_download_job');
 const listeners = new Set();
 let activePromise = null;
 

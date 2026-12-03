@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { supabase } from './supabase.js';
+import { supabase, supabaseProjectStorageKey } from './supabase.js';
 
 export const FALLBACK_EVENT = {
   id: 'default-active-event',
@@ -8,7 +8,7 @@ export const FALLBACK_EVENT = {
   status: 'Active',
 };
 
-const ACTIVE_EVENT_CACHE_KEY = 'vinzons_cached_active_event';
+const ACTIVE_EVENT_CACHE_KEY = supabaseProjectStorageKey('vinzons_cached_active_event');
 
 function readCachedActiveEvent() {
   try {

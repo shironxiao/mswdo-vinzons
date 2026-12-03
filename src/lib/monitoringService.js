@@ -1,8 +1,8 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { supabase } from './supabase.js';
+import { supabase, supabaseProjectStorageKey } from './supabase.js';
 import { db, isOnline, queuePendingMutation } from './offlineDb.js';
 
-const LOCAL_STORAGE_KEY = 'vinzons_cached_monitoring_logs';
+const LOCAL_STORAGE_KEY = supabaseProjectStorageKey('vinzons_cached_monitoring_logs');
 const MONITORING_CACHE_TTL_MS = 30_000;
 const monitoringLogsCache = new Map();
 

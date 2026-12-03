@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { supabase } from './supabase.js';
+import { supabase, supabaseProjectStorageKey } from './supabase.js';
 
-const LOCAL_STORAGE_KEY = 'vinzons_cached_rooms';
+const LOCAL_STORAGE_KEY = supabaseProjectStorageKey('vinzons_cached_rooms');
 const ROOM_CACHE_TTL_MS = 30_000;
 let roomsCache = { rooms: null, updatedAt: 0 };
 
