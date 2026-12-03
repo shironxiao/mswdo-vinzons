@@ -35,6 +35,7 @@ import {
   usePaginatedMasterlist,
   createHousehold,
   updateHousehold,
+  deleteHousehold,
   useEventRoomPlacements,
   transferHouseholdRoom,
   fetchHouseholdDetails,
@@ -1519,6 +1520,8 @@ export default function MobileHouseholds() {
   const [memberDraft, setMemberDraft] = useState(null);
   const [memberDraftError, setMemberDraftError] = useState('');
   const [confirmDeleteMember, setConfirmDeleteMember] = useState(null);
+  const [confirmDeleteHousehold, setConfirmDeleteHousehold] = useState(null);
+  const [isDeletingHousehold, setIsDeletingHousehold] = useState(false);
 
   /* ── Form pickers for register/edit ── */
   const [showFormCenterPicker, setShowFormCenterPicker] = useState(false);
@@ -3063,6 +3066,32 @@ export default function MobileHouseholds() {
               <button type="submit" className="vin-mob-sheet-submit-btn" disabled={isSaving}>
                 {isSaving ? 'Saving household...' : 'Review Information'}
               </button>
+              {modalMode === 'edit' && activeForm?.id && (
+                <button
+                  type="button"
+                  disabled={isSaving || isDeletingHousehold}
+                  onClick={() => setConfirmDeleteHousehold({ id: activeForm.id, name: activeForm.head || 'this household' })}
+                  style={{
+                    width: '100%',
+                    marginTop: 8,
+                    padding: '12px',
+                    borderRadius: 12,
+                    border: '1px solid #fecaca',
+                    backgroundColor: '#fef2f2',
+                    color: '#dc2626',
+                    fontWeight: 700,
+                    fontSize: '.9rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Trash2 size={15} />
+                  <span>Delete Household</span>
+                </button>
+              )}
             </form>
           </div>
         </div>
@@ -3389,6 +3418,70 @@ export default function MobileHouseholds() {
                   Add Member
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmDeleteHousehold && (
+        <div
+          className="vin-room-result-overlay"
+          style={{ zIndex: 1200 }}
+          onClick={() => !isDeletingHousehold && setConfirmDeleteHousehold(null)}
+        >
+          <div
+            className="vin-room-result-panel error"
+            role="alertdialog"
+            aria-modal="true"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="vin-room-result-icon">
+              <AlertTriangle size={24} />
+            </div>
+            <h3>Delete Household</h3>
+            <p>
+              Are you sure you want to permanently delete <strong>{confirmDeleteHousehold.name}</strong>? This action cannot be undone.
+            </p>
+            <div style={{ display: 'flex', gap: 10, width: '100%' }}>
+              <button
+                type="button"
+                style={{ flex: 1, background: '#f1f5f9', color: '#334155' }}
+                disabled={isDeletingHousehold}
+                onClick={() => setConfirmDeleteHousehold(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                style={{ flex: 1, background: '#dc2626', color: '#ffffff' }}
+                disabled={isDeletingHousehold}
+                onClick={async () => {
+                  const target = confirmDeleteHousehold;
+                  setIsDeletingHousehold(true);
+                  try {
+                    await deleteHousehold(target.id);
+                    setHouseholds((prev) => prev.filter((h) => h.id !== target.id));
+                    setConfirmDeleteHousehold(null);
+                    setModalMode(null);
+                    setFeedbackDialog({
+                      type: 'success',
+                      title: 'Household Deleted',
+                      message: `${target.name} has been deleted.`,
+                    });
+                  } catch (err) {
+                    setConfirmDeleteHousehold(null);
+                    setFeedbackDialog({
+                      type: 'error',
+                      title: 'Delete Failed',
+                      message: err.message || 'Could not delete this household. Please try again.',
+                    });
+                  } finally {
+                    setIsDeletingHousehold(false);
+                  }
+                }}
+              >
+                {isDeletingHousehold ? 'Deleting...' : 'Delete'}
+              </button>
             </div>
           </div>
         </div>
