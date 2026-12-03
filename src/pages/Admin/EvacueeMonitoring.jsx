@@ -1,8 +1,8 @@
-import { useState, useMemo, useContext, useEffect } from 'react';
+import { useState, useMemo, useContext, useEffect, useRef } from 'react';
 import {
   CheckCircle2, Clock, Building, ChevronLeft, ChevronRight,
   ChevronsLeft, ChevronsRight,
-  AlertTriangle, House, Users, XCircle, X, Eye, Printer
+  AlertTriangle, House, Users, XCircle, Eye, Printer
 } from 'lucide-react';
 import './AdminFeatures.css';
 import './AdminHousehold.css';
@@ -16,7 +16,11 @@ import {
   useEventRoomPlacements,
   useHouseholds,
 } from '../../lib/householdService.js';
-import { useMonitoringLogs } from '../../lib/monitoringService.js';
+import {
+  fetchHouseholdMonitoringLogSummaries,
+  fetchMonitoringLogDetails,
+  useMonitoringLogs,
+} from '../../lib/monitoringService.js';
 import { AdminFilterModal, AdminFilterBar } from '../../components/AdminFilterModal.jsx';
 import { PrintMonitorLogModal } from '../../components/PrintMonitorLogModal.jsx';
 import { EventContext } from '../../context/eventContext.js';
@@ -202,7 +206,7 @@ export default function EvacueeMonitoring() {
     centers,
     null,
     eventCenterIds,
-    { pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS }
+    { pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS, includeDetails: false }
   );
 
   const [filterPreferences, setFilterPreferences] = useState(readMonitoringFilterPreferences);
@@ -214,6 +218,14 @@ export default function EvacueeMonitoring() {
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const [selectedRecord, setSelectedRecord] = useState(null);
+  const [householdLogSummaries, setHouseholdLogSummaries] = useState([]);
+  const [loadingHouseholdLogs, setLoadingHouseholdLogs] = useState(false);
+  const [householdLogsError, setHouseholdLogsError] = useState('');
+  const [selectedLogDetails, setSelectedLogDetails] = useState(null);
+  const [loadingLogDetails, setLoadingLogDetails] = useState(false);
+  const [logDetailsError, setLogDetailsError] = useState('');
+  const householdLogsRequestId = useRef(0);
+  const logDetailsRequestId = useRef(0);
   const [pageState, setPageState] = useState({ scope: filterScope, page: 1 });
   const currentPage = pageState.scope === filterScope ? pageState.page : 1;
   const setCurrentPage = (nextPage) => {
@@ -578,8 +590,83 @@ export default function EvacueeMonitoring() {
   const startIndex = (currentPage - 1) * pageSize;
   const paginatedMonitoring = filtered.slice(startIndex, startIndex + pageSize);
 
-  const openRoundDetails = (record) => setSelectedRecord(record);
-  const closeRoundDetails = () => setSelectedRecord(null);
+  const openRoundDetails = async (record) => {
+    const requestId = ++householdLogsRequestId.current;
+    logDetailsRequestId.current += 1;
+    setSelectedRecord(record);
+    setHouseholdLogSummaries([]);
+    setLoadingHouseholdLogs(true);
+    setHouseholdLogsError('');
+    setSelectedLogDetails(null);
+    setLoadingLogDetails(false);
+    setLogDetailsError('');
+
+    try {
+      const placement = record.household?.eventPlacement;
+      const summaries = await fetchHouseholdMonitoringLogSummaries(
+        record.household?.id,
+        {
+          startAt: placement?.check_in_at || null,
+          endAt: placement?.check_out_at || null,
+          centersList: centers,
+        }
+      );
+      if (requestId === householdLogsRequestId.current) {
+        setHouseholdLogSummaries(summaries);
+      }
+    } catch (error) {
+      if (requestId === householdLogsRequestId.current) {
+        console.error('Could not load household monitoring log summaries:', error);
+        setHouseholdLogsError(error.message || 'Could not load this household’s monitoring logs.');
+      }
+    } finally {
+      if (requestId === householdLogsRequestId.current) {
+        setLoadingHouseholdLogs(false);
+      }
+    }
+  };
+
+  const openMonitoringLogDetails = async (log) => {
+    const requestId = ++logDetailsRequestId.current;
+    setSelectedLogDetails(log);
+    setLoadingLogDetails(true);
+    setLogDetailsError('');
+
+    try {
+      const details = await fetchMonitoringLogDetails(log.id, centers);
+      if (requestId === logDetailsRequestId.current) {
+        setSelectedLogDetails(details);
+      }
+    } catch (error) {
+      if (requestId === logDetailsRequestId.current) {
+        console.error('Could not load monitoring log details:', error);
+        setLogDetailsError(error.message || 'Could not load this monitoring log.');
+      }
+    } finally {
+      if (requestId === logDetailsRequestId.current) {
+        setLoadingLogDetails(false);
+      }
+    }
+  };
+
+  const returnToHouseholdLogs = () => {
+    logDetailsRequestId.current += 1;
+    setSelectedLogDetails(null);
+    setLoadingLogDetails(false);
+    setLogDetailsError('');
+  };
+
+  const closeRoundDetails = () => {
+    householdLogsRequestId.current += 1;
+    logDetailsRequestId.current += 1;
+    setSelectedRecord(null);
+    setHouseholdLogSummaries([]);
+    setLoadingHouseholdLogs(false);
+    setHouseholdLogsError('');
+    setSelectedLogDetails(null);
+    setLoadingLogDetails(false);
+    setLogDetailsError('');
+  };
 
   const getStatusBadge = (status) => {
     if (status === 'Present' || status === 'Complete') {
@@ -622,8 +709,8 @@ export default function EvacueeMonitoring() {
     );
   };
 
-  const loggedMemberAttendance = Array.isArray(selectedRecord?.membersAttendance)
-    ? selectedRecord.membersAttendance
+  const loggedMemberAttendance = Array.isArray(selectedLogDetails?.membersAttendance)
+    ? selectedLogDetails.membersAttendance
         .map((member) => (
           typeof member === 'string'
             ? { name: member, status: 'Not Recorded' }
@@ -663,10 +750,10 @@ export default function EvacueeMonitoring() {
       room_name: loggedMember?.room_name ||
         getCenterRoomName(
           centers,
-          selectedRecord?.centerId || selectedRecord?.household?.centerId,
+          selectedLogDetails?.centerId || selectedRecord?.household?.centerId,
           roomId
         ) ||
-        (!roomId ? selectedRecord?.room : null) ||
+        (!roomId ? selectedLogDetails?.room || selectedRecord?.room : null) ||
         'Unassigned',
       status: loggedMember?.status || 'Not Recorded',
       check_in_time: loggedMember?.check_in_time || null,
@@ -678,8 +765,8 @@ export default function EvacueeMonitoring() {
       .map((member) => ({
         ...member,
         room_name: member.room_name ||
-          getCenterRoomName(centers, selectedRecord?.centerId, member.room_id) ||
-          (!member.room_id ? selectedRecord?.room : null) ||
+          getCenterRoomName(centers, selectedLogDetails?.centerId, member.room_id) ||
+          (!member.room_id ? selectedLogDetails?.room || selectedRecord?.room : null) ||
           'Unassigned',
         status: member.status || 'Not Recorded',
       }))
@@ -1007,7 +1094,7 @@ export default function EvacueeMonitoring() {
         </div>
       )}
 
-      {/* ── Monitoring Log Details Modal ── */}
+      {/* ── Household Monitoring Logs Modal ── */}
       {selectedRecord && (
         <div className="vin-admin-modal-overlay" onClick={closeRoundDetails}>
           <div
@@ -1017,168 +1104,242 @@ export default function EvacueeMonitoring() {
           >
             <div className="vin-admin-modal-header">
               <div>
-                <h3 className="vin-admin-modal-title">Monitoring Log Details</h3>
+                <h3 className="vin-admin-modal-title">
+                  {selectedLogDetails ? 'Monitoring Log Details' : 'Monitoring Logs'}
+                </h3>
                 <p style={{ margin: '2px 0 0', fontSize: '.82rem', color: '#64748b' }}>
                   {selectedRecord.householdHead} · {selectedRecord.center} • {selectedRecord.room}
                 </p>
               </div>
-              <button
-                type="button"
-                className="vin-admin-modal-close"
-                onClick={closeRoundDetails}
+            </div>
+
+            {!selectedLogDetails ? (
+              <section
+                aria-busy={loadingHouseholdLogs}
+                style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 8 }}
               >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="vin-monitoring-round-summary">
-              <div style={{ padding: '14px 16px', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0' }}>
-                <span style={{ fontSize: '.72rem', color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>
-                  Attendance Summary
-                </span>
-                {selectedRecord.rawLog ? (
-                  <>
-                    <div style={{ fontWeight: 800, color: '#0f172a' }}>
-                      {selectedRecord.checked} present
-                    </div>
-                    <div style={{ fontSize: '.78rem', color: '#64748b' }}>
-                      Absent: {selectedRecord.absentCount || 0} · Late: {selectedRecord.lateCount || 0}
-                    </div>
-                  </>
-                ) : (
-                  <div style={{ fontWeight: 800, color: '#64748b' }}>No log recorded</div>
+                {loadingHouseholdLogs && (
+                  <p role="status" style={{ margin: 0, padding: 12, color: '#64748b', fontSize: '.86rem' }}>
+                    Loading monitoring logs…
+                  </p>
                 )}
-              </div>
+                {householdLogsError && (
+                  <div role="alert" style={{ padding: 12, color: '#b91c1c', background: '#fef2f2', borderRadius: 10 }}>
+                    <p style={{ margin: '0 0 8px' }}>{householdLogsError}</p>
+                    <button type="button" className="vin-btn-secondary" onClick={() => openRoundDetails(selectedRecord)}>
+                      Retry
+                    </button>
+                  </div>
+                )}
+                {!loadingHouseholdLogs && !householdLogsError && householdLogSummaries.length === 0 && (
+                  <p role="status" style={{ margin: 0, padding: 12, color: '#64748b', fontSize: '.86rem' }}>
+                    No monitoring logs were recorded for this household during this placement.
+                  </p>
+                )}
+                {householdLogSummaries.map((log) => (
+                  <button
+                    key={log.id}
+                    type="button"
+                    onClick={() => openMonitoringLogDetails(log)}
+                    aria-label={`View details for monitoring log at ${log.createdAt ? new Date(log.createdAt).toLocaleString() : 'unknown time'}`}
+                    style={{
+                      width: '100%',
+                      minHeight: 56,
+                      padding: '10px 12px',
+                      background: '#ffffff',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: 10,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                      textAlign: 'left',
+                    }}
+                  >
+                    <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <strong style={{ color: '#0f172a', fontSize: '.86rem' }}>
+                        {log.createdAt
+                          ? new Date(log.createdAt).toLocaleString('en-US', {
+                            month: 'short',
+                            day: 'numeric',
+                            hour: 'numeric',
+                            minute: '2-digit',
+                            hour12: true,
+                          })
+                          : 'Recorded'}
+                      </strong>
+                      <span style={{
+                        flexShrink: 0,
+                        padding: '3px 8px',
+                        borderRadius: 6,
+                        background: ['Present', 'Complete', 'Recorded'].includes(log.householdStatus) ? '#f0fdf4' : '#fef3c7',
+                        border: `1px solid ${['Present', 'Complete', 'Recorded'].includes(log.householdStatus) ? '#bbf7d0' : '#fde68a'}`,
+                        color: ['Present', 'Complete', 'Recorded'].includes(log.householdStatus) ? '#15803d' : '#92400e',
+                        fontSize: '.72rem',
+                        fontWeight: 700,
+                      }}>
+                        {log.householdStatus || 'Not Recorded'}
+                      </span>
+                    </span>
+                    <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, color: '#64748b', fontSize: '.78rem' }}>
+                      <span>{log.presentCount}/{log.totalMembers} present • Tap to view details</span>
+                      <ChevronRight size={15} aria-hidden="true" />
+                    </span>
+                  </button>
+                ))}
+              </section>
+            ) : (
+              <>
+                <section style={{ padding: '16px 20px 0' }}>
+                  <button
+                    type="button"
+                    className="vin-btn-secondary"
+                    onClick={returnToHouseholdLogs}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 40 }}
+                  >
+                    <ChevronLeft size={16} /> Back to logs
+                  </button>
+                  <div className="vin-monitoring-round-summary" style={{ marginTop: 12 }}>
+                    <div style={{ padding: '14px 16px', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0' }}>
+                      <span style={{ fontSize: '.72rem', color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>
+                        Attendance Summary
+                      </span>
+                      <div style={{ fontWeight: 800, color: '#0f172a' }}>
+                        {selectedLogDetails.presentCount}/{selectedLogDetails.totalMembers} present
+                      </div>
+                      <div style={{ fontSize: '.78rem', color: '#64748b' }}>
+                        Absent: {selectedLogDetails.absentCount || 0} · Late: {selectedLogDetails.lateCount || 0}
+                      </div>
+                    </div>
+                    <div style={{ padding: '14px 16px', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0' }}>
+                      <span style={{ fontSize: '.72rem', color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>
+                        Household Status
+                      </span>
+                      <div style={{ marginTop: 2 }}>{getStatusBadge(selectedLogDetails.householdStatus)}</div>
+                    </div>
+                    <div style={{ padding: '14px 16px', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0' }}>
+                      <span style={{ fontSize: '.72rem', color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>
+                        Checked By
+                      </span>
+                      <div style={{ fontWeight: 700, color: '#0f172a' }}>
+                        {selectedLogDetails.checkedBy || 'Not recorded'}
+                      </div>
+                    </div>
+                    <div style={{ padding: '14px 16px', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0' }}>
+                      <span style={{ fontSize: '.72rem', color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>
+                        Inspection Time
+                      </span>
+                      <div style={{ fontWeight: 700, color: '#0f172a' }}>
+                        {selectedLogDetails.createdAt
+                          ? new Date(selectedLogDetails.createdAt).toLocaleString()
+                          : 'Not recorded'}
+                      </div>
+                    </div>
+                  </div>
+                </section>
 
-              <div style={{ padding: '14px 16px', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0' }}>
-                <span style={{ fontSize: '.72rem', color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>
-                  Household Status
-                </span>
-                <div style={{ marginTop: 2 }}>{getStatusBadge(selectedRecord.status)}</div>
-              </div>
-
-              <div style={{ padding: '14px 16px', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0' }}>
-                <span style={{ fontSize: '.72rem', color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>
-                  Checked By
-                </span>
-                <div style={{ fontWeight: 700, color: '#0f172a' }}>
-                  {selectedRecord.checkedBy || 'Not recorded'}
-                </div>
-              </div>
-
-              <div style={{ padding: '14px 16px', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0' }}>
-                <span style={{ fontSize: '.72rem', color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>
-                  Inspection Time
-                </span>
-                <div style={{ fontWeight: 700, color: '#0f172a' }}>{selectedRecord.time}</div>
-              </div>
-            </div>
-
-            <section style={{ padding: '18px 24px' }}>
-              {selectedRecord.rawLog ? (
-                <div>
-                  <div>
-                    <h4
-                      style={{
+                <section aria-busy={loadingLogDetails} style={{ padding: '18px 24px' }}>
+                  {loadingLogDetails ? (
+                    <p role="status" style={{ margin: 0, color: '#64748b', fontSize: '.88rem' }}>
+                      Loading member attendance details…
+                    </p>
+                  ) : logDetailsError ? (
+                    <div role="alert" style={{ color: '#b91c1c', fontSize: '.88rem' }}>
+                      <p style={{ margin: '0 0 8px' }}>{logDetailsError}</p>
+                      <button type="button" className="vin-btn-secondary" onClick={() => openMonitoringLogDetails(selectedLogDetails)}>
+                        Retry
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <h4 style={{
                         margin: '0 0 8px',
                         color: '#64748b',
                         fontSize: '.72rem',
                         fontWeight: 700,
                         textTransform: 'uppercase',
-                      }}
-                    >
-                      Member Attendance Breakdown
-                    </h4>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      {memberAttendanceEntries.length > 0 ? (
-                        memberAttendanceEntries.map((member, index) => {
-                          const memberStatus = member.status || 'Not Recorded';
-                          const normalizedStatus = memberStatus.toLowerCase();
-                          const roomName = member.room_name ||
-                            getCenterRoomName(centers, selectedRecord.centerId, member.room_id) ||
-                            (!member.room_id ? selectedRecord.room : null) ||
-                            'Unassigned';
-                          const badgeColors = normalizedStatus === 'absent'
-                            ? { backgroundColor: '#fef2f2', color: '#dc2626' }
-                            : normalizedStatus === 'late'
-                              ? { backgroundColor: '#fef3c7', color: '#d97706' }
-                              : ['decamped', 'returned home', 'not recorded', 'pending'].includes(normalizedStatus)
-                                ? { backgroundColor: '#f1f5f9', color: '#475569' }
-                                : { backgroundColor: '#f3e8ff', color: '#6b21a8' };
-                          const statusLabel = normalizedStatus === 'accounted for'
-                            ? 'Present'
-                            : memberStatus;
+                      }}>
+                        Member Attendance Breakdown
+                      </h4>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        {memberAttendanceEntries.length > 0 ? (
+                          memberAttendanceEntries.map((member, index) => {
+                            const memberStatus = member.status || 'Not Recorded';
+                            const normalizedStatus = memberStatus.toLowerCase();
+                            const roomName = member.room_name ||
+                              getCenterRoomName(centers, selectedLogDetails.centerId, member.room_id) ||
+                              (!member.room_id ? selectedLogDetails.room : null) ||
+                              'Unassigned';
+                            const badgeColors = normalizedStatus === 'absent'
+                              ? { backgroundColor: '#fef2f2', color: '#dc2626' }
+                              : normalizedStatus === 'late'
+                                ? { backgroundColor: '#fef3c7', color: '#d97706' }
+                                : ['decamped', 'returned home', 'not recorded', 'pending'].includes(normalizedStatus)
+                                  ? { backgroundColor: '#f1f5f9', color: '#475569' }
+                                  : { backgroundColor: '#f3e8ff', color: '#6b21a8' };
+                            const statusLabel = normalizedStatus === 'accounted for' ? 'Present' : memberStatus;
 
-                          return (
-                            <div
-                              key={member.member_id || `${member.name}-${index}`}
-                              style={{
-                                padding: '10px 12px',
-                                borderRadius: 10,
-                                backgroundColor: '#fff',
-                                border: '1px solid #e2e8f0',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                gap: 12,
-                              }}
-                            >
-                              <div style={{ minWidth: 0 }}>
-                                <div style={{ fontWeight: 700, fontSize: '.88rem', color: '#0f172a', overflowWrap: 'anywhere' }}>
-                                  {member.name}
-                                </div>
-                                <div style={{ fontSize: '.75rem', color: '#475569', marginTop: 2 }}>
-                                  Room: {roomName}
-                                </div>
-                                <div style={{ fontSize: '.75rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
-                                  <Clock size={12} />
-                                  <span>{member.check_in_time || 'Time not recorded'}</span>
-                                </div>
-                              </div>
-                              <span
+                            return (
+                              <div
+                                key={member.member_id || `${member.name}-${index}`}
                                 style={{
+                                  padding: '10px 12px',
+                                  borderRadius: 10,
+                                  backgroundColor: '#fff',
+                                  border: '1px solid #e2e8f0',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: 12,
+                                }}
+                              >
+                                <div style={{ minWidth: 0 }}>
+                                  <div style={{ fontWeight: 700, fontSize: '.88rem', color: '#0f172a', overflowWrap: 'anywhere' }}>
+                                    {member.name}
+                                  </div>
+                                  <div style={{ fontSize: '.75rem', color: '#475569', marginTop: 2 }}>
+                                    Room: {roomName}
+                                  </div>
+                                  <div style={{ fontSize: '.75rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                                    <Clock size={12} />
+                                    <span>{member.check_in_time || 'Time not recorded'}</span>
+                                  </div>
+                                </div>
+                                <span style={{
                                   flexShrink: 0,
                                   fontSize: '.75rem',
                                   fontWeight: 700,
                                   padding: '3px 8px',
                                   borderRadius: 6,
                                   ...badgeColors,
-                                }}
-                              >
-                                {statusLabel}
-                              </span>
-                            </div>
-                          );
-                        })
-                      ) : (
-                        <div style={{ padding: 10, color: '#64748b', fontSize: '.84rem' }}>
-                          No individual member breakdown recorded for this monitoring log.
+                                }}>
+                                  {statusLabel}
+                                </span>
+                              </div>
+                            );
+                          })
+                        ) : (
+                          <div style={{ padding: 10, color: '#64748b', fontSize: '.84rem' }}>
+                            No individual member breakdown recorded for this monitoring log.
+                          </div>
+                        )}
+                      </div>
+                      <div style={{ marginTop: 12, padding: '12px 14px', background: '#f8fafc', borderRadius: 10 }}>
+                        <div style={{ color: '#64748b', fontSize: '.72rem', textTransform: 'uppercase', fontWeight: 700 }}>
+                          Remarks
                         </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <p role="status" style={{ margin: 0, color: '#64748b', fontSize: '.88rem' }}>
-                  No monitoring log has been recorded for this household in the selected operation.
-                </p>
-              )}
-              <div style={{ marginTop: 12, padding: '12px 14px', background: '#f8fafc', borderRadius: 10 }}>
-                <div style={{ color: '#64748b', fontSize: '.72rem', textTransform: 'uppercase', fontWeight: 700 }}>
-                  Remarks
-                </div>
-                <div style={{ marginTop: 4, color: selectedRecord.remarks ? '#334155' : '#64748b', fontSize: '.88rem' }}>
-                  {selectedRecord.remarks || 'No remarks recorded.'}
-                </div>
-              </div>
-            </section>
+                        <div style={{ marginTop: 4, color: selectedLogDetails.remarks ? '#334155' : '#64748b', fontSize: '.88rem' }}>
+                          {selectedLogDetails.remarks || 'No remarks recorded.'}
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </section>
+              </>
+            )}
 
-            <div style={{ marginTop: 0, padding: '16px 24px', borderTop: '1px solid #f1f5f9', textAlign: 'right' }}>
-              <button
-                type="button"
-                className="vin-btn-secondary"
-                onClick={closeRoundDetails}
-              >
+            <div style={{ padding: '0 20px 16px', textAlign: 'right' }}>
+              <button type="button" className="vin-btn-secondary" onClick={closeRoundDetails}>
                 Close
               </button>
             </div>
