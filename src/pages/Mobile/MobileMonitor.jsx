@@ -2277,25 +2277,29 @@ export default function MobileMonitor() {
           >
             <div className="vin-mob-sheet-header">
               <h2 className="vin-mob-sheet-title">Confirm Relief Pack</h2>
-              <button
-                type="button"
-                className="vin-mob-sheet-close"
-                disabled={isIssuingRelief}
-                onClick={() => setPendingReliefIssue(null)}
-                aria-label="Close"
-              >
-                <X size={18} />
-              </button>
             </div>
             <p style={{ margin: '0 0 16px', fontSize: '.9rem', color: '#334155', lineHeight: 1.5 }}>
               Mark a relief pack as issued to <strong>{pendingReliefIssue.householdName}</strong>?
               {' '}This will record Relief Pack Wave {pendingReliefIssue.waveNumber}. Households may receive more than one pack.
             </p>
-            <div style={{ display: 'flex', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'stretch', gap: 10 }}>
               <button
                 type="button"
                 className="vin-btn-cancel"
-                style={{ flex: 1, padding: '11px 14px', borderRadius: 12, fontWeight: 700 }}
+                style={{
+                  flex: 1,
+                  width: 'auto',
+                  minHeight: 50,
+                  height: 50,
+                  margin: 0,
+                  padding: '12px 14px',
+                  borderRadius: 12,
+                  boxSizing: 'border-box',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontWeight: 700,
+                }}
                 disabled={isIssuingRelief}
                 onClick={() => setPendingReliefIssue(null)}
               >
@@ -2304,7 +2308,18 @@ export default function MobileMonitor() {
               <button
                 type="button"
                 className="vin-mob-sheet-submit-btn"
-                style={{ flex: 1 }}
+                style={{
+                  flex: 1,
+                  width: 'auto',
+                  minHeight: 50,
+                  height: 50,
+                  margin: 0,
+                  padding: '12px 14px',
+                  boxSizing: 'border-box',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
                 disabled={isIssuingRelief}
                 onClick={confirmReliefIssue}
               >
