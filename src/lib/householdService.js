@@ -3370,11 +3370,34 @@ export async function searchMasterHouseholds(query = '', centersList = []) {
 
 /**
  * Permanently delete a household and all its related records.
- * Cascades: household_members → household_member_profiles, household_profiles,
- * event_room_placements, relief_stubs (if any).
+ * Related household records are removed before deleting the household row.
  */
 export async function deleteHousehold(householdId) {
   if (!householdId) throw new Error('No household ID provided.');
+
+  if (!isOnline()) {
+    const pendingRows = await db.pending_mutations.toArray().catch(() => []);
+    const householdKey = String(householdId);
+    const relatedMutations = pendingRows.filter((mutation) => {
+      const payload = mutation.payload || {};
+      return [payload.householdId, payload.id, payload.tempId, payload.logData?.householdId, payload.formData?.id]
+        .some((value) => value != null && String(value) === householdKey);
+    });
+    const isPendingCreate = relatedMutations.some((mutation) => mutation.type === 'CREATE_HOUSEHOLD');
+
+    await db.pending_mutations.bulkDelete(relatedMutations.map((mutation) => mutation.id));
+    if (!isPendingCreate) {
+      await queuePendingMutation('DELETE_HOUSEHOLD', 'households', { householdId });
+    }
+    await Promise.all([
+      db.households.delete(householdId),
+      db.household_details.delete(householdId),
+      db.monitoring_logs.where('householdId').equals(householdId).delete(),
+      db.relief_goods_stubs.where('household_id').equals(householdId).delete(),
+    ]);
+    notifyHouseholdChanges();
+    return { id: householdId, isOffline: true, deletedLocally: true };
+  }
 
   // Delete members (cascade handles member_profiles via FK if set, otherwise manual)
   const { error: membersError } = await supabase
@@ -3390,12 +3413,23 @@ export async function deleteHousehold(householdId) {
     .eq('household_id', householdId);
   if (profileError) throw profileError;
 
-  // Delete event placements
-  const { error: placementError } = await supabase
-    .from('event_room_placements')
+  const { error: roomPlacementError } = await supabase
+    .from('room_placements')
     .delete()
     .eq('household_id', householdId);
-  if (placementError) throw placementError;
+  if (roomPlacementError) throw roomPlacementError;
+
+  const { error: reliefError } = await supabase
+    .from('relief_goods_stubs')
+    .delete()
+    .eq('household_id', householdId);
+  if (reliefError) throw reliefError;
+
+  const { error: logsError } = await supabase
+    .from('monitoring_logs')
+    .delete()
+    .eq('household_id', householdId);
+  if (logsError) throw logsError;
 
   // Delete the household itself
   const { error: householdError } = await supabase
@@ -3404,5 +3438,11 @@ export async function deleteHousehold(householdId) {
     .eq('id', householdId);
   if (householdError) throw householdError;
 
+  await Promise.all([
+    db.households.delete(householdId),
+    db.household_details.delete(householdId),
+    db.monitoring_logs.where('householdId').equals(householdId).delete(),
+    db.relief_goods_stubs.where('household_id').equals(householdId).delete(),
+  ]);
   notifyHouseholdChanges();
 }

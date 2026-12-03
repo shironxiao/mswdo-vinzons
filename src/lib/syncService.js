@@ -239,6 +239,31 @@ export async function flushPendingMutations() {
             updatedAt: decampedAt || new Date().toISOString(),
           });
         }
+      } else if (type === 'DELETE_HOUSEHOLD') {
+        const { householdId } = payload;
+        const deleteByHousehold = async (table) => {
+          const { error } = await supabase.from(table).delete().eq('household_id', householdId);
+          if (error) throw error;
+        };
+        await deleteByHousehold('household_members');
+        await deleteByHousehold('household_profiles');
+        await deleteByHousehold('room_placements');
+        await deleteByHousehold('relief_goods_stubs');
+        await deleteByHousehold('monitoring_logs');
+        const { error: householdError } = await supabase
+          .from('households')
+          .delete()
+          .eq('id', householdId);
+        if (householdError) throw householdError;
+        await Promise.all([
+          db.households.delete(householdId),
+          db.household_details.delete(householdId),
+          db.monitoring_logs.where('householdId').equals(householdId).delete(),
+          db.relief_goods_stubs.where('household_id').equals(householdId).delete(),
+        ]);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('vinzons-households-changed'));
+        }
       } else if (type === 'TRANSFER_ROOM') {
         const { householdId, centerId, centerName, roomId, roomName, eventId, assignRoomLater } = payload;
         const cleanRoomName = String(roomName || '').trim();
