@@ -1259,7 +1259,7 @@ export default function MobileHouseholds() {
   const [assignmentsLoading, setAssignmentsLoading] = useState(false);
   const [assignmentsError, setAssignmentsError] = useState('');
   const [assignmentReload, setAssignmentReload] = useState(0);
-  const pageSize = 10;
+  const pageSize = 5;
 
   const selectedHouseholdDetails = useMemo(() => {
     if (!selectedHousehold) return null;
