@@ -202,6 +202,43 @@ export async function flushPendingMutations() {
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent(RELIEF_HISTORY_CHANGED_EVENT));
         }
+      } else if (type === 'DECAMP_HOUSEHOLD') {
+        const { householdId, eventId, decampedAt } = payload;
+        const { error: membersError } = await supabase
+          .from('household_members')
+          .update({ room_id: null })
+          .eq('household_id', householdId);
+        if (membersError) throw membersError;
+
+        let placementQuery = supabase
+          .from('room_placements')
+          .update({ status: 'Decamped', check_out_at: decampedAt || new Date().toISOString() })
+          .eq('household_id', householdId)
+          .eq('status', 'Evacuated');
+        if (eventId) placementQuery = placementQuery.eq('event_id', eventId);
+        const { error: placementError } = await placementQuery;
+        if (placementError) throw placementError;
+
+        const { error: householdError } = await supabase
+          .from('households')
+          .update({
+            evacuee_status: 'Decamped',
+            room_id: null,
+            updated_at: decampedAt || new Date().toISOString(),
+          })
+          .eq('id', householdId);
+        if (householdError) throw householdError;
+
+        const localHousehold = await db.households.get(householdId);
+        if (localHousehold) {
+          await db.households.update(householdId, {
+            evacueeStatus: 'Decamped',
+            status: 'Decamped',
+            roomId: null,
+            room: 'Unassigned',
+            updatedAt: decampedAt || new Date().toISOString(),
+          });
+        }
       } else if (type === 'TRANSFER_ROOM') {
         const { householdId, centerId, centerName, roomId, roomName, eventId, assignRoomLater } = payload;
         const cleanRoomName = String(roomName || '').trim();
@@ -390,10 +427,13 @@ export async function flushPendingMutations() {
           vulnerabilities: Array.isArray(formData.vulnerabilities) ? formData.vulnerabilities : [],
           updated_at: now,
         };
+        const requestedStatus = String(formData.evacueeStatus || '').trim().toLowerCase();
         if (!preservePlacement) {
           updatePayload.center_id = centerId;
           updatePayload.room_id = roomId;
-          updatePayload.evacuee_status = centerId && roomId ? 'Active' : 'Not Active';
+          updatePayload.evacuee_status = ['decamped', 'returned home'].includes(requestedStatus)
+            ? 'Decamped'
+            : (centerId && roomId ? 'Active' : 'Not Active');
         }
 
         const { error: updErr } = await supabase
@@ -401,6 +441,14 @@ export async function flushPendingMutations() {
           .update(updatePayload)
           .eq('id', id);
         if (updErr) throw updErr;
+        if (['decamped', 'returned home'].includes(requestedStatus)) {
+          const { error: placementError } = await supabase
+            .from('room_placements')
+            .update({ status: 'Decamped', check_out_at: now })
+            .eq('household_id', id)
+            .eq('status', 'Evacuated');
+          if (placementError) throw placementError;
+        }
         if (memberPlacementChanged) {
           await setAllHouseholdMemberRoomAssignments(id, roomId, formData.room || null);
         }

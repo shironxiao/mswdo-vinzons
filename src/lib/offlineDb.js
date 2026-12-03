@@ -39,7 +39,7 @@ export function isOnline() {
  */
 export async function queuePendingMutation(type, table, payload) {
   const mutation = {
-    type, // 'CREATE_HOUSEHOLD' | 'UPDATE_HOUSEHOLD' | 'ISSUE_STUB' | 'TRANSFER_ROOM' | 'LOG_MONITORING'
+    type, // 'CREATE_HOUSEHOLD' | 'UPDATE_HOUSEHOLD' | 'DECAMP_HOUSEHOLD' | 'ISSUE_STUB' | 'TRANSFER_ROOM' | 'LOG_MONITORING'
     table,
     payload,
     clientTimestamp: new Date().toISOString(),
