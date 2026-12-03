@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } fro
 import {
   Search, X, Clock, CheckCircle2, XCircle, ChevronDown,
   ChevronLeft, ChevronRight, SlidersHorizontal, AlertTriangle, Building,
-  QrCode, Ticket, PackageCheck, User, Package, Calendar, History, RefreshCw,
+  QrCode, Ticket, PackageCheck, User, Package, Calendar, History,
 } from 'lucide-react';
 import './MobileCommon.css';
 import './MobileSubpages.css';
@@ -34,6 +34,7 @@ import { normalizeMonitoringLog, useMonitoringLogs, recordMonitoringLog } from '
 import { CenterSelectSheet, RoomSelectSheet } from '../../components/CenterSelectSheet';
 import { ConfirmModal } from '../../components/ConfirmModal.jsx';
 import { isOnline } from '../../lib/offlineDb.js';
+import { useMobilePullToRefresh } from '../../hooks/useMobilePullToRefresh.js';
 
 const QrScannerModal = lazy(() => import('../../components/QrScannerModal'));
 
@@ -908,9 +909,10 @@ export default function MobileMonitor() {
       setIsRefreshingMonitor(false);
     }
   }, [refreshHouseholds, refreshPlacements, refreshLogs]);
+  const { isRefreshing: isPullRefreshing, pullToRefreshProps } = useMobilePullToRefresh(handleRefreshMonitor);
 
   return (
-    <div className="vin-mob-page">
+    <div className="vin-mob-page" {...pullToRefreshProps}>
       {/* Floating Toast notification */}
       {toastMsg && (
         <div
@@ -938,20 +940,16 @@ export default function MobileMonitor() {
         </div>
         <button
           type="button"
-          className="vin-mob-refresh-btn"
-          onClick={handleRefreshMonitor}
-          disabled={isRefreshingMonitor}
-          aria-label="Refresh monitoring data"
-          title="Refresh monitoring data"
+          className="vin-hh-scan-btn"
+          onClick={() => { setReliefScanModal(null); setShowScanner(true); }}
+          title="Scan Relief Goods Stub"
         >
-          <RefreshCw
-            size={17}
-            className={isRefreshingMonitor ? 'is-spinning' : ''}
-            aria-hidden="true"
-          />
-          <span>{isRefreshingMonitor ? 'Refreshing' : 'Refresh'}</span>
+          <QrCode size={18} /> Scan Relief
         </button>
       </header>
+      {(isPullRefreshing || isRefreshingMonitor) && (
+        <span className="vin-mob-refresh-status" role="status">Refreshing monitoring data…</span>
+      )}
 
       {/* Search + Scan Toolbar */}
       <div className="vin-hh-toolbar">
@@ -968,14 +966,6 @@ export default function MobileMonitor() {
             className="vin-mob-search-input"
           />
         </div>
-        <button
-          type="button"
-          className="vin-hh-scan-btn"
-          onClick={() => { setReliefScanModal(null); setShowScanner(true); }}
-          title="Scan Relief Goods Stub"
-        >
-          <QrCode size={18} /> Scan Relief
-        </button>
       </div>
 
       {/* Filter Bar — single Filters button + active chips */}

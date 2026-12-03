@@ -49,6 +49,8 @@ import { getCenterRoomName } from '../../lib/evacuationCenters.js';
 import { useActiveEvent } from '../../lib/evacuationEventService.js';
 import { useMobileCenter } from '../../context/MobileCenterContext.jsx';
 import { supabase } from '../../lib/supabase.js';
+import { isOnline } from '../../lib/offlineDb.js';
+import { useMobilePullToRefresh } from '../../hooks/useMobilePullToRefresh.js';
 
 const MOBILE_HOUSEHOLD_DRAFT_KEY = 'mswdo.mobile.household-registration-draft';
 function assignmentMatchesHousehold(assignment, household) {
@@ -2161,9 +2163,18 @@ export default function MobileHouseholds() {
     return value == null ? '' : value ? 'Yes' : 'No';
   };
 
+  const refreshHouseholdSection = async () => {
+    const refreshTasks = [refreshHouseholds()];
+    if (isOnline()) {
+      refreshTasks.push(refreshPlacements(), refreshMasterlist?.());
+    }
+    await Promise.all(refreshTasks);
+  };
+  const { isRefreshing: isPullRefreshing, pullToRefreshProps } = useMobilePullToRefresh(refreshHouseholdSection);
+
   /* ── RENDER ── */
   return (
-    <div className="vin-mob-page" onClick={() => openFilter && setOpenFilter(null)}>
+    <div className="vin-mob-page" onClick={() => openFilter && setOpenFilter(null)} {...pullToRefreshProps}>
       {/* Pop-up Feedback Dialog */}
       {feedbackDialog && (
         <div
@@ -2234,6 +2245,7 @@ export default function MobileHouseholds() {
           <Plus size={16} /><span>Register</span>
         </button>
       </header>
+      {isPullRefreshing && <span className="vin-mob-refresh-status" role="status">Refreshing household data…</span>}
 
       {householdFetchError && (
         <div role="alert" style={{ color: '#b91c1c', marginBottom: 12 }}>

@@ -13,6 +13,8 @@ import { getHouseholdRoomOccupancy, useHouseholds } from '../../lib/householdSer
 import { CenterSelectSheet, RoomSelectSheet } from '../../components/CenterSelectSheet';
 import { createRoom, updateRoomCapacity, deleteRoom } from '../../lib/roomService.js';
 import { supabase } from '../../lib/supabase.js';
+import { isOnline } from '../../lib/offlineDb.js';
+import { useMobilePullToRefresh } from '../../hooks/useMobilePullToRefresh.js';
 
 /* ──────────────────────────────────────────────
    Helpers
@@ -718,7 +720,7 @@ export default function MobileCenters() {
   } = useMobileCenter();
   // Center room totals must be based on every household assigned to a center.
   // The default hook intentionally loads only the first page for general lists.
-  const { households } = useHouseholds(dbCenters, { fetchAll: true, pollingIntervalMs: 300000 });
+  const { households, refresh: refreshHouseholds } = useHouseholds(dbCenters, { fetchAll: true, pollingIntervalMs: 300000 });
   const centers = useMemo(() => dbCenters.map((center) => ({
     id: center.id,
     name: center.displayName || center.name,
@@ -809,8 +811,14 @@ export default function MobileCenters() {
     }
   };
 
+  const refreshCenterSection = async () => {
+    if (isOnline()) await Promise.all([refreshCenters(), refreshHouseholds()]);
+    else await refreshHouseholds();
+  };
+  const { isRefreshing: isPullRefreshing, pullToRefreshProps } = useMobilePullToRefresh(refreshCenterSection);
+
   return (
-    <div className="vin-mob-page">
+    <div className="vin-mob-page" {...pullToRefreshProps}>
       <header className="vin-mob-header">
         <div className="vin-mob-header-info">
           <h1 className="vin-mob-title">Centers</h1>
@@ -822,6 +830,7 @@ export default function MobileCenters() {
           <Plus size={16} /><span>Add</span>
         </button>
       </header>
+      {isPullRefreshing && <span className="vin-mob-refresh-status" role="status">Refreshing evacuation centers…</span>}
 
       <div className="vin-mob-search-wrapper">
         <Search size={18} className="vin-mob-search-icon" />

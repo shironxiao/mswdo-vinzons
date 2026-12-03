@@ -14,6 +14,7 @@ import { useNavigate } from 'react-router-dom';
 import { useMobileCenter } from '../../context/MobileCenterContext.jsx';
 import { supabase } from '../../lib/supabase.js';
 import { db, isOnline } from '../../lib/offlineDb.js';
+import { useMobilePullToRefresh } from '../../hooks/useMobilePullToRefresh.js';
 import './MobileCommon.css';
 
 // Number of activities shown initially and per "See More" click
@@ -65,9 +66,6 @@ export default function MobileDashboard() {
   });
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const activityRequestSequence = useRef(0);
-  const pullStartRef = useRef(null);
-  const refreshingRef = useRef(false);
-  const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Fast, lightweight counts queried directly via Supabase HEAD requests
   const [metrics, setMetrics] = useState({
@@ -469,44 +467,9 @@ export default function MobileDashboard() {
   };
 
   const refreshDashboard = useCallback(async () => {
-    if (refreshingRef.current) return;
-    refreshingRef.current = true;
-    setIsRefreshing(true);
-    try {
-      await Promise.all([fetchRecentActivities(), loadScopedMetrics()]);
-    } finally {
-      refreshingRef.current = false;
-      setIsRefreshing(false);
-    }
+    await Promise.all([fetchRecentActivities(), loadScopedMetrics()]);
   }, [fetchRecentActivities, loadScopedMetrics]);
-
-  const handleTouchStart = (event) => {
-    if (isRefreshing || event.target.closest?.('button, input, textarea, select, [role="button"]')) {
-      pullStartRef.current = null;
-      return;
-    }
-    const scrollContainer = event.currentTarget.closest('.vin-mobile-content');
-    const touch = event.touches[0];
-    if (!scrollContainer || scrollContainer.scrollTop > 0 || !touch) {
-      pullStartRef.current = null;
-      return;
-    }
-    pullStartRef.current = { x: touch.clientX, y: touch.clientY };
-  };
-
-  const handleTouchEnd = (event) => {
-    const start = pullStartRef.current;
-    pullStartRef.current = null;
-    if (!start || isRefreshing) return;
-    const touch = event.changedTouches[0];
-    const scrollContainer = event.currentTarget.closest('.vin-mobile-content');
-    if (!touch || !scrollContainer || scrollContainer.scrollTop > 0) return;
-    const deltaY = touch.clientY - start.y;
-    const deltaX = touch.clientX - start.x;
-    if (deltaY >= 72 && deltaY > Math.abs(deltaX) * 1.25) {
-      refreshDashboard();
-    }
-  };
+  const { isRefreshing, pullToRefreshProps } = useMobilePullToRefresh(refreshDashboard);
 
   const visibleActivities = recentActivities.slice(0, visibleCount);
   const hasMore = recentActivities.length > visibleCount;
@@ -530,9 +493,7 @@ export default function MobileDashboard() {
   return (
     <div
       className="vin-mob-page"
-      onTouchStart={handleTouchStart}
-      onTouchEnd={handleTouchEnd}
-      onTouchCancel={() => { pullStartRef.current = null; }}
+      {...pullToRefreshProps}
     >
       {/* Header */}
       <header className="vin-mob-header">
@@ -540,16 +501,6 @@ export default function MobileDashboard() {
           <h1 className="vin-mob-title">Dashboard</h1>
           <p className="vin-mob-subtitle">MSWDO Vinzons evacuee operations overview</p>
         </div>
-        <button
-          type="button"
-          className="vin-mob-refresh-btn"
-          onClick={refreshDashboard}
-          disabled={isRefreshing}
-          aria-label="Refresh dashboard"
-        >
-          <RefreshCw size={17} aria-hidden="true" />
-          <span>{isRefreshing ? 'Refreshing' : 'Refresh'}</span>
-        </button>
       </header>
       {isRefreshing && <span className="vin-mob-refresh-status" role="status">Refreshing dashboard data…</span>}
 
