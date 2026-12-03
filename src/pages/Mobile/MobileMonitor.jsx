@@ -32,6 +32,7 @@ import { getMobileUser } from '../../auth/userAuth.jsx';
 import { normalizeMonitoringLog, useMonitoringLogs, recordMonitoringLog } from '../../lib/monitoringService.js';
 import { CenterSelectSheet, RoomSelectSheet } from '../../components/CenterSelectSheet';
 import { ConfirmModal } from '../../components/ConfirmModal.jsx';
+import { isOnline } from '../../lib/offlineDb.js';
 
 const QrScannerModal = lazy(() => import('../../components/QrScannerModal'));
 
@@ -858,7 +859,19 @@ export default function MobileMonitor() {
     if (refreshMonitorInProgressRef.current) return;
     refreshMonitorInProgressRef.current = true;
     setIsRefreshingMonitor(true);
+    const timeoutId = window.setTimeout(() => {
+      refreshMonitorInProgressRef.current = false;
+      setIsRefreshingMonitor(false);
+      setToastMsg('Refresh is taking too long. Showing the latest available data.');
+      window.setTimeout(() => setToastMsg(''), 4000);
+    }, 15000);
     try {
+      if (!isOnline()) {
+        await refreshHouseholds();
+        setToastMsg('Offline mode: showing data saved on this device.');
+        window.setTimeout(() => setToastMsg(''), 4000);
+        return;
+      }
       const results = await Promise.allSettled([
         refreshHouseholds(),
         refreshPlacements(),
@@ -875,6 +888,7 @@ export default function MobileMonitor() {
       setToastMsg('Could not refresh monitoring data. Please try again.');
       setTimeout(() => setToastMsg(''), 4000);
     } finally {
+      window.clearTimeout(timeoutId);
       refreshMonitorInProgressRef.current = false;
       setIsRefreshingMonitor(false);
     }

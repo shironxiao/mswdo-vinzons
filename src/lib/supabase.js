@@ -11,4 +11,10 @@ const supabaseAnonKey =
 export const supabaseProjectRef = new URL(supabaseUrl).hostname.split('.')[0];
 export const supabaseProjectStorageKey = (key) => `${key}:${supabaseProjectRef}`;
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey);
+export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+  auth: {
+    persistSession: true,
+    autoRefreshToken: true,
+    detectSessionInUrl: true,
+  },
+});
