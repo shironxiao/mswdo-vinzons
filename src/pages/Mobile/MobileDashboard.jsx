@@ -65,6 +65,9 @@ export default function MobileDashboard() {
   });
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const activityRequestSequence = useRef(0);
+  const pullStartRef = useRef(null);
+  const refreshingRef = useRef(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Fast, lightweight counts queried directly via Supabase HEAD requests
   const [metrics, setMetrics] = useState({
@@ -74,27 +77,30 @@ export default function MobileDashboard() {
     loading: true,
   });
 
-  const isAllCenters = assignedCenter === 'All Centers';
-  const activeCenterId = assignedCenterObj?.id || (isAllCenters ? null : assignedCenterId);
-  const activityScopeKey = activeCenterId || (isAllCenters ? 'all-centers' : `unresolved:${assignedCenter || 'none'}`);
+  const activeCenterId = assignedCenterObj?.id || assignedCenterId || null;
+  const activityScopeKey = activeCenterId || `unresolved:${assignedCenter || 'none'}`;
   const recentActivities = activityState.scopeKey === activityScopeKey ? activityState.activities : [];
   const activityLoading = activityState.scopeKey === activityScopeKey ? activityState.loading : true;
   const activityError = activityState.scopeKey === activityScopeKey ? activityState.error : false;
 
   // Load lightweight exact HEAD counts scoped to the assigned center, with Dexie fallback
   const loadScopedMetrics = useCallback(async () => {
+    if (!activeCenterId) {
+      setMetrics({
+        householdsCount: 0,
+        stubsCount: 0,
+        monitoringCount: 0,
+        loading: false,
+      });
+      return;
+    }
+
     // If offline, directly read from local Dexie database
     if (!isOnline()) {
       try {
-        const hhLocal = activeCenterId
-          ? await db.households.where('centerId').equals(activeCenterId).count()
-          : await db.households.count();
-        const stubsLocal = activeCenterId
-          ? await db.households.where('centerId').equals(activeCenterId).filter((household) => Boolean(household.stubIssued)).count()
-          : await db.households.filter((household) => Boolean(household.stubIssued)).count();
-        const monLocal = activeCenterId
-          ? await db.monitoring_logs.where('centerId').equals(activeCenterId).count()
-          : await db.monitoring_logs.count();
+        const hhLocal = await db.households.where('centerId').equals(activeCenterId).count();
+        const stubsLocal = await db.households.where('centerId').equals(activeCenterId).filter((household) => Boolean(household.stubIssued)).count();
+        const monLocal = await db.monitoring_logs.where('centerId').equals(activeCenterId).count();
         setMetrics({
           householdsCount: hhLocal,
           stubsCount: stubsLocal,
@@ -108,15 +114,13 @@ export default function MobileDashboard() {
     }
 
     try {
-      let householdsQuery = supabase.from('households').select('*', { count: 'exact', head: true });
-      let stubsQuery = supabase.from('households').select('*', { count: 'exact', head: true }).eq('stub_issued', true);
-      let monQuery = supabase.from('monitoring_logs').select('*', { count: 'exact', head: true });
+      let householdsQuery = supabase.from('households').select('id', { count: 'exact', head: true });
+      let stubsQuery = supabase.from('households').select('id', { count: 'exact', head: true }).eq('stub_issued', true);
+      let monQuery = supabase.from('monitoring_logs').select('id', { count: 'exact', head: true });
 
-      if (activeCenterId) {
-        householdsQuery = householdsQuery.eq('center_id', activeCenterId);
-        stubsQuery = stubsQuery.eq('center_id', activeCenterId);
-        monQuery = monQuery.eq('center_id', activeCenterId);
-      }
+      householdsQuery = householdsQuery.eq('center_id', activeCenterId);
+      stubsQuery = stubsQuery.eq('center_id', activeCenterId);
+      monQuery = monQuery.eq('center_id', activeCenterId);
 
       const [householdsRes, stubsRes, monRes] = await Promise.all([householdsQuery, stubsQuery, monQuery]);
       const metricError = householdsRes.error || stubsRes.error || monRes.error;
@@ -131,15 +135,9 @@ export default function MobileDashboard() {
     } catch (err) {
       console.warn('Error loading dashboard scoped metrics, falling back to Dexie:', err);
       try {
-        const hhLocal = activeCenterId
-          ? await db.households.where('centerId').equals(activeCenterId).count()
-          : await db.households.count();
-        const stubsLocal = activeCenterId
-          ? await db.households.where('centerId').equals(activeCenterId).filter((household) => Boolean(household.stubIssued)).count()
-          : await db.households.filter((household) => Boolean(household.stubIssued)).count();
-        const monLocal = activeCenterId
-          ? await db.monitoring_logs.where('centerId').equals(activeCenterId).count()
-          : await db.monitoring_logs.count();
+        const hhLocal = await db.households.where('centerId').equals(activeCenterId).count();
+        const stubsLocal = await db.households.where('centerId').equals(activeCenterId).filter((household) => Boolean(household.stubIssued)).count();
+        const monLocal = await db.monitoring_logs.where('centerId').equals(activeCenterId).count();
         setMetrics({
           householdsCount: hhLocal,
           stubsCount: stubsLocal,
@@ -162,7 +160,7 @@ export default function MobileDashboard() {
       error: false,
     }));
 
-    if (!hasSelectedCenter || (!isAllCenters && !activeCenterId)) {
+    if (!hasSelectedCenter || !activeCenterId) {
       setActivityState({
         scopeKey: activityScopeKey,
         activities: [],
@@ -176,7 +174,7 @@ export default function MobileDashboard() {
       try {
         const localHHs = activeCenterId
           ? await db.households.where('centerId').equals(activeCenterId).toArray()
-          : await db.households.toArray();
+          : [];
         const localActivities = localHHs
           .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0))
           .slice(0, 15)
@@ -259,12 +257,9 @@ export default function MobileDashboard() {
         .order('check_in_at', { ascending: false })
         .limit(FETCH_BATCH);
 
-      // CRITICAL: Scope queries to active center to prevent memory crashes on mobile!
-      if (activeCenterId) {
-        hhQuery = hhQuery.eq('center_id', activeCenterId);
-        monQuery = monQuery.eq('center_id', activeCenterId);
-        placeQuery = placeQuery.eq('center_id', activeCenterId);
-      }
+      hhQuery = hhQuery.eq('center_id', activeCenterId);
+      monQuery = monQuery.eq('center_id', activeCenterId);
+      placeQuery = placeQuery.eq('center_id', activeCenterId);
 
       const [householdsResult, monitoringResult, placementsResult] = await Promise.all([
         hhQuery,
@@ -368,7 +363,7 @@ export default function MobileDashboard() {
       try {
         const localHHs = activeCenterId
           ? await db.households.where('centerId').equals(activeCenterId).toArray()
-          : await db.households.toArray();
+          : [];
         if (localHHs.length > 0) {
           const localActivities = localHHs
             .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0))
@@ -408,7 +403,7 @@ export default function MobileDashboard() {
         error: true,
       }));
     }
-  }, [activeCenterId, activityScopeKey, centers, hasSelectedCenter, isAllCenters]);
+  }, [activeCenterId, activityScopeKey, centers, hasSelectedCenter]);
 
   useEffect(() => {
     let refreshTimeout;
@@ -416,6 +411,13 @@ export default function MobileDashboard() {
       fetchRecentActivities();
       loadScopedMetrics();
     }, 0);
+    if (!activeCenterId) {
+      return () => {
+        activityRequestSequence.current += 1;
+        window.clearTimeout(initialFetch);
+      };
+    }
+
     const scheduleRefresh = () => {
       window.clearTimeout(initialFetch);
       window.clearTimeout(refreshTimeout);
@@ -425,17 +427,27 @@ export default function MobileDashboard() {
       }, 300);
     };
 
-    const householdChanges = { event: '*', schema: 'public', table: 'households' };
-    const monitoringChanges = { event: '*', schema: 'public', table: 'monitoring_logs' };
-    const placementChanges = { event: '*', schema: 'public', table: 'room_placements' };
-    if (activeCenterId) {
-      householdChanges.filter = `center_id=eq.${activeCenterId}`;
-      monitoringChanges.filter = `center_id=eq.${activeCenterId}`;
-      placementChanges.filter = `center_id=eq.${activeCenterId}`;
-    }
+    const householdChanges = {
+      event: '*',
+      schema: 'public',
+      table: 'households',
+      filter: `center_id=eq.${activeCenterId}`,
+    };
+    const monitoringChanges = {
+      event: '*',
+      schema: 'public',
+      table: 'monitoring_logs',
+      filter: `center_id=eq.${activeCenterId}`,
+    };
+    const placementChanges = {
+      event: '*',
+      schema: 'public',
+      table: 'room_placements',
+      filter: `center_id=eq.${activeCenterId}`,
+    };
 
     const channel = supabase
-      .channel(`mobile-dash-${activeCenterId || 'all'}`)
+      .channel(`mobile-dash-${activeCenterId}`)
       .on('postgres_changes', householdChanges, scheduleRefresh)
       .on('postgres_changes', monitoringChanges, scheduleRefresh)
       .on('postgres_changes', placementChanges, scheduleRefresh)
@@ -456,6 +468,46 @@ export default function MobileDashboard() {
     setVisibleCount((prev) => prev + PAGE_SIZE);
   };
 
+  const refreshDashboard = useCallback(async () => {
+    if (refreshingRef.current) return;
+    refreshingRef.current = true;
+    setIsRefreshing(true);
+    try {
+      await Promise.all([fetchRecentActivities(), loadScopedMetrics()]);
+    } finally {
+      refreshingRef.current = false;
+      setIsRefreshing(false);
+    }
+  }, [fetchRecentActivities, loadScopedMetrics]);
+
+  const handleTouchStart = (event) => {
+    if (isRefreshing || event.target.closest?.('button, input, textarea, select, [role="button"]')) {
+      pullStartRef.current = null;
+      return;
+    }
+    const scrollContainer = event.currentTarget.closest('.vin-mobile-content');
+    const touch = event.touches[0];
+    if (!scrollContainer || scrollContainer.scrollTop > 0 || !touch) {
+      pullStartRef.current = null;
+      return;
+    }
+    pullStartRef.current = { x: touch.clientX, y: touch.clientY };
+  };
+
+  const handleTouchEnd = (event) => {
+    const start = pullStartRef.current;
+    pullStartRef.current = null;
+    if (!start || isRefreshing) return;
+    const touch = event.changedTouches[0];
+    const scrollContainer = event.currentTarget.closest('.vin-mobile-content');
+    if (!touch || !scrollContainer || scrollContainer.scrollTop > 0) return;
+    const deltaY = touch.clientY - start.y;
+    const deltaX = touch.clientX - start.x;
+    if (deltaY >= 72 && deltaY > Math.abs(deltaX) * 1.25) {
+      refreshDashboard();
+    }
+  };
+
   const visibleActivities = recentActivities.slice(0, visibleCount);
   const hasMore = recentActivities.length > visibleCount;
 
@@ -470,31 +522,47 @@ export default function MobileDashboard() {
       };
     }
     return {
-      value: centers.length || 27,
-      label: 'Total Centers',
+      value: '—',
+      label: 'Center not selected',
     };
-  }, [assignedCenterObj, centers.length]);
+  }, [assignedCenterObj]);
 
   return (
-    <div className="vin-mob-page">
+    <div
+      className="vin-mob-page"
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={() => { pullStartRef.current = null; }}
+    >
       {/* Header */}
       <header className="vin-mob-header">
         <div className="vin-mob-header-info">
           <h1 className="vin-mob-title">Dashboard</h1>
           <p className="vin-mob-subtitle">MSWDO Vinzons evacuee operations overview</p>
         </div>
+        <button
+          type="button"
+          className="vin-mob-refresh-btn"
+          onClick={refreshDashboard}
+          disabled={isRefreshing}
+          aria-label="Refresh dashboard"
+        >
+          <RefreshCw size={17} aria-hidden="true" />
+          <span>{isRefreshing ? 'Refreshing' : 'Refresh'}</span>
+        </button>
       </header>
+      {isRefreshing && <span className="vin-mob-refresh-status" role="status">Refreshing dashboard data…</span>}
 
       {/* Active Evacuation Center Station Banner */}
       <div className="vin-mob-station-card">
         <div className="vin-mob-station-card-left">
           <span className="vin-mob-station-badge">Current Station</span>
           <h2 className="vin-mob-station-title">
-            {assignedCenterObj?.displayName || assignedCenter || 'All Evacuation Centers'}
+            {assignedCenterObj?.displayName || assignedCenter || 'Select a center'}
           </h2>
           <p className="vin-mob-station-sub">
             <MapPin size={12} />
-            <span>{assignedCenterObj?.location || 'Town-wide Overview (27 Centers)'}</span>
+            <span>{assignedCenterObj?.location || 'Evacuation center'}</span>
             {assignedCenterObj?.total_rooms ? (
               <span>• {assignedCenterObj.total_rooms} Rooms</span>
             ) : null}
@@ -574,7 +642,7 @@ export default function MobileDashboard() {
       <div className="vin-mob-section-head">
         <h2 className="vin-mob-section-title">Recent Activity</h2>
         <span className="vin-mob-section-sub">
-          {assignedCenterObj ? `Station: ${assignedCenterObj.displayName || assignedCenter}` : 'All Centers'}
+          {assignedCenterObj ? `Station: ${assignedCenterObj.displayName || assignedCenter}` : 'Select a center'}
         </span>
       </div>
 

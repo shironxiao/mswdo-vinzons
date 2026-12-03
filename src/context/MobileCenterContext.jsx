@@ -11,7 +11,8 @@ export function MobileCenterProvider({ children }) {
 
   const [assignedCenter, setAssignedCenterState] = useState(() => {
     try {
-      return localStorage.getItem(ASSIGNED_CENTER_KEY) || '';
+      const savedCenter = localStorage.getItem(ASSIGNED_CENTER_KEY) || '';
+      return savedCenter === 'All Centers' ? '' : savedCenter;
     } catch {
       return '';
     }
@@ -19,6 +20,7 @@ export function MobileCenterProvider({ children }) {
 
   const [assignedCenterId, setAssignedCenterIdState] = useState(() => {
     try {
+      if (localStorage.getItem(ASSIGNED_CENTER_KEY) === 'All Centers') return '';
       return localStorage.getItem(ASSIGNED_CENTER_ID_KEY) || '';
     } catch {
       return '';
@@ -54,17 +56,21 @@ export function MobileCenterProvider({ children }) {
   }, [assignedCenterObj, assignedCenterId]);
 
   const setAssignedCenter = useCallback(
-    (centerNameOrAll, centerId = null) => {
-      const val = centerNameOrAll || 'All Centers';
+    (centerName, centerId = null) => {
+      const val = centerName === 'All Centers' ? '' : centerName || '';
       setAssignedCenterState(val);
       try {
-        localStorage.setItem(ASSIGNED_CENTER_KEY, val);
+        if (val) {
+          localStorage.setItem(ASSIGNED_CENTER_KEY, val);
+        } else {
+          localStorage.removeItem(ASSIGNED_CENTER_KEY);
+        }
       } catch (e) {
         console.warn('Storage write error:', e);
       }
 
-      let cid = centerId;
-      if (!cid && val !== 'All Centers') {
+      let cid = val ? centerId : null;
+      if (!cid && val) {
         const match = centers.find((center) => center.displayName === val) ||
           centers.find((center) => center.name === val);
         cid = match?.id || '';

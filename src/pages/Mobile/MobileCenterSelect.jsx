@@ -15,8 +15,6 @@ import { useMobileCenter } from '../../context/MobileCenterContext.jsx';
 import mswdoLogo from '../../assets/mswdo logo.png';
 import './MobileCenterSelect.css';
 
-const ALL_CENTERS_VALUE = 'All Centers';
-
 export default function MobileCenterSelect() {
   const navigate = useNavigate();
   const {
@@ -28,12 +26,15 @@ export default function MobileCenterSelect() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedVal, setSelectedVal] = useState(
-    assignedCenter || ''
+    assignedCenter === 'All Centers' ? '' : assignedCenter || ''
   );
   const [selectedId, setSelectedId] = useState(
-    assignedCenter === ALL_CENTERS_VALUE ? '' : assignedCenterId || ''
+    assignedCenter === 'All Centers' ? '' : assignedCenterId || ''
   );
-  const isAllCentersSelected = selectedVal === ALL_CENTERS_VALUE;
+  const selectedCenter = centers.find((center) => center.id === selectedId) ||
+    centers.find((center) =>
+      center.displayName === selectedVal || center.name === selectedVal
+    );
 
   // Filter centers dynamically based on search
   const filteredCenters = useMemo(() => {
@@ -52,21 +53,14 @@ export default function MobileCenterSelect() {
     setSelectedId(c.id || '');
   };
 
-  const handleSelectAllCenters = () => {
-    setSelectedVal(ALL_CENTERS_VALUE);
-    setSelectedId('');
-  };
-
   const handleConfirm = () => {
-    if (!selectedVal) return;
-    setAssignedCenter(selectedVal, isAllCentersSelected ? null : selectedId);
+    if (!selectedCenter) return;
+    setAssignedCenter(
+      selectedCenter.displayName || selectedCenter.name,
+      selectedCenter.id
+    );
     navigate('/mobile/dashboard', { replace: true });
   };
-
-  const normalizedSearch = searchQuery.trim().toLowerCase();
-  const showAllCentersOption = !normalizedSearch ||
-    'all evacuation centers'.includes(normalizedSearch) ||
-    'all centers'.includes(normalizedSearch);
 
   return (
     <div className="vin-mob-center-select-page">
@@ -86,7 +80,7 @@ export default function MobileCenterSelect() {
           </div>
         </div>
         <p className="vin-mob-center-select-desc">
-          Choose one center to focus your dashboard, or select All Evacuation Centers to view records across every center.
+          Choose the evacuation center you will operate.
         </p>
 
         {/* Search Input */}
@@ -114,44 +108,6 @@ export default function MobileCenterSelect() {
 
       {/* Centers List Container */}
       <div className="vin-mob-center-select-list">
-        {showAllCentersOption && (
-          <button
-            type="button"
-            className={`vin-mob-center-card ${isAllCentersSelected ? 'active' : ''}`}
-            onClick={handleSelectAllCenters}
-            aria-pressed={isAllCentersSelected}
-          >
-            <span className="vin-mob-center-card-radio" aria-hidden="true">
-              {isAllCentersSelected ? (
-                <span className="vin-mob-center-card-radio-checked">
-                  <Check size={14} />
-                </span>
-              ) : (
-                <span className="vin-mob-center-card-radio-empty" />
-              )}
-            </span>
-
-            <span className="vin-mob-center-card-body">
-              <span className="vin-mob-center-card-title-row">
-                <span className="vin-mob-center-card-name">All Evacuation Centers</span>
-                <span className="vin-mob-center-card-tag all">All centers</span>
-              </span>
-              <span className="vin-mob-center-card-location">
-                <MapPin size={13} className="vin-mob-center-loc-icon" aria-hidden="true" />
-                <span>Show dashboard records across every evacuation center</span>
-              </span>
-              <span className="vin-mob-center-card-pills">
-                <span className="vin-mob-center-pill-item">
-                  <Layers size={12} aria-hidden="true" />
-                  {centers.length} {centers.length === 1 ? 'Center' : 'Centers'}
-                </span>
-                <span className="vin-mob-center-pill-item">Town-wide data</span>
-              </span>
-            </span>
-          </button>
-        )}
-
-        {/* 27 Centers */}
         {filteredCenters.map((c) => {
           const name = c.displayName || c.name;
           const isSelected = selectedVal === name || (selectedId && c.id === selectedId);
@@ -201,7 +157,7 @@ export default function MobileCenterSelect() {
           );
         })}
 
-        {filteredCenters.length === 0 && searchQuery && !showAllCentersOption && (
+        {filteredCenters.length === 0 && searchQuery && (
           <div className="vin-mob-center-select-empty">
             <Building size={32} className="vin-mob-center-select-empty-icon" />
             <p className="vin-mob-center-select-empty-text">
@@ -216,14 +172,14 @@ export default function MobileCenterSelect() {
         <div className="vin-mob-center-select-footer-info">
           <span className="vin-mob-center-select-footer-label">Selected Station:</span>
           <span className="vin-mob-center-select-footer-value">
-            {isAllCentersSelected ? 'All Evacuation Centers' : selectedVal || 'None chosen yet'}
+            {selectedVal || 'None chosen yet'}
           </span>
         </div>
 
         <button
           type="button"
-          disabled={!selectedVal}
-          className={`vin-mob-center-confirm-btn ${!selectedVal ? 'disabled' : ''}`}
+          disabled={!selectedCenter}
+          className={`vin-mob-center-confirm-btn ${!selectedCenter ? 'disabled' : ''}`}
           onClick={handleConfirm}
         >
           <span>Proceed to Dashboard</span>

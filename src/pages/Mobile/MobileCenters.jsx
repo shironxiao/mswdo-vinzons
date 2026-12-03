@@ -718,7 +718,7 @@ export default function MobileCenters() {
   } = useMobileCenter();
   // Center room totals must be based on every household assigned to a center.
   // The default hook intentionally loads only the first page for general lists.
-  const { households } = useHouseholds(dbCenters, { fetchAll: true });
+  const { households } = useHouseholds(dbCenters, { fetchAll: true, pollingIntervalMs: 300000 });
   const centers = useMemo(() => dbCenters.map((center) => ({
     id: center.id,
     name: center.displayName || center.name,

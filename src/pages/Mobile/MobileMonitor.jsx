@@ -1,8 +1,8 @@
-import { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
 import {
   Search, X, Clock, CheckCircle2, XCircle, ChevronDown,
   ChevronLeft, ChevronRight, SlidersHorizontal, AlertTriangle, Building,
-  QrCode, Ticket, PackageCheck, User, Package, Calendar, History,
+  QrCode, Ticket, PackageCheck, User, Package, Calendar, History, RefreshCw,
 } from 'lucide-react';
 import './MobileCommon.css';
 import './MobileSubpages.css';
@@ -103,10 +103,18 @@ export default function MobileMonitor() {
     centers.find((center) =>
       center.displayName === assignedCenter || center.name === assignedCenter
     )?.id || null;
-  const { households, loading: loadingHouseholds, isLoadingMore: loadingMoreHouseholds, refresh: refreshHouseholds, setHouseholds } = useHouseholds(centers, { centerId: activeCenterId, evacueeStatus: 'Active', fetchAll: !activeCenterId });
+  const { households, loading: loadingHouseholds, isLoadingMore: loadingMoreHouseholds, refresh: refreshHouseholds, setHouseholds } = useHouseholds(centers, { centerId: activeCenterId, evacueeStatus: 'Active', fetchAll: !activeCenterId, pollingIntervalMs: 300000 });
   const { activeEvent } = useActiveEvent();
-  const { placements } = useEventRoomPlacements(activeEvent?.id);
-  const { logs, setLogs } = useMonitoringLogs(centers, activeCenterId);
+  const { placements, refresh: refreshPlacements } = useEventRoomPlacements(
+    activeEvent?.id,
+    { centerId: activeCenterId, pollingIntervalMs: 300000 }
+  );
+  const { logs, setLogs, refresh: refreshLogs } = useMonitoringLogs(
+    centers,
+    activeCenterId,
+    null,
+    { pollingIntervalMs: 300000 }
+  );
   const mobileUser = useMemo(() => getMobileUser(), []);
   const centerLogs = useMemo(
     () => activeCenterId ? logs.filter((log) => log.centerId === activeCenterId) : logs,
@@ -148,6 +156,8 @@ export default function MobileMonitor() {
   const [toastMsg, setToastMsg] = useState('');
   const [monitorFeedback, setMonitorFeedback] = useState(null);
   const [isSavingMonitor, setIsSavingMonitor] = useState(false);
+  const [isRefreshingMonitor, setIsRefreshingMonitor] = useState(false);
+  const refreshMonitorInProgressRef = useRef(false);
   const [monitorForm, setMonitorForm] = useState({
     householdStatus: 'Present',
     remarks: '',
@@ -810,6 +820,32 @@ export default function MobileMonitor() {
     }
   };
 
+  const handleRefreshMonitor = useCallback(async () => {
+    if (refreshMonitorInProgressRef.current) return;
+    refreshMonitorInProgressRef.current = true;
+    setIsRefreshingMonitor(true);
+    try {
+      const results = await Promise.allSettled([
+        refreshHouseholds(),
+        refreshPlacements(),
+        refreshLogs(),
+      ]);
+      const failedRefresh = results.find((result) => result.status === 'rejected');
+      if (failedRefresh) {
+        console.error('Could not refresh monitoring data:', failedRefresh.reason);
+        setToastMsg('Could not refresh all monitoring data. Please try again.');
+        setTimeout(() => setToastMsg(''), 4000);
+      }
+    } catch (error) {
+      console.error('Could not refresh monitoring data:', error);
+      setToastMsg('Could not refresh monitoring data. Please try again.');
+      setTimeout(() => setToastMsg(''), 4000);
+    } finally {
+      refreshMonitorInProgressRef.current = false;
+      setIsRefreshingMonitor(false);
+    }
+  }, [refreshHouseholds, refreshPlacements, refreshLogs]);
+
   return (
     <div className="vin-mob-page">
       {/* Floating Toast notification */}
@@ -837,6 +873,21 @@ export default function MobileMonitor() {
             )}
           </p>
         </div>
+        <button
+          type="button"
+          className="vin-mob-refresh-btn"
+          onClick={handleRefreshMonitor}
+          disabled={isRefreshingMonitor}
+          aria-label="Refresh monitoring data"
+          title="Refresh monitoring data"
+        >
+          <RefreshCw
+            size={17}
+            className={isRefreshingMonitor ? 'is-spinning' : ''}
+            aria-hidden="true"
+          />
+          <span>{isRefreshingMonitor ? 'Refreshing' : 'Refresh'}</span>
+        </button>
       </header>
 
       {/* Search + Scan Toolbar */}

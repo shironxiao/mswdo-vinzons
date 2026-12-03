@@ -249,9 +249,7 @@ export default function MobileLayout({ children }) {
             setAssignedCenter(centerName, center?.id || null);
           }}
           onClose={closeCenterPicker}
-          showAllOption={true}
-          allCentersLabel="All Centers"
-          allCentersSub="Show records across all 27 evacuation centers"
+          showAllOption={false}
         />
       )}
     </div>

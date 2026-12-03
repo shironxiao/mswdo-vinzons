@@ -1229,9 +1229,12 @@ export default function MobileHouseholds() {
     refresh: refreshHouseholds,
     error: householdFetchError,
     totalCount: dbTotalCount,
-  } = useHouseholds(centers);
+  } = useHouseholds(centers, { pollingIntervalMs: 300000 });
   const { activeEvent } = useActiveEvent();
-  const { placements = [], refresh: refreshPlacements } = useEventRoomPlacements(activeEvent?.id);
+  const { placements = [], refresh: refreshPlacements } = useEventRoomPlacements(
+    activeEvent?.id,
+    { pollingIntervalMs: 300000 }
+  );
 
   const {
     assignedCenter,

@@ -5,7 +5,7 @@ import './MobileSubpages.css';
 import { useHouseholds } from '../../lib/householdService.js';
 
 export default function MobileRelief() {
-  const { households } = useHouseholds();
+  const { households } = useHouseholds([], { pollingIntervalMs: 300000 });
   const [search, setSearch] = useState('');
   const [selectedStub, setSelectedStub] = useState(null); // for relief-stub-detail modal
 
