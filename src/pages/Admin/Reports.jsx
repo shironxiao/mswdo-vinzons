@@ -253,17 +253,61 @@ function personDromicRow(person, household, isHead) {
 }
 
 function normalizePersonName(value) {
-  return String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, '');
+}
+
+function normalizeEntityId(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function mergeHouseholdMembers(currentMembers = [], placementMembers = []) {
+  const merged = [...placementMembers];
+  currentMembers.forEach((member) => {
+    const memberName = normalizePersonName(member.name || member.full_name);
+    const existingIndex = merged.findIndex((candidate) => (
+      member.id && candidate.id
+        ? normalizeEntityId(member.id) === normalizeEntityId(candidate.id)
+        : memberName && memberName === normalizePersonName(candidate.name || candidate.full_name)
+    ));
+    if (existingIndex < 0) {
+      merged.push(member);
+      return;
+    }
+    merged[existingIndex] = { ...merged[existingIndex], ...member };
+  });
+  return merged;
+}
+
+function isHouseholdHeadMember(member, headName) {
+  const relationship = String(
+    member.relationship ||
+    member.relationship_to_head ||
+    member.relationshipToHead ||
+    ''
+  ).trim().toLowerCase();
+  return Boolean(
+    member.isHead ||
+    member.is_household_head ||
+    member.isHouseholdHead ||
+    relationship === 'head' ||
+    relationship === 'head of household' ||
+    (headName && normalizePersonName(member.name || member.full_name) === normalizePersonName(headName))
+  );
 }
 
 function findAttendanceEntry(person, attendance) {
   const personId = person.id || person.member_id;
   const personName = normalizePersonName(person.name || person.full_name);
+  if (!personName && !personId) return undefined;
   return attendance.find((entry) => {
     if (typeof entry === 'string') return normalizePersonName(entry) === personName;
     if (!entry || typeof entry !== 'object') return false;
-    const entryId = entry.member_id || entry.memberId;
-    return (personId && entryId === personId) ||
+    const entryId = entry.member_id || entry.memberId || entry.id;
+    return (personId && entryId && String(entryId).toLowerCase() === String(personId).toLowerCase()) ||
       normalizePersonName(entry.name || entry.full_name) === personName;
   });
 }
@@ -278,15 +322,13 @@ function isPresentInMonitoringLog(person, attendance) {
 }
 
 function buildDromicRows(households) {
-  return households.map((household) => {
+  const rows = [];
+  let peopleCount = 0;
+
+  households.forEach((household) => {
     const headName = household.name || household.head_name || household.householdHead || '';
     const sourceMembers = Array.isArray(household.members) ? household.members : [];
-    const normalizedHeadName = normalizePersonName(headName);
-    const headMember = sourceMembers.find((member) => (
-      member.isHead ||
-      String(member.relationship || member.relationship_to_head || '').trim().toLowerCase() === 'head' ||
-      normalizePersonName(member.name || member.full_name) === normalizedHeadName
-    ));
+    const headMember = sourceMembers.find((member) => isHouseholdHeadMember(member, headName));
     const head = {
       ...headMember,
       name: headName,
@@ -312,13 +354,7 @@ function buildDromicRows(households) {
       ],
     };
     const members = sourceMembers.filter((member) => {
-      const memberName = normalizePersonName(member.name || member.full_name);
-      return (
-        member !== headMember &&
-        !member.isHead &&
-        String(member.relationship || member.relationship_to_head || '').trim().toLowerCase() !== 'head' &&
-        (!normalizedHeadName || memberName !== normalizedHeadName)
-      );
+      return member !== headMember && !isHouseholdHeadMember(member, headName);
     }).map((member) => ({
       ...member,
       name: member.name || member.full_name || '',
@@ -338,7 +374,7 @@ function buildDromicRows(households) {
       : [];
     const headPresent = isPresentInMonitoringLog(head, attendance);
     const presentMembers = members.filter((member) => isPresentInMonitoringLog(member, attendance));
-    if (!headPresent && !presentMembers.length) return null;
+    if (!headPresent && !presentMembers.length) return;
 
     const headRow = personDromicRow(head, { ...household, members }, true);
     if (!headPresent) {
@@ -349,6 +385,7 @@ function buildDromicRows(households) {
       headRow,
       ...presentMembers.map((member) => personDromicRow(member, { ...household, members }, false)),
     ];
+    peopleCount += Number(headPresent) + presentMembers.length;
     const familyRow = [...personRows[0]];
 
     personRows.slice(1).forEach((personRow) => {
@@ -357,10 +394,13 @@ function buildDromicRows(households) {
       }
     });
 
-    return familyRow;
-  }).filter(Boolean).sort((a, b) =>
+    rows.push(familyRow);
+  });
+
+  rows.sort((a, b) =>
     String(a[0] || '').localeCompare(String(b[0] || ''), undefined, { sensitivity: 'base', numeric: true })
   );
+  return { rows, peopleCount };
 }
 
 function createDromicWorksheet({ barangay, disasterType, occurrenceDate, centerName, rows }) {
@@ -690,25 +730,32 @@ export default function Reports() {
 
   // Derive all active evacuee households for the current operation (matching EvacueeMonitoring)
   const eventHouseholds = useMemo(() => {
+    const householdsById = new Map(
+      households.map((household) => [normalizeEntityId(household.id), household])
+    );
     const activePlacements = placements
       .filter((placement) => (
         placement.event_id === selectedEvent?.id &&
         (selectedEvent?.status === 'Active' ? placement.status === 'Evacuated' : true)
       ))
       .map((placement) => {
-        const found = households.find((item) => item.id === placement.household_id);
+        const found = householdsById.get(normalizeEntityId(placement.household_id));
         const detailedHousehold = placement.household
           ? normalizeHousehold(placement.household, centers)
           : null;
-        const household = detailedHousehold
+        const household = found || detailedHousehold
           ? {
+              ...(detailedHousehold || {}),
               ...(found || {}),
-              ...detailedHousehold,
-              members: detailedHousehold.members?.length
-                ? detailedHousehold.members
-                : found?.members || [],
+              name: found?.name || detailedHousehold?.name || '',
+              age: found?.age ?? detailedHousehold?.age,
+              sex: found?.sex || detailedHousehold?.sex || '',
+              vulnerabilities: found
+                ? found.vulnerabilities
+                : detailedHousehold?.vulnerabilities || [],
+              members: mergeHouseholdMembers(found?.members, detailedHousehold?.members),
             }
-          : found;
+          : null;
         if (!household) return null;
         const center = centers.find((item) => item.id === placement.center_id);
         return {
@@ -722,7 +769,7 @@ export default function Reports() {
 
     if (selectedEvent?.status !== 'Active') return activePlacements;
 
-    const placedIds = new Set(activePlacements.map((household) => household.id));
+    const placedIds = new Set(activePlacements.map((household) => normalizeEntityId(household.id)));
     const unplacedActiveHouseholds = households
       .filter((household) => (
         household.evacueeStatus === 'Active' &&
@@ -731,7 +778,7 @@ export default function Reports() {
         household.room &&
         household.room !== 'Unassigned' &&
         household.room.trim().toLowerCase() !== 'unassigned' &&
-        !placedIds.has(household.id)
+        !placedIds.has(normalizeEntityId(household.id))
       ))
       .map((household) => ({
         ...household,
@@ -792,7 +839,8 @@ export default function Reports() {
     const reportHouseholds = [];
     const seenHouseholdIds = new Set();
     centerEvacueesAll.forEach((household) => {
-      if (seenHouseholdIds.has(household.id)) return;
+      const householdId = normalizeEntityId(household.id);
+      if (seenHouseholdIds.has(householdId)) return;
 
       // 1. Strictly filter to the assigned barangay of this center
       const targetBarangay = selectedBarangay && selectedBarangay !== 'ALL'
@@ -817,7 +865,10 @@ export default function Reports() {
       const placementEnd = Number.isFinite(parsedPlacementEnd) ? parsedPlacementEnd : Infinity;
       const operationLogs = monitoringLogs
         .filter((log) => {
-          if (log.householdId !== household.id || log.centerId !== placementCenterId) return false;
+          if (
+            normalizeEntityId(log.householdId) !== householdId ||
+            normalizeEntityId(log.centerId) !== normalizeEntityId(placementCenterId)
+          ) return false;
           const createdAt = Date.parse(log.createdAt);
           return Number.isFinite(createdAt) && createdAt >= placementStart && createdAt <= placementEnd;
         })
@@ -841,7 +892,7 @@ export default function Reports() {
         Number(reportLog.presentCount) === 0
       ) return;
 
-      seenHouseholdIds.add(household.id);
+      seenHouseholdIds.add(householdId);
       reportHouseholds.push({ ...household, monitoringLog: reportLog });
     });
     return reportHouseholds;
@@ -856,14 +907,9 @@ export default function Reports() {
     selectedEvent,
   ]);
 
-  const dromicRows = useMemo(() => buildDromicRows(centerHouseholds), [centerHouseholds]);
-  const centerEvacueesCount = centerHouseholds.reduce((total, household) => {
-    const log = household.monitoringLog;
-    const loggedCount = Number(log?.presentCount);
-    return total + (log?.membersAttendance?.length > 0 && Number.isFinite(loggedCount)
-      ? Math.max(0, loggedCount)
-      : Number(household.familyCount) || 1);
-  }, 0);
+  const dromicReport = useMemo(() => buildDromicRows(centerHouseholds), [centerHouseholds]);
+  const dromicRows = dromicReport.rows;
+  const centerEvacueesCount = dromicReport.peopleCount;
   const reportTotalPages = Math.max(1, Math.ceil(dromicRows.length / reportPageSize));
   const currentReportPage = Math.min(reportPage, reportTotalPages);
   const reportStartIndex = (currentReportPage - 1) * reportPageSize;

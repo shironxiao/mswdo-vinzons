@@ -426,7 +426,7 @@ export function isCenterMatch(recordCenter, filterCenter, centersList = []) {
 /**
  * React hook for dynamic evacuation centers
  */
-export function useEvacuationCenters({ pollingIntervalMs = 30000 } = {}) {
+export function useEvacuationCenters({ pollingIntervalMs = 30000, enabled = true } = {}) {
   const [centers, setCenters] = useState(() => (
     isOnline() ? [] : getCachedCenters()
   ));
@@ -461,6 +461,8 @@ export function useEvacuationCenters({ pollingIntervalMs = 30000 } = {}) {
   }, []);
 
   useEffect(() => {
+    if (!enabled) return undefined;
+
     const initialFetch = window.setTimeout(loadData, 0);
     let refreshTimeout;
     const scheduleRefresh = () => {
@@ -495,6 +497,7 @@ export function useEvacuationCenters({ pollingIntervalMs = 30000 } = {}) {
     document.addEventListener('visibilitychange', refreshWhenVisible);
 
     return () => {
+      requestId.current += 1;
       window.clearTimeout(initialFetch);
       window.clearTimeout(refreshTimeout);
       window.clearInterval(refreshInterval);
@@ -504,7 +507,7 @@ export function useEvacuationCenters({ pollingIntervalMs = 30000 } = {}) {
       document.removeEventListener('visibilitychange', refreshWhenVisible);
       supabase.removeChannel(channel);
     };
-  }, [loadData, pollingIntervalMs]);
+  }, [enabled, loadData, pollingIntervalMs]);
 
   return {
     centers,

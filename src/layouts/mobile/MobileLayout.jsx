@@ -30,7 +30,7 @@ export default function MobileLayout({ children }) {
     setAssignedCenter,
     isCenterPickerOpen,
     closeCenterPicker,
-  } = useMobileCenter();
+  } = useMobileCenter({ loadCenters: false });
 
   // Dynamic Online/Offline detector
   const [isOnline, setIsOnline] = useState(

@@ -7,7 +7,10 @@ export const ASSIGNED_CENTER_KEY = 'vinzons_mobile_assigned_center';
 export const ASSIGNED_CENTER_ID_KEY = 'vinzons_mobile_assigned_center_id';
 
 export function MobileCenterProvider({ children }) {
-  const { centers, refresh: refreshCenters } = useEvacuationCenters();
+  const [centerConsumerCount, setCenterConsumerCount] = useState(0);
+  const { centers, refetch: refreshCenters } = useEvacuationCenters({
+    enabled: centerConsumerCount > 0,
+  });
 
   const [assignedCenter, setAssignedCenterState] = useState(() => {
     try {
@@ -92,6 +95,14 @@ export function MobileCenterProvider({ children }) {
 
   const openCenterPicker = useCallback(() => setIsCenterPickerOpen(true), []);
   const closeCenterPicker = useCallback(() => setIsCenterPickerOpen(false), []);
+  const retainCenters = useCallback(
+    () => setCenterConsumerCount((count) => count + 1),
+    []
+  );
+  const releaseCenters = useCallback(
+    () => setCenterConsumerCount((count) => Math.max(0, count - 1)),
+    []
+  );
 
   const hasSelectedCenter = Boolean(assignedCenter);
 
@@ -108,6 +119,8 @@ export function MobileCenterProvider({ children }) {
         isCenterPickerOpen,
         openCenterPicker,
         closeCenterPicker,
+        retainCenters,
+        releaseCenters,
       }}
     >
       {children}
@@ -115,10 +128,18 @@ export function MobileCenterProvider({ children }) {
   );
 }
 
-export function useMobileCenter() {
+export function useMobileCenter({ loadCenters = true } = {}) {
   const context = useContext(MobileCenterContext);
   if (!context) {
     throw new Error('useMobileCenter must be used within a MobileCenterProvider');
   }
+
+  const { retainCenters, releaseCenters } = context;
+  useEffect(() => {
+    if (!loadCenters) return undefined;
+    retainCenters();
+    return releaseCenters;
+  }, [loadCenters, retainCenters, releaseCenters]);
+
   return context;
 }
