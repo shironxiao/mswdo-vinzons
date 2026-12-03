@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase, supabaseProjectStorageKey } from './supabase.js';
+import { isOnline } from './offlineDb.js';
 
 
 const STORAGE_KEY = supabaseProjectStorageKey('vinzons_cached_evac_centers');
@@ -117,6 +118,14 @@ export function normalizeCenters(rows = []) {
   );
 }
 
+function isNetworkFailure(error) {
+  const message = String(error?.message || '').toLowerCase();
+  return !isOnline() ||
+    error?.status === 0 ||
+    error?.name === 'TypeError' ||
+    /failed to fetch|network|timeout|connection lost/.test(message);
+}
+
 export function getCenterRoomName(centersList = [], centerId, roomId) {
   if (!roomId) return null;
 
@@ -129,25 +138,20 @@ export function getCenterRoomName(centersList = [], centerId, roomId) {
  * Fetch evacuation centers directly from Supabase with offline cache fallback
  */
 export async function fetchEvacuationCenters() {
+  const { data, error } = await supabase
+    .from('evacuation_centers')
+    .select('*, rooms(id, room_name, capacity_individuals)')
+    .order('name', { ascending: true });
+
+  if (error) throw error;
+
+  const normalized = normalizeCenters(data || []);
   try {
-    const { data, error } = await supabase
-      .from('evacuation_centers')
-      .select('*, rooms(id, room_name, capacity_individuals)')
-      .order('name', { ascending: true });
-
-    if (error) throw error;
-
-    const normalized = normalizeCenters(data || []);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
-    } catch {
-      // ignore localStorage quota errors
-    }
-    return normalized;
-  } catch (err) {
-    console.warn('Could not fetch evacuation centers from Supabase; using cached centers:', err?.message || err);
-    return getCachedCenters();
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+  } catch {
+    // ignore localStorage quota errors
   }
+  return normalized;
 }
 
 export async function createEvacuationCenter({ name, location, total_rooms, capacity, rooms }) {
@@ -423,18 +427,37 @@ export function isCenterMatch(recordCenter, filterCenter, centersList = []) {
  * React hook for dynamic evacuation centers
  */
 export function useEvacuationCenters({ pollingIntervalMs = 30000 } = {}) {
-  const [centers, setCenters] = useState(() => getCachedCenters());
+  const [centers, setCenters] = useState(() => (
+    isOnline() ? [] : getCachedCenters()
+  ));
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [isUsingCachedData, setIsUsingCachedData] = useState(false);
   const requestId = useRef(0);
 
   const loadData = useCallback(async () => {
     const currentRequest = ++requestId.current;
-    const data = await fetchEvacuationCenters();
-    if (currentRequest !== requestId.current) return;
-    setCenters((currentCenters) => (
-      JSON.stringify(currentCenters) === JSON.stringify(data) ? currentCenters : data
-    ));
-    setLoading(false);
+    setLoading(true);
+    try {
+      const data = await fetchEvacuationCenters();
+      if (currentRequest !== requestId.current) return;
+      setCenters((currentCenters) => (
+        JSON.stringify(currentCenters) === JSON.stringify(data) ? currentCenters : data
+      ));
+      setError(null);
+      setIsUsingCachedData(false);
+    } catch (fetchError) {
+      if (currentRequest !== requestId.current) return;
+
+      const networkFailure = isNetworkFailure(fetchError);
+      const cachedCenters = networkFailure ? getCachedCenters() : [];
+      setCenters(cachedCenters);
+      setIsUsingCachedData(networkFailure && cachedCenters.length > 0);
+      setError(fetchError);
+      console.error('Could not refresh evacuation centers from Supabase:', fetchError);
+    } finally {
+      if (currentRequest === requestId.current) setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -483,5 +506,11 @@ export function useEvacuationCenters({ pollingIntervalMs = 30000 } = {}) {
     };
   }, [loadData, pollingIntervalMs]);
 
-  return { centers, loading, refetch: loadData };
+  return {
+    centers,
+    loading,
+    error,
+    isUsingCachedData,
+    refetch: loadData,
+  };
 }

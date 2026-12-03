@@ -82,6 +82,7 @@ export default function ReliefGoodsStubs() {
   const [selectedHistoryHousehold, setSelectedHistoryHousehold] = useState(null);
   const [householdReliefHistory, setHouseholdReliefHistory] = useState([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
+  const [historyError, setHistoryError] = useState('');
   const [pageSize, setPageSize] = useState(10);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
 
@@ -322,6 +323,8 @@ export default function ReliefGoodsStubs() {
   const handleOpenHistory = async (household) => {
     setSelectedHistoryHousehold(household);
     setLoadingHistory(true);
+    setHouseholdReliefHistory([]);
+    setHistoryError('');
     try {
       const history = await getHouseholdReliefHistory(household.id);
       // If history is empty but current household is already marked as issued, synthesize current entry
@@ -340,6 +343,7 @@ export default function ReliefGoodsStubs() {
     } catch (err) {
       console.warn('Error loading history:', err);
       setHouseholdReliefHistory([]);
+      setHistoryError(err.message || 'Could not load relief assistance history.');
     } finally {
       setLoadingHistory(false);
     }
@@ -770,6 +774,10 @@ export default function ReliefGoodsStubs() {
               {loadingHistory ? (
                 <div style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
                   Loading relief distribution history…
+                </div>
+              ) : historyError ? (
+                <div role="alert" style={{ textAlign: 'center', padding: '24px', color: '#b91c1c' }}>
+                  {historyError}
                 </div>
               ) : householdReliefHistory.length === 0 ? (
                 <div className="vin-history-empty">

@@ -15,6 +15,7 @@ import {
 import { AdminFilterModal, AdminFilterBar } from '../../components/AdminFilterModal.jsx';
 import { ConfirmModal } from '../../components/ConfirmModal.jsx';
 import {
+  getEventRoomPlacementsWithHouseholdFallback,
   getHouseholdRoomOccupancy,
   useEventRoomPlacements,
   useHouseholds,
@@ -27,7 +28,13 @@ import { ADMIN_POLLING_INTERVAL_MS } from '../../lib/adminRefreshConfig.js';
 
 export default function EvacuationCenter() {
   const { selectedEvent } = useContext(EventContext);
-  const { centers: dbCenters, refetch } = useEvacuationCenters({
+  const {
+    centers: dbCenters,
+    loading: centersLoading,
+    error: centersError,
+    isUsingCachedData,
+    refetch,
+  } = useEvacuationCenters({
     pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
   });
   const { households, refresh: refreshHouseholds } = useHouseholds(dbCenters, {
@@ -91,9 +98,11 @@ export default function EvacuationCenter() {
   };
 
   const centers = useMemo(() => {
-    const activePlacements = placements.filter((placement) =>
-      placement.event_id === selectedEvent?.id && placement.status === 'Evacuated'
-    );
+    const activePlacements = getEventRoomPlacementsWithHouseholdFallback(
+      placements,
+      households,
+      selectedEvent
+    ).filter((placement) => placement.status === 'Evacuated');
 
     return dbCenters.map((center) => {
       const rooms = (center.rooms || []).map((room) => {
@@ -128,7 +137,7 @@ export default function EvacuationCenter() {
         rooms,
       };
     });
-  }, [dbCenters, databaseRooms, households, placements, selectedEvent?.id]);
+  }, [dbCenters, databaseRooms, households, placements, selectedEvent?.id, selectedEvent?.status]);
   const selectedCenterData = selectedCenter
     ? centers.find((center) => center.id === selectedCenter.id) || selectedCenter
     : null;
@@ -329,6 +338,48 @@ export default function EvacuationCenter() {
         />
       </div>
 
+      {centersError && (
+        <div
+          role="alert"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            marginBottom: 16,
+            padding: '12px 16px',
+            border: '1px solid #fecaca',
+            borderRadius: 10,
+            background: '#fef2f2',
+            color: '#7f1d1d',
+          }}
+        >
+          <span>
+            {isUsingCachedData
+              ? 'Could not reach Supabase. Showing saved center data, which may be outdated.'
+              : `Could not load current evacuation-center data: ${centersError.message || 'Unknown Supabase error.'}`}
+          </span>
+          <button
+            type="button"
+            onClick={() => { void refetch(); }}
+            disabled={centersLoading}
+            style={{
+              minHeight: 44,
+              padding: '8px 14px',
+              border: '1px solid #b91c1c',
+              borderRadius: 8,
+              background: '#fff',
+              color: '#7f1d1d',
+              fontWeight: 600,
+              cursor: centersLoading ? 'wait' : 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            {centersLoading ? 'Retrying…' : 'Retry'}
+          </button>
+        </div>
+      )}
+
       {/* Grid of Evacuation Center Cards */}
       <div className="vin-centers-grid">
         {paginatedCenters.map((center) => {
@@ -386,9 +437,27 @@ export default function EvacuationCenter() {
           );
         })}
 
-        {paginatedCenters.length === 0 && (
+        {paginatedCenters.length === 0 && !centersLoading && !centersError && (
           <div style={{ gridColumn: '1 / -1', padding: '48px 24px', textAlign: 'center', background: '#fff', borderRadius: '16px', border: '1px solid #e2e8f0', color: '#64748b' }}>
-            No evacuation centers match the current search or filters.
+            {centers.length === 0
+              ? 'No evacuation centers are currently saved in this Supabase project.'
+              : 'No evacuation centers match the current search or filters.'}
+          </div>
+        )}
+        {paginatedCenters.length === 0 && centersLoading && (
+          <div
+            role="status"
+            style={{
+              gridColumn: '1 / -1',
+              padding: '48px 24px',
+              textAlign: 'center',
+              background: '#fff',
+              borderRadius: 16,
+              border: '1px solid #e2e8f0',
+              color: '#64748b',
+            }}
+          >
+            Loading evacuation centers…
           </div>
         )}
       </div>

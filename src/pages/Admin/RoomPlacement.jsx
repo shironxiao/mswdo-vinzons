@@ -8,6 +8,7 @@ import {
 } from '../../lib/evacuationCenters.js';
 import {
   HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT,
+  getEventRoomPlacementsWithHouseholdFallback,
   getHouseholdRoomMembers,
   getHouseholdRoomOccupancy,
   useEventRoomPlacements,
@@ -100,39 +101,14 @@ export default function RoomPlacement() {
       .replace(/\s*-\s*Capacity\s*\d+/i, '')
       .trim();
 
-  const currentEventPlacements = useMemo(() => {
-    const eventPlacements = placements.filter(
-      (placement) => placement.event_id === selectedEvent?.id
-    );
-    if (selectedEvent?.status !== 'Active') return eventPlacements;
-
-    const placedHouseholdIds = new Set(
-      eventPlacements
-        .filter((placement) => placement.status === 'Evacuated')
-        .map((placement) => placement.household_id)
-    );
-    const directPlacements = households
-      .filter((household) => (
-        household.evacueeStatus === 'Active' &&
-        household.centerId &&
-        (
-          (household.roomId && household.room && household.room.trim().toLowerCase() !== 'unassigned') ||
-          household.members?.some((member) => member.roomId || member.room_id)
-        ) &&
-        !placedHouseholdIds.has(household.id)
-      ))
-      .map((household) => ({
-        household_id: household.id,
-        center_id: household.centerId,
-        room_id: household.roomId || null,
-        event_id: selectedEvent.id,
-        status: 'Evacuated',
-        check_in_at: household.createdAt,
-        check_out_at: null,
-      }));
-
-    return [...eventPlacements, ...directPlacements];
-  }, [placements, households, selectedEvent]);
+  const currentEventPlacements = useMemo(
+    () => getEventRoomPlacementsWithHouseholdFallback(
+      placements,
+      households,
+      selectedEvent
+    ),
+    [placements, households, selectedEvent]
+  );
 
   /* ── Calculations for Destination Center & Rooms in Transfer Modal ── */
   const targetCenterObj = useMemo(() => {

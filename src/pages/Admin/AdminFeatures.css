@@ -186,6 +186,19 @@
   border-bottom: none;
 }
 
+.vin-monitoring-clickable-row {
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.vin-monitoring-clickable-row:hover {
+  background-color: #faf5ff;
+}
+
+.vin-monitoring-clickable-row:focus-visible td {
+  box-shadow: inset 0 2px #c4b5fd, inset 0 -2px #c4b5fd;
+}
+
 .vin-monitoring-round-summary {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

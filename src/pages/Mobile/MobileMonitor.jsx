@@ -788,10 +788,7 @@ export default function MobileMonitor() {
         ? activeEvent.id
         : null;
 
-      await issueHouseholdStub(hhId, activeEventId, {
-        issuedBy: 'MSWDO Staff',
-        waveNumber,
-      });
+      const issueResult = await issueHouseholdStub(hhId, activeEventId);
 
       if (refreshHouseholds) refreshHouseholds();
 
@@ -802,16 +799,23 @@ export default function MobileMonitor() {
 
       // If view-log history is open for this family, refresh it as well
       if (historyFamily && (historyFamily.householdId === hhId || historyFamily.id === hhId)) {
-        getHouseholdReliefHistory(hhId).then((res) => setFamilyReliefHistory(res || []));
+        getHouseholdReliefHistory(hhId)
+          .then((res) => setFamilyReliefHistory(res || []))
+          .catch((error) => {
+            console.warn('Could not refresh relief history after issuing a stub:', error);
+          });
       }
 
       setReliefScanModal((prev) => prev ? {
         ...prev,
         status: 'issued-success',
         issuedWave: waveNumber,
+        isPendingSync: Boolean(issueResult.isOffline),
       } : null);
 
-      setToastMsg(`✓ Relief pack marked as ISSUED successfully! (Wave ${waveNumber})`);
+      setToastMsg(issueResult.isOffline
+        ? `Relief pack saved offline and queued to sync. (Wave ${waveNumber})`
+        : `✓ Relief pack marked as ISSUED successfully! (Wave ${waveNumber})`);
       setTimeout(() => setToastMsg(''), 4000);
     } catch (err) {
       console.warn('Error issuing relief stub:', err);
@@ -1601,10 +1605,10 @@ export default function MobileMonitor() {
                     }}>
                       <div>
                         <div style={{ fontSize: '0.72rem', color: '#6d28d9', fontWeight: 700, textTransform: 'uppercase' }}>
-                          TOTAL AID RECEIVED
+                          TOTAL AID RECORDS
                         </div>
                         <div style={{ fontWeight: 800, fontSize: '0.95rem', color: '#5b21b6' }}>
-                          {familyReliefHistory.length} Relief Pack{familyReliefHistory.length !== 1 ? 's' : ''} Claimed
+                          {familyReliefHistory.length} Relief Pack{familyReliefHistory.length !== 1 ? 's' : ''} Recorded
                         </div>
                       </div>
                       <div style={{ textAlign: 'right', fontSize: '0.75rem', color: '#6b21a8' }}>
@@ -1632,8 +1636,16 @@ export default function MobileMonitor() {
                               <PackageCheck size={15} color="#16a34a" />
                               {item.waveLabel || `Wave ${familyReliefHistory.length - idx}`}
                             </span>
-                            <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#16a34a', background: '#f0fdf4', padding: '2px 8px', borderRadius: 6, border: '1px solid #bbf7d0' }}>
-                              Claimed
+                            <span style={{
+                              fontSize: '0.72rem',
+                              fontWeight: 700,
+                              color: item.isPendingSync ? '#a16207' : '#16a34a',
+                              background: item.isPendingSync ? '#fefce8' : '#f0fdf4',
+                              padding: '2px 8px',
+                              borderRadius: 6,
+                              border: `1px solid ${item.isPendingSync ? '#fde68a' : '#bbf7d0'}`,
+                            }}>
+                              {item.isPendingSync ? 'Pending sync' : 'Claimed'}
                             </span>
                           </div>
                           <div style={{ fontSize: '0.78rem', color: '#475569', display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -1797,7 +1809,9 @@ export default function MobileMonitor() {
                   Relief Pack Issued!
                 </h3>
                 <p style={{ fontSize: '0.86rem', color: '#64748b', marginBottom: 16 }}>
-                  {reliefScanModal.issuedWave ? `Relief Pack Wave ${reliefScanModal.issuedWave}` : 'Relief pack'} for <strong>{reliefScanModal.household?.name || 'Household'}</strong> has been verified and permanently recorded in the disaster relief history log.
+                  {reliefScanModal.issuedWave ? `Relief Pack Wave ${reliefScanModal.issuedWave}` : 'Relief pack'} for <strong>{reliefScanModal.household?.name || 'Household'}</strong> {reliefScanModal.isPendingSync
+                    ? 'was saved on this device and will sync when a connection is available.'
+                    : 'has been verified and permanently recorded in the disaster relief history log.'}
                 </p>
                 <div style={{ display: 'flex', gap: 10 }}>
                   <button

@@ -17,6 +17,7 @@ import {
   VINZONS_BARANGAYS,
   syncHouseholdMemberRoomAssignments,
   setAllHouseholdMemberRoomAssignments,
+  persistReliefStubIssue,
 } from './householdService.js';
 import { fetchBarangayEvacuationAssignments } from './barangayEvacuationAssignments.js';
 
@@ -162,8 +163,8 @@ export async function flushPendingMutations() {
           updatedAt: new Date().toISOString(),
         });
       } else if (type === 'ISSUE_STUB') {
-        const { householdId, stubCode, issuedAt, issuedBy, eventId } = payload;
-        await supabase
+        const { householdId, stubCode, issuedAt, eventId } = payload;
+        const { error: householdUpdateError } = await supabase
           .from('households')
           .update({
             stub_code: stubCode,
@@ -171,16 +172,12 @@ export async function flushPendingMutations() {
             stub_issued_at: issuedAt,
             updated_at: issuedAt,
           })
-          .eq('id', householdId);
+          .eq('id', householdId)
+          .select('id')
+          .single();
+        if (householdUpdateError) throw householdUpdateError;
 
-        await supabase.from('relief_goods_stubs').insert({
-          household_id: householdId,
-          event_id: eventId || null,
-          stub_code: stubCode,
-          stub_issued: true,
-          stub_issued_at: issuedAt,
-          stub_issued_by: issuedBy || 'MSWDO Staff',
-        });
+        await persistReliefStubIssue({ householdId, eventId, stubCode, issuedAt });
 
         // Update local Dexie
         const localHH = await db.households.get(householdId);
@@ -188,6 +185,7 @@ export async function flushPendingMutations() {
           await db.households.update(householdId, {
             stubIssued: true,
             stubCode,
+            stubIssuedAt: issuedAt,
             updatedAt: issuedAt,
           });
         }
