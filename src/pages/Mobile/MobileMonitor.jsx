@@ -152,6 +152,8 @@ export default function MobileMonitor() {
   const [memberRoomSelections, setMemberRoomSelections] = useState({});
   const [showScanner, setShowScanner] = useState(false);
   const [reliefScanModal, setReliefScanModal] = useState(null);
+  const [pendingReliefIssue, setPendingReliefIssue] = useState(null);
+  const [isIssuingRelief, setIsIssuingRelief] = useState(false);
   const [selectedLogDetails, setSelectedLogDetails] = useState(null);
   const [toastMsg, setToastMsg] = useState('');
   const [monitorFeedback, setMonitorFeedback] = useState(null);
@@ -781,6 +783,38 @@ export default function MobileMonitor() {
     setMonitorForm((prev) => ({ ...prev, householdStatus: 'Present' }));
   };
 
+  const requestReliefIssueConfirmation = async (hhId, waveNumber = null, householdName = '') => {
+    let nextWave = waveNumber;
+    if (!nextWave) {
+      try {
+        const history = await getHouseholdReliefHistory(hhId);
+        nextWave = history.length + 1;
+      } catch (error) {
+        console.warn('Could not load relief history before issuance:', error);
+        nextWave = 1;
+      }
+    }
+    const household = centerHouseholds.find((item) => item.id === hhId) ||
+      reliefScanModal?.household ||
+      historyFamily;
+    setPendingReliefIssue({
+      householdId: hhId,
+      waveNumber: nextWave,
+      householdName: householdName || household?.name || 'this household',
+    });
+  };
+
+  const confirmReliefIssue = async () => {
+    if (!pendingReliefIssue || isIssuingRelief) return;
+    setIsIssuingRelief(true);
+    const succeeded = await handleConfirmIssueRelief(
+      pendingReliefIssue.householdId,
+      pendingReliefIssue.waveNumber
+    );
+    setIsIssuingRelief(false);
+    if (succeeded) setPendingReliefIssue(null);
+  };
+
   /* ── Confirm Relief Pack Distribution (Supports Multi-Wave Rounds) ── */
   const handleConfirmIssueRelief = async (hhId, waveNumber = 1) => {
     try {
@@ -817,10 +851,12 @@ export default function MobileMonitor() {
         ? `Relief pack saved offline and queued to sync. (Wave ${waveNumber})`
         : `✓ Relief pack marked as ISSUED successfully! (Wave ${waveNumber})`);
       setTimeout(() => setToastMsg(''), 4000);
+      return true;
     } catch (err) {
       console.warn('Error issuing relief stub:', err);
       setToastMsg(`Failed to mark stub: ${err.message || 'Error updating status'}`);
       setTimeout(() => setToastMsg(''), 4000);
+      return false;
     }
   };
 
@@ -1235,10 +1271,13 @@ export default function MobileMonitor() {
                   Stub: <strong>{activeFamily.stubCode || 'N/A'}</strong>
                 </div>
               </div>
-              {!activeFamily.stubIssued && (
-                <button
+              <button
                   type="button"
-                  onClick={() => handleConfirmIssueRelief(activeFamily.householdId || activeFamily.id)}
+                  onClick={() => requestReliefIssueConfirmation(
+                    activeFamily.householdId || activeFamily.id,
+                    null,
+                    activeFamily.name
+                  )}
                   style={{
                     background: '#7c3aed',
                     color: '#ffffff',
@@ -1251,9 +1290,8 @@ export default function MobileMonitor() {
                     whiteSpace: 'nowrap'
                   }}
                 >
-                  Mark Issued
-                </button>
-              )}
+                  {activeFamily.stubIssued ? 'Mark Another Pack Issued' : 'Mark Issued'}
+              </button>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', margin: '14px 0 8px' }}>
@@ -1584,7 +1622,11 @@ export default function MobileMonitor() {
                     <button
                       type="button"
                       className="vin-mob-sheet-submit-btn"
-                      onClick={() => handleConfirmIssueRelief(historyFamily.householdId || historyFamily.id, 1)}
+                      onClick={() => requestReliefIssueConfirmation(
+                        historyFamily.householdId || historyFamily.id,
+                        familyReliefHistory.length + 1,
+                        historyFamily.name
+                      )}
                       style={{ padding: '10px 14px', fontSize: '0.84rem' }}
                     >
                       <PackageCheck size={16} /> Issue Wave 1 Relief Pack
@@ -1664,7 +1706,11 @@ export default function MobileMonitor() {
                     <button
                       type="button"
                       className="vin-mob-sheet-submit-btn"
-                      onClick={() => handleConfirmIssueRelief(historyFamily.householdId || historyFamily.id, familyReliefHistory.length + 1)}
+                      onClick={() => requestReliefIssueConfirmation(
+                        historyFamily.householdId || historyFamily.id,
+                        familyReliefHistory.length + 1,
+                        historyFamily.name
+                      )}
                       style={{ marginTop: 12, padding: '11px 14px', fontSize: '0.86rem' }}
                     >
                       <PackageCheck size={16} /> Issue Wave {familyReliefHistory.length + 1} Relief Pack
@@ -1771,7 +1817,11 @@ export default function MobileMonitor() {
                 <button
                   type="button"
                   className="vin-mob-sheet-submit-btn"
-                  onClick={() => handleConfirmIssueRelief(reliefScanModal.household.id)}
+                  onClick={() => requestReliefIssueConfirmation(
+                    reliefScanModal.household.id,
+                    1,
+                    reliefScanModal.household.name
+                  )}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -1971,7 +2021,11 @@ export default function MobileMonitor() {
                   <button
                     type="button"
                     className="vin-mob-sheet-submit-btn"
-                    onClick={() => handleConfirmIssueRelief(reliefScanModal.household.id, reliefScanModal.totalPacks + 1)}
+                    onClick={() => requestReliefIssueConfirmation(
+                      reliefScanModal.household.id,
+                      reliefScanModal.totalPacks + 1,
+                      reliefScanModal.household.name
+                    )}
                     style={{
                       display: 'flex',
                       alignItems: 'center',
@@ -1995,7 +2049,7 @@ export default function MobileMonitor() {
                     style={{ width: '100%', padding: '12px', borderRadius: 12, fontWeight: 700 }}
                     onClick={() => setReliefScanModal(null)}
                   >
-                    Close {reliefScanModal.claimedToday ? '(Prevent Duplicate)' : ''}
+                    Not now
                   </button>
                 </div>
               </div>
@@ -2214,6 +2268,58 @@ export default function MobileMonitor() {
           </div>
         </div>
       )}
+      {pendingReliefIssue && (
+        <div
+          className="vin-mob-sheet-overlay"
+          style={{ zIndex: 1300, alignItems: 'center', padding: 16 }}
+          onClick={() => !isIssuingRelief && setPendingReliefIssue(null)}
+        >
+          <div
+            className="vin-mob-sheet-content"
+            role="alertdialog"
+            aria-modal="true"
+            style={{ maxWidth: 400, borderRadius: 20 }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="vin-mob-sheet-header">
+              <h2 className="vin-mob-sheet-title">Confirm Relief Pack</h2>
+              <button
+                type="button"
+                className="vin-mob-sheet-close"
+                disabled={isIssuingRelief}
+                onClick={() => setPendingReliefIssue(null)}
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <p style={{ margin: '0 0 16px', fontSize: '.9rem', color: '#334155', lineHeight: 1.5 }}>
+              Mark a relief pack as issued to <strong>{pendingReliefIssue.householdName}</strong>?
+              {' '}This will record Relief Pack Wave {pendingReliefIssue.waveNumber}. Households may receive more than one pack.
+            </p>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button
+                type="button"
+                className="vin-btn-cancel"
+                style={{ flex: 1, padding: '11px 14px', borderRadius: 12, fontWeight: 700 }}
+                disabled={isIssuingRelief}
+                onClick={() => setPendingReliefIssue(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="vin-mob-sheet-submit-btn"
+                style={{ flex: 1 }}
+                disabled={isIssuingRelief}
+                onClick={confirmReliefIssue}
+              >
+                {isIssuingRelief ? 'Issuing…' : 'Confirm & Issue'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {returnedHomeDoneMsg && (
         <div
           className="vin-mob-sheet-overlay"
@@ -2419,7 +2525,7 @@ export default function MobileMonitor() {
                       if (key) decampedMap[key] = 'Returned Home';
                     });
                     setAttendance((prev) => ({ ...prev, ...decampedMap }));
-                    setActiveFamily((prev) => (prev ? { ...prev, evacueeStatus: 'Decamped' } : prev));
+                    setActiveFamily(null);
                     setConfirmDecampOpen(false);
                     setReturnedHomeDoneMsg({
                       type: 'success',
