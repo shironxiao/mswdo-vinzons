@@ -25,6 +25,7 @@ import {
   updateHouseholdMemberRoomAssignments,
   getHouseholdRoomSummary,
   HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT,
+  RELIEF_HISTORY_CHANGED_EVENT,
 } from '../../lib/householdService.js';
 import { useActiveEvent } from '../../lib/evacuationEventService.js';
 import { useMobileCenter } from '../../context/MobileCenterContext.jsx';
@@ -32,6 +33,7 @@ import { getMobileUser } from '../../auth/userAuth.jsx';
 import { normalizeMonitoringLog, useMonitoringLogs, recordMonitoringLog } from '../../lib/monitoringService.js';
 import { CenterSelectSheet, RoomSelectSheet } from '../../components/CenterSelectSheet';
 import { ConfirmModal } from '../../components/ConfirmModal.jsx';
+import { isOnline } from '../../lib/offlineDb.js';
 
 const QrScannerModal = lazy(() => import('../../components/QrScannerModal'));
 
@@ -192,20 +194,34 @@ export default function MobileMonitor() {
 
   // Load relief assistance history whenever the family log modal is opened
   useEffect(() => {
-    if (historyFamily) {
-      const famId = historyFamily.householdId || historyFamily.id;
-      setLoadingReliefHistory(true);
-      getHouseholdReliefHistory(famId)
-        .then((res) => setFamilyReliefHistory(res || []))
-        .catch((err) => {
-          console.warn('Error loading relief history for family:', err);
-          setFamilyReliefHistory([]);
-        })
-        .finally(() => setLoadingReliefHistory(false));
-    } else {
+    if (!historyFamily) {
       setFamilyReliefHistory([]);
       setHistoryTab('attendance');
+      return undefined;
     }
+
+    let active = true;
+    const famId = historyFamily.householdId || historyFamily.id;
+    const loadHistory = () => {
+      setLoadingReliefHistory(true);
+      getHouseholdReliefHistory(famId)
+        .then((res) => {
+          if (active) setFamilyReliefHistory(res || []);
+        })
+        .catch((err) => {
+          console.warn('Error loading relief history for family:', err);
+          if (active) setFamilyReliefHistory([]);
+        })
+        .finally(() => {
+          if (active) setLoadingReliefHistory(false);
+        });
+    };
+    loadHistory();
+    window.addEventListener(RELIEF_HISTORY_CHANGED_EVENT, loadHistory);
+    return () => {
+      active = false;
+      window.removeEventListener(RELIEF_HISTORY_CHANGED_EVENT, loadHistory);
+    };
   }, [historyFamily]);
 
   const formatDateTime = (dateStr) => {
@@ -858,7 +874,19 @@ export default function MobileMonitor() {
     if (refreshMonitorInProgressRef.current) return;
     refreshMonitorInProgressRef.current = true;
     setIsRefreshingMonitor(true);
+    const timeoutId = window.setTimeout(() => {
+      refreshMonitorInProgressRef.current = false;
+      setIsRefreshingMonitor(false);
+      setToastMsg('Refresh is taking too long. Showing the latest available data.');
+      window.setTimeout(() => setToastMsg(''), 4000);
+    }, 15000);
     try {
+      if (!isOnline()) {
+        await refreshHouseholds();
+        setToastMsg('Offline mode: showing data saved on this device.');
+        window.setTimeout(() => setToastMsg(''), 4000);
+        return;
+      }
       const results = await Promise.allSettled([
         refreshHouseholds(),
         refreshPlacements(),
@@ -875,6 +903,7 @@ export default function MobileMonitor() {
       setToastMsg('Could not refresh monitoring data. Please try again.');
       setTimeout(() => setToastMsg(''), 4000);
     } finally {
+      window.clearTimeout(timeoutId);
       refreshMonitorInProgressRef.current = false;
       setIsRefreshingMonitor(false);
     }
@@ -1763,9 +1792,6 @@ export default function MobileMonitor() {
               <h2 className="vin-mob-sheet-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <PackageCheck size={20} color="#7c3aed" /> Relief Goods Distribution
               </h2>
-              <button type="button" className="vin-mob-sheet-close" onClick={() => setReliefScanModal(null)}>
-                <X size={18} />
-              </button>
             </div>
 
             {reliefScanModal.status === 'eligible' && (
@@ -2277,25 +2303,36 @@ export default function MobileMonitor() {
           >
             <div className="vin-mob-sheet-header">
               <h2 className="vin-mob-sheet-title">Confirm Relief Pack</h2>
-              <button
-                type="button"
-                className="vin-mob-sheet-close"
-                disabled={isIssuingRelief}
-                onClick={() => setPendingReliefIssue(null)}
-                aria-label="Close"
-              >
-                <X size={18} />
-              </button>
             </div>
             <p style={{ margin: '0 0 16px', fontSize: '.9rem', color: '#334155', lineHeight: 1.5 }}>
               Mark a relief pack as issued to <strong>{pendingReliefIssue.householdName}</strong>?
               {' '}This will record Relief Pack Wave {pendingReliefIssue.waveNumber}. Households may receive more than one pack.
             </p>
-            <div style={{ display: 'flex', gap: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
               <button
                 type="button"
-                className="vin-btn-cancel"
-                style={{ flex: 1, padding: '11px 14px', borderRadius: 12, fontWeight: 700 }}
+                className="vin-relief-issue-cancel"
+                style={{
+                  width: 'auto',
+                  minHeight: 52,
+                  maxHeight: 52,
+                  height: 52,
+                  margin: 0,
+                  padding: '12px 14px',
+                  borderRadius: 12,
+                  border: '1px solid #cbd5e1',
+                  background: '#f1f5f9',
+                  color: '#0f172a',
+                  boxSizing: 'border-box',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  appearance: 'none',
+                  fontFamily: 'inherit',
+                  fontSize: '.9rem',
+                  lineHeight: 1.2,
+                  fontWeight: 700,
+                }}
                 disabled={isIssuingRelief}
                 onClick={() => setPendingReliefIssue(null)}
               >
@@ -2304,7 +2341,22 @@ export default function MobileMonitor() {
               <button
                 type="button"
                 className="vin-mob-sheet-submit-btn"
-                style={{ flex: 1 }}
+                style={{
+                  width: 'auto',
+                  minHeight: 52,
+                  maxHeight: 52,
+                  height: 52,
+                  margin: 0,
+                  padding: '12px 14px',
+                  boxSizing: 'border-box',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  appearance: 'none',
+                  fontFamily: 'inherit',
+                  fontSize: '.9rem',
+                  lineHeight: 1.2,
+                }}
                 disabled={isIssuingRelief}
                 onClick={confirmReliefIssue}
               >

@@ -18,8 +18,10 @@ import {
   syncHouseholdMemberRoomAssignments,
   setAllHouseholdMemberRoomAssignments,
   persistReliefStubIssue,
+  RELIEF_HISTORY_CHANGED_EVENT,
 } from './householdService.js';
 import { fetchBarangayEvacuationAssignments } from './barangayEvacuationAssignments.js';
+import { normalizeMonitoringLog, notifyMonitoringLogsChanged } from './monitoringService.js';
 
 let isSyncing = false;
 let lastSyncError = null;
@@ -176,7 +178,17 @@ export async function flushPendingMutations() {
           .single();
         if (householdUpdateError) throw householdUpdateError;
 
-        await persistReliefStubIssue({ householdId, eventId, stubCode, issuedAt });
+        const issueRecord = await persistReliefStubIssue({ householdId, eventId, stubCode, issuedAt });
+        await db.relief_goods_stubs.delete(`offline-${stubCode}`);
+        await db.relief_goods_stubs.put({
+          id: issueRecord.id,
+          household_id: householdId,
+          event_id: eventId || null,
+          stub_code: issueRecord.stub_code || stubCode,
+          stub_issued: true,
+          stub_issued_at: issuedAt,
+          created_at: issuedAt,
+        });
 
         // Update local Dexie
         const localHH = await db.households.get(householdId);
@@ -186,6 +198,9 @@ export async function flushPendingMutations() {
             stubIssuedAt: issuedAt,
             updatedAt: issuedAt,
           });
+        }
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent(RELIEF_HISTORY_CHANGED_EVENT));
         }
       } else if (type === 'TRANSFER_ROOM') {
         const { householdId, centerId, centerName, roomId, roomName, eventId, assignRoomLater } = payload;
@@ -415,18 +430,27 @@ export async function flushPendingMutations() {
 
         if (logErr) throw logErr;
 
+        const localHousehold = await db.households.get(logData.householdId).catch(() => null);
         if (payload.tempId) {
           await db.monitoring_logs.delete(payload.tempId);
         }
         if (insertedLog) {
+          const normalizedLog = {
+            ...normalizeMonitoringLog(insertedLog),
+            headName: localHousehold?.headName || 'Household',
+            householdCode: localHousehold?.householdCode || 'HH',
+            center: localHousehold?.center || 'Unassigned Center',
+            room: localHousehold?.room || 'Unassigned',
+          };
           await db.monitoring_logs.put({
-            id: insertedLog.id,
-            householdId: insertedLog.household_id,
-            centerId: insertedLog.center_id,
-            roomId: insertedLog.room_id,
-            createdAt: insertedLog.created_at,
-            raw: insertedLog,
+            id: normalizedLog.id,
+            householdId: normalizedLog.householdId,
+            centerId: normalizedLog.centerId,
+            roomId: normalizedLog.roomId,
+            createdAt: normalizedLog.createdAt,
+            raw: normalizedLog,
           });
+          notifyMonitoringLogsChanged();
         }
       }
 
@@ -842,6 +866,19 @@ export async function downloadCenterOfflinePack(centerId, centersList = [], onPr
       await yieldToUi();
       if (rows.length < BATCH_SIZE) break;
     }
+  }
+
+  const allHouseholdIds = [...downloadedHouseholdIds];
+  for (let offset = 0; offset < allHouseholdIds.length; offset += 100) {
+    const householdIdBatch = allHouseholdIds.slice(offset, offset + 100);
+    const { data: reliefRecords, error: reliefError } = await supabase
+      .from('relief_goods_stubs')
+      .select('id, household_id, event_id, stub_code, stub_issued, stub_issued_at, created_at')
+      .in('household_id', householdIdBatch)
+      .eq('stub_issued', true);
+    if (reliefError) throw reliefError;
+    if (reliefRecords?.length) await db.relief_goods_stubs.bulkPut(reliefRecords);
+    await yieldToUi();
   }
 
   const nowIso = new Date().toISOString();

@@ -5,6 +5,7 @@ import { db, getPendingMutations, isOnline, queuePendingMutation } from './offli
 
 const HOUSEHOLDS_CHANGED_EVENT = 'vinzons-households-changed';
 export const HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT = 'vinzons-household-member-rooms-changed';
+export const RELIEF_HISTORY_CHANGED_EVENT = 'vinzons-relief-history-updated';
 const ADMIN_DATA_CACHE_TTL_MS = 30_000;
 const householdRowsCache = new Map();
 const roomPlacementsCache = new Map();
@@ -43,6 +44,12 @@ function notifyHouseholdMemberRoomsChanged(householdId, assignments) {
     window.dispatchEvent(new CustomEvent(HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT, {
       detail: { householdId, assignments },
     }));
+  }
+}
+
+function notifyReliefHistoryChanged() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(RELIEF_HISTORY_CHANGED_EVENT));
   }
 }
 
@@ -2515,6 +2522,65 @@ export async function getHouseholdReliefHistory(householdId) {
     (mutation) => mutation.type === 'ISSUE_STUB' &&
       String(mutation.payload?.householdId) === String(householdId)
   );
+  const cachedStubs = await db.relief_goods_stubs
+    .where('household_id')
+    .equals(householdId)
+    .toArray()
+    .catch(() => []);
+  if (!isOnline()) {
+    const household = await db.households.get(householdId).catch(() => null);
+    const cachedItems = cachedStubs.map((stub) => ({
+      id: stub.id,
+      stubCode: stub.stub_code || '—',
+      stubIssued: Boolean(stub.stub_issued),
+      stubIssuedAt: stub.stub_issued_at || stub.created_at,
+      stubIssuedBy: 'MSWDO Staff',
+      eventId: stub.event_id || null,
+      eventName: 'Offline Relief Operation',
+      eventType: 'Relief Operation',
+      centerName: household?.center || 'Assigned Center',
+      roomName: household?.room || 'Assigned Room',
+    }));
+    pendingIssues.forEach((mutation) => {
+      const eventId = mutation.payload.eventId || null;
+      const issuedAt = mutation.payload.issuedAt || mutation.clientTimestamp;
+      if (cachedItems.some((item) => item.eventId === eventId && item.stubIssuedAt === issuedAt)) return;
+      cachedItems.push({
+        id: `pending-${mutation.id}`,
+        stubCode: mutation.payload.stubCode || '—',
+        stubIssued: true,
+        stubIssuedAt: issuedAt,
+        stubIssuedBy: 'MSWDO Staff',
+        eventId,
+        eventName: 'Offline Relief Operation',
+        eventType: 'Relief Operation',
+        centerName: household?.center || 'Assigned Center',
+        roomName: household?.room || 'Assigned Room',
+        isPendingSync: true,
+      });
+    });
+    if (!cachedItems.length && household?.stubIssued && household.stubIssuedAt) {
+      cachedItems.push({
+        id: `hh-legacy-${householdId}`,
+        stubCode: household.stubCode || '—',
+        stubIssued: true,
+        stubIssuedAt: household.stubIssuedAt,
+        stubIssuedBy: 'MSWDO Staff',
+        eventId: null,
+        eventName: 'Offline Relief Operation',
+        eventType: 'Relief Operation',
+        centerName: household.center || 'Assigned Center',
+        roomName: household.room || 'Assigned Room',
+      });
+    }
+    cachedItems.sort((a, b) => Date.parse(a.stubIssuedAt || 0) - Date.parse(b.stubIssuedAt || 0));
+    return cachedItems.map((item, idx) => ({
+      ...item,
+      wave: idx + 1,
+      waveLabel: `Relief Pack Wave ${idx + 1}`,
+    })).reverse();
+  }
+
   const [stubsRes, eventsRes, placementsRes, hhRes] = await Promise.allSettled([
     supabase
       .from('relief_goods_stubs')
@@ -2538,28 +2604,48 @@ export async function getHouseholdReliefHistory(householdId) {
 
   const historyQueryError = stubsRes.status === 'rejected' ? stubsRes.reason : stubsRes.value.error;
   if (historyQueryError) {
-    if (pendingIssues.length > 0 && isNetworkFailure(historyQueryError)) {
-      const queuedItems = pendingIssues.map((mutation) => ({
-        id: `pending-${mutation.id}`,
-        stubCode: mutation.payload.stubCode || '—',
-        stubIssued: true,
-        stubIssuedAt: mutation.payload.issuedAt || mutation.clientTimestamp,
+    if (!isNetworkFailure(historyQueryError)) throw historyQueryError;
+    const pendingByIssueTime = new Map(pendingIssues.map((item) => [
+      `${item.payload?.eventId || ''}:${item.payload?.issuedAt || item.clientTimestamp}`,
+      item,
+    ]));
+    const fallbackItems = cachedStubs.map((stub) => {
+      const key = `${stub.event_id || ''}:${stub.stub_issued_at || stub.created_at}`;
+      const pending = pendingByIssueTime.get(key);
+      if (pending) pendingByIssueTime.delete(key);
+      return {
+        id: stub.id,
+        stubCode: stub.stub_code || '—',
+        stubIssued: Boolean(stub.stub_issued),
+        stubIssuedAt: stub.stub_issued_at || stub.created_at,
         stubIssuedBy: 'MSWDO Staff',
-        eventId: mutation.payload.eventId || null,
-        eventName: 'Pending Sync',
+        eventId: stub.event_id || null,
+        eventName: 'Relief Operation',
         eventType: 'Relief Operation',
         centerName: 'Assigned Center',
         roomName: 'Assigned Room',
-        isPendingSync: true,
-      }));
-      queuedItems.sort((a, b) => new Date(a.stubIssuedAt || 0) - new Date(b.stubIssuedAt || 0));
-      return queuedItems.map((item, idx) => ({
-        ...item,
-        wave: idx + 1,
-        waveLabel: `Relief Pack Wave ${idx + 1}`,
-      })).reverse();
-    }
-    throw historyQueryError;
+        isPendingSync: Boolean(pending),
+      };
+    });
+    pendingByIssueTime.forEach((mutation) => fallbackItems.push({
+      id: `pending-${mutation.id}`,
+      stubCode: mutation.payload.stubCode || '—',
+      stubIssued: true,
+      stubIssuedAt: mutation.payload.issuedAt || mutation.clientTimestamp,
+      stubIssuedBy: 'MSWDO Staff',
+      eventId: mutation.payload.eventId || null,
+      eventName: 'Pending Sync',
+      eventType: 'Relief Operation',
+      centerName: 'Assigned Center',
+      roomName: 'Assigned Room',
+      isPendingSync: true,
+    }));
+    fallbackItems.sort((a, b) => Date.parse(a.stubIssuedAt || 0) - Date.parse(b.stubIssuedAt || 0));
+    return fallbackItems.map((item, idx) => ({
+      ...item,
+      wave: idx + 1,
+      waveLabel: `Relief Pack Wave ${idx + 1}`,
+    })).reverse();
   }
 
   const getOptionalData = (result, label) => {
@@ -2575,6 +2661,11 @@ export async function getHouseholdReliefHistory(householdId) {
   };
 
   const stubs = stubsRes.value.data || [];
+  try {
+    await db.relief_goods_stubs.bulkPut(stubs);
+  } catch (cacheError) {
+    console.warn('Could not cache relief distribution history:', cacheError);
+  }
   const events = getOptionalData(eventsRes, 'events') || [];
   const placements = getOptionalData(placementsRes, 'room placements') || [];
   const hh = getOptionalData(hhRes, 'household details');
@@ -2720,7 +2811,19 @@ export async function issueHouseholdStub(id, eventId = null) {
       issuedAt,
       eventId,
     });
+    await db.relief_goods_stubs.put({
+      id: `offline-${issueCode}`,
+      household_id: id,
+      event_id: eventId || null,
+      stub_code: issueCode,
+      stub_issued: true,
+      stub_issued_at: issuedAt,
+      created_at: issuedAt,
+    }).catch((cacheError) => {
+      console.warn('Could not cache offline relief pack issuance:', cacheError);
+    });
     notifyHouseholdChanges();
+    notifyReliefHistoryChanged();
     return { id, stub_code: issueCode, stub_issued: true, issuedAt, isOffline: true };
   }
 
@@ -2756,6 +2859,17 @@ export async function issueHouseholdStub(id, eventId = null) {
       stubCode: issueCode,
       issuedAt,
     });
+    await db.relief_goods_stubs.put({
+      id: issueRecord.id,
+      household_id: id,
+      event_id: eventId || null,
+      stub_code: issueRecord.stub_code || issueCode,
+      stub_issued: true,
+      stub_issued_at: issuedAt,
+      created_at: issuedAt,
+    }).catch((cacheError) => {
+      console.warn('Could not cache relief pack issuance:', cacheError);
+    });
 
     try {
       await db.households.update(id, {
@@ -2768,6 +2882,7 @@ export async function issueHouseholdStub(id, eventId = null) {
     }
 
     notifyHouseholdChanges();
+    notifyReliefHistoryChanged();
     return { ...data, stub_code: issueRecord.stub_code || issueCode, issuedAt };
   } catch (err) {
     if (isNetworkFailure(err)) {
@@ -2777,7 +2892,19 @@ export async function issueHouseholdStub(id, eventId = null) {
         issuedAt,
         eventId,
       });
+      await db.relief_goods_stubs.put({
+        id: `offline-${issueCode}`,
+        household_id: id,
+        event_id: eventId || null,
+        stub_code: issueCode,
+        stub_issued: true,
+        stub_issued_at: issuedAt,
+        created_at: issuedAt,
+      }).catch((cacheError) => {
+        console.warn('Could not cache offline relief pack issuance:', cacheError);
+      });
       notifyHouseholdChanges();
+      notifyReliefHistoryChanged();
       return { id, stub_code: issueCode, stub_issued: true, issuedAt, isOffline: true };
     }
 

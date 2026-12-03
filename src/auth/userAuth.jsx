@@ -2,6 +2,7 @@ import { supabase } from '../lib/supabase.js';
 import { getCurrentMobileAccount } from '../lib/userAccountService.js';
 
 const LEGACY_MOBILE_AUTH_KEY = 'vinzons_mobile_logged_in';
+const MOBILE_ACCOUNT_VERIFY_TIMEOUT_MS = 5000;
 export const MOBILE_USER_KEY = 'vinzons_mobile_user';
 export const MOBILE_ASSIGNED_CENTER_KEY = 'vinzons_mobile_assigned_center';
 export const MOBILE_ASSIGNED_CENTER_ID_KEY = 'vinzons_mobile_assigned_center_id';
@@ -56,16 +57,57 @@ export function clearMobileSession() {
 }
 
 export async function verifyMobileSession() {
-  const { data, error } = await supabase.auth.getSession();
-  if (error) throw error;
+  const cachedAccount = getMobileUser();
+  const hasVerifiedCachedAccount = Boolean(cachedAccount?.verified && cachedAccount.id);
+  if (typeof navigator !== 'undefined' && !navigator.onLine && hasVerifiedCachedAccount) {
+    return cachedAccount;
+  }
+
+  let data;
+  try {
+    const result = await supabase.auth.getSession();
+    if (result.error) throw result.error;
+    data = result.data;
+  } catch (error) {
+    if (hasVerifiedCachedAccount && (
+      (typeof navigator !== 'undefined' && !navigator.onLine) ||
+      error?.status === 0 ||
+      error instanceof TypeError ||
+      /failed to fetch|network|timeout|load failed/i.test(error?.message || '')
+    )) return cachedAccount;
+    throw error;
+  }
   if (!data.session) return null;
 
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    const cachedAccount = getMobileUser();
-    if (cachedAccount?.verified && cachedAccount.id === data.session.user.id) {
-      return cachedAccount;
+  if (hasVerifiedCachedAccount && cachedAccount.id === data.session.user.id) {
+    let timeoutId;
+    try {
+      const account = await Promise.race([
+        getCurrentMobileAccount(),
+        new Promise((_, reject) => {
+          timeoutId = globalThis.setTimeout(() => {
+            const timeoutError = new Error('Account verification timed out.');
+            timeoutError.code = 'MOBILE_VERIFY_TIMEOUT';
+            reject(timeoutError);
+          }, MOBILE_ACCOUNT_VERIFY_TIMEOUT_MS);
+        }),
+      ]);
+      if (account.id !== data.session.user.id) {
+        throw new Error('The signed-in user does not match the mobile account profile.');
+      }
+      loginMobileSession(account);
+      return account;
+    } catch (verificationError) {
+      const networkFailure = (typeof navigator !== 'undefined' && !navigator.onLine) ||
+        verificationError?.code === 'MOBILE_VERIFY_TIMEOUT' ||
+        verificationError?.status === 0 ||
+        verificationError instanceof TypeError ||
+        /failed to fetch|network|timeout|load failed/i.test(verificationError?.message || '');
+      if (networkFailure) return cachedAccount;
+      throw verificationError;
+    } finally {
+      globalThis.clearTimeout(timeoutId);
     }
-    throw new Error('Connect to the internet and sign in to verify this mobile account.');
   }
 
   const account = await getCurrentMobileAccount();
