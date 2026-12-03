@@ -29,7 +29,7 @@ import { useAdminCenterFilter } from '../../hooks/useAdminCenterFilter.js';
 import { useRegisterAdminRefresh } from '../../hooks/useRegisterAdminRefresh.js';
 import { ADMIN_POLLING_INTERVAL_MS } from '../../lib/adminRefreshConfig.js';
 
-const STATUSES = ['All Status', 'Present', 'For Follow-up', 'Transferred', 'Returned Home', 'Absent', 'Not Monitored'];
+const STATUSES = ['All Status', 'Present', 'For Follow-up', 'Transferred', 'Decamped', 'Returned Home', 'Absent', 'Not Monitored'];
 const MONITORING_FILTER_STORAGE_KEY = 'vinzons-admin-evacuee-monitoring-filters';
 const DEFAULT_MONITORING_FILTERS = {
   center: 'All Centers',
@@ -101,6 +101,28 @@ function getLegacyActiveOperationHouseholds(households, event) {
 
 function isTerminalHouseholdStatus(status) {
   return ['decamped', 'returned home'].includes(String(status || '').trim().toLowerCase());
+}
+
+function getTerminalDisplayStatus(household, latestLog) {
+  const storedStatus = String(household?.evacueeStatusRaw || '').trim().toLowerCase();
+  const logStatus = String(latestLog?.householdStatus || '').trim().toLowerCase();
+  const householdStatus = String(household?.evacueeStatus || '').trim().toLowerCase();
+  const householdUpdatedAt = Date.parse(household?.updatedAt || '');
+  const logCreatedAt = Date.parse(latestLog?.createdAt || '');
+
+  if (
+    isTerminalHouseholdStatus(logStatus) &&
+    Number.isFinite(logCreatedAt) &&
+    (!Number.isFinite(householdUpdatedAt) || logCreatedAt >= householdUpdatedAt)
+  ) {
+    return logStatus === 'returned home' ? 'Returned Home' : 'Decamped';
+  }
+  if (storedStatus === 'returned home' || householdStatus === 'returned home') return 'Returned Home';
+  if (storedStatus === 'decamped' || householdStatus === 'decamped') return 'Decamped';
+  if (isTerminalHouseholdStatus(logStatus)) {
+    return logStatus === 'returned home' ? 'Returned Home' : 'Decamped';
+  }
+  return null;
 }
 
 function getMonitoringMembers(household) {
@@ -345,8 +367,7 @@ export default function EvacueeMonitoring() {
 
       const allMembers = getMonitoringMembers(h);
       const totalCount = Number(h.familyCount) || allMembers.length || 1;
-      const returnedHome = [h.evacueeStatusRaw, h.evacueeStatus, latestLog?.householdStatus]
-        .some(isTerminalHouseholdStatus);
+      const terminalStatus = getTerminalDisplayStatus(h, latestLog);
 
       if (latestLog) {
         return {
@@ -378,7 +399,7 @@ export default function EvacueeMonitoring() {
                 hour12: true,
               })
             : 'Today',
-          status: returnedHome ? 'Returned Home' : (latestLog.householdStatus || 'Present'),
+          status: terminalStatus || latestLog.householdStatus || 'Present',
           remarks: latestLog.remarks,
           membersAttendance: latestLog.membersAttendance || [],
           rawLog: latestLog,
@@ -407,7 +428,7 @@ export default function EvacueeMonitoring() {
         checkedBy: null,
         monitoringInterval: null,
         time: 'Not monitored',
-        status: returnedHome ? 'Returned Home' : 'Not Monitored',
+        status: terminalStatus || 'Not Monitored',
         remarks: null,
         membersAttendance: [],
         rawLog: null,
@@ -487,6 +508,7 @@ export default function EvacueeMonitoring() {
         room: getCenterRoomName(centers, centerId, roomId) || latestLog?.room || household?.room || 'Unassigned',
         householdHead: latestLog?.headName || household?.name || 'Unknown household',
         checkedBy: latestLog?.checkedBy || '',
+        status: getTerminalDisplayStatus(household, latestLog) || 'Decamped',
       }];
     });
   }, [
@@ -515,7 +537,8 @@ export default function EvacueeMonitoring() {
         filterStatus === 'All Status' ||
         (filterStatus === 'Present' && (m.status === 'Present' || m.status === 'Recorded' || m.status === 'Complete')) ||
         (filterStatus === 'For Follow-up' && (m.status === 'For Follow-up' || m.status === 'Pending')) ||
-        (filterStatus === 'Transferred' && (m.status === 'Transferred' || m.status === 'Decamped')) ||
+        (filterStatus === 'Transferred' && m.status === 'Transferred') ||
+        (filterStatus === 'Decamped' && m.status === 'Decamped') ||
         (filterStatus === 'Returned Home' && String(m.status).trim().toLowerCase() === 'returned home') ||
         (filterStatus === 'Absent' && m.status === 'Absent') ||
         (filterStatus === 'Not Monitored' && m.status === 'Not Monitored');
@@ -557,7 +580,7 @@ export default function EvacueeMonitoring() {
     };
   }, [filtered]);
   const decampedCount = useMemo(() => {
-    if (!['All Status', 'Transferred', 'Returned Home'].includes(filterStatus)) return 0;
+    if (!['All Status', 'Decamped'].includes(filterStatus)) return 0;
     const query = search.trim().toLowerCase();
     return decampedOperationHouseholds.filter((household) => {
       const matchCenter =
@@ -575,7 +598,7 @@ export default function EvacueeMonitoring() {
         household.room,
         household.checkedBy,
       ].some((value) => String(value || '').toLowerCase().includes(query));
-      return matchCenter && matchRoom && matchSearch;
+      return household.status === 'Decamped' && matchCenter && matchRoom && matchSearch;
     }).length;
   }, [
     decampedOperationHouseholds,
@@ -689,6 +712,14 @@ export default function EvacueeMonitoring() {
         <span className="vin-status-tag transferred">
           <Building size={13} style={{ marginRight: '4px' }} />
           Transferred
+        </span>
+      );
+    }
+    if (status === 'Decamped') {
+      return (
+        <span className="vin-status-tag absent">
+          <AlertTriangle size={13} style={{ marginRight: '4px' }} />
+          Decamped
         </span>
       );
     }

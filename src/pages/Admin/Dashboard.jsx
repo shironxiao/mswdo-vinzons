@@ -243,7 +243,12 @@ export default function Dashboard() {
                 <div className="vin-row-info">No families are recorded for this operation yet.</div>
               </div>
             ) : centerSummaries.slice(0, DASHBOARD_PREVIEW_LIMIT).map((center) => (
-              <div className="vin-table-row" key={center.centerId}>
+              <Link
+                to="/admin/evacuee-monitoring"
+                className="vin-table-row vin-dashboard-row-link"
+                key={center.centerId}
+                aria-label={`View evacuee monitoring for ${center.name}`}
+              >
                 <div className="vin-row-left">
                   <div className="vin-badge-code">{center.name.replace(/[^a-z]/gi, '').slice(0, 4).toUpperCase()}</div>
                   <div className="vin-row-info">
@@ -257,7 +262,7 @@ export default function Dashboard() {
                   <span className={`vin-status-pill ${center.status === 'Complete' ? 'complete' : ''}`}>{center.status}</span>
                   <span className="vin-row-time">{formatTime(center.latestLog?.createdAt)}</span>
                 </div>
-              </div>
+              </Link>
             ))}
           </div>
         </div>
@@ -282,7 +287,12 @@ export default function Dashboard() {
                 </div>
               </div>
             ) : visibleRecentLogs.map((log) => (
-              <div className="vin-activity-item" key={log.id}>
+              <Link
+                to="/admin/evacuee-monitoring"
+                className="vin-activity-item vin-dashboard-activity-link"
+                key={log.id}
+                aria-label={`View monitoring details for ${log.headName}`}
+              >
                 <div className="vin-activity-icon icon-box-green"><CheckCircle2 size={18} /></div>
                 <div className="vin-activity-details">
                   <div className="vin-activity-title">Monitoring round recorded</div>
@@ -290,16 +300,20 @@ export default function Dashboard() {
                     {log.center} • {log.headName} • {formatTime(log.createdAt)}
                   </div>
                 </div>
-              </div>
+              </Link>
             ))}
             {issuedStubs > 0 && (
-              <div className="vin-activity-item">
+              <Link
+                to="/admin/relief-goods-stubs"
+                className="vin-activity-item vin-dashboard-activity-link"
+                aria-label="View relief goods stub distribution"
+              >
                 <div className="vin-activity-icon icon-box-amber"><Gift size={18} /></div>
                 <div className="vin-activity-details">
                   <div className="vin-activity-title">Relief stubs issued</div>
                   <div className="vin-activity-sub">{issuedStubs} of {eventHouseholds.length} families</div>
                 </div>
-              </div>
+              </Link>
             )}
           </div>
         </div>
