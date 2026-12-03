@@ -1763,9 +1763,6 @@ export default function MobileMonitor() {
               <h2 className="vin-mob-sheet-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <PackageCheck size={20} color="#7c3aed" /> Relief Goods Distribution
               </h2>
-              <button type="button" className="vin-mob-sheet-close" onClick={() => setReliefScanModal(null)}>
-                <X size={18} />
-              </button>
             </div>
 
             {reliefScanModal.status === 'eligible' && (
@@ -2282,22 +2279,29 @@ export default function MobileMonitor() {
               Mark a relief pack as issued to <strong>{pendingReliefIssue.householdName}</strong>?
               {' '}This will record Relief Pack Wave {pendingReliefIssue.waveNumber}. Households may receive more than one pack.
             </p>
-            <div style={{ display: 'flex', alignItems: 'stretch', gap: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
               <button
                 type="button"
-                className="vin-btn-cancel"
+                className="vin-relief-issue-cancel"
                 style={{
-                  flex: 1,
                   width: 'auto',
-                  minHeight: 50,
-                  height: 50,
+                  minHeight: 52,
+                  maxHeight: 52,
+                  height: 52,
                   margin: 0,
                   padding: '12px 14px',
                   borderRadius: 12,
+                  border: '1px solid #cbd5e1',
+                  background: '#f1f5f9',
+                  color: '#0f172a',
                   boxSizing: 'border-box',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
+                  appearance: 'none',
+                  fontFamily: 'inherit',
+                  fontSize: '.9rem',
+                  lineHeight: 1.2,
                   fontWeight: 700,
                 }}
                 disabled={isIssuingRelief}
@@ -2309,16 +2313,20 @@ export default function MobileMonitor() {
                 type="button"
                 className="vin-mob-sheet-submit-btn"
                 style={{
-                  flex: 1,
                   width: 'auto',
-                  minHeight: 50,
-                  height: 50,
+                  minHeight: 52,
+                  maxHeight: 52,
+                  height: 52,
                   margin: 0,
                   padding: '12px 14px',
                   boxSizing: 'border-box',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
+                  appearance: 'none',
+                  fontFamily: 'inherit',
+                  fontSize: '.9rem',
+                  lineHeight: 1.2,
                 }}
                 disabled={isIssuingRelief}
                 onClick={confirmReliefIssue}
