@@ -502,8 +502,6 @@ export default function MobileDashboard() {
           <p className="vin-mob-subtitle">MSWDO Vinzons evacuee operations overview</p>
         </div>
       </header>
-      {isRefreshing && <span className="vin-mob-refresh-status" role="status">Refreshing dashboard data…</span>}
-
       {/* Active Evacuation Center Station Banner */}
       <div className="vin-mob-station-card">
         <div className="vin-mob-station-card-left">
