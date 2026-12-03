@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 
 const ADMIN_LAST_CENTER_KEY = 'vinzons_admin_last_selected_center_id';
 const ALL_CENTERS = 'All Centers';
+const DEFAULT_CENTER_LABEL = 'Adorno Fathers Center';
 
 function getCenterLabel(center) {
   return center.displayName || center.name || '';
@@ -31,6 +32,10 @@ export function useAdminCenterFilter(centers = [], { valueAsId = false } = {}) {
     [centers]
   );
   const defaultCenter = sortedCenters.find((center) => center.id === lastCenterId) ||
+    sortedCenters.find((center) => (
+      [getCenterLabel(center), center.name]
+        .some((label) => label?.trim().toLowerCase() === DEFAULT_CENTER_LABEL.toLowerCase())
+    )) ||
     sortedCenters[0] ||
     null;
   const selectedCenter = selection && selection !== ALL_CENTERS
