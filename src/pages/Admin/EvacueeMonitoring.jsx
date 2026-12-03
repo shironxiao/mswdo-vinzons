@@ -27,6 +27,9 @@ import {
   getHouseholdDetailRows,
   getHouseholdPersonDetails,
 } from '../../lib/householdDetails.js';
+import { useAdminCenterFilter } from '../../hooks/useAdminCenterFilter.js';
+import { useRegisterAdminRefresh } from '../../hooks/useRegisterAdminRefresh.js';
+import { ADMIN_POLLING_INTERVAL_MS } from '../../lib/adminRefreshConfig.js';
 
 const STATUSES = ['All Status', 'Present', 'For Follow-up', 'Transferred', 'Absent'];
 const MONITORING_FILTER_STORAGE_KEY = 'vinzons-admin-evacuee-monitoring-filters';
@@ -160,9 +163,22 @@ function getPaginationItems(currentPage, totalPages) {
 
 export default function EvacueeMonitoring() {
   const { selectedEvent } = useContext(EventContext);
-  const { centers } = useEvacuationCenters();
-  const { households } = useHouseholds(centers, { fetchAll: true });
-  const { placements } = useEventRoomPlacements(selectedEvent?.id);
+  const { centers, refetch: refreshCenters } = useEvacuationCenters({
+    pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
+  });
+  const {
+    filterCenter,
+    setFilterCenter,
+    defaultFilterCenter,
+  } = useAdminCenterFilter(centers);
+  const { households, refresh: refreshHouseholds } = useHouseholds(centers, {
+    fetchAll: true,
+    pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
+  });
+  const { placements, refresh: refreshPlacements } = useEventRoomPlacements(
+    selectedEvent?.id,
+    { pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS }
+  );
   const currentOperationPlacements = useMemo(
     () => getLatestActiveOperationPlacements(placements, selectedEvent?.id),
     [placements, selectedEvent?.id]
@@ -183,12 +199,16 @@ export default function EvacueeMonitoring() {
     legacyActiveHouseholds,
     selectedEvent?.id,
   ]);
-  const { logs } = useMonitoringLogs(centers, null, eventCenterIds);
+  const { logs, refresh: refreshLogs } = useMonitoringLogs(
+    centers,
+    null,
+    eventCenterIds,
+    { pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS }
+  );
 
   const [filterPreferences, setFilterPreferences] = useState(readMonitoringFilterPreferences);
   const filterScope = selectedEvent?.id || 'no-operation';
   const activeFilters = filterPreferences[filterScope] || DEFAULT_MONITORING_FILTERS;
-  const filterCenter = activeFilters.center;
   const filterRoom = activeFilters.room;
   const filterStatus = activeFilters.status;
   const [search, setSearch] = useState('');
@@ -211,7 +231,7 @@ export default function EvacueeMonitoring() {
       };
     });
   };
-  const [pageSize, setPageSize] = useState(25);
+  const [pageSize, setPageSize] = useState(10);
 
   useEffect(() => {
     try {
@@ -225,6 +245,9 @@ export default function EvacueeMonitoring() {
   }, [filterPreferences]);
 
   const updateMonitoringFilters = (updates) => {
+    if (Object.prototype.hasOwnProperty.call(updates, 'center')) {
+      setFilterCenter(updates.center);
+    }
     setFilterPreferences((currentPreferences) => ({
       ...currentPreferences,
       [filterScope]: {
@@ -234,6 +257,15 @@ export default function EvacueeMonitoring() {
       },
     }));
   };
+
+  useRegisterAdminRefresh(async () => {
+    await Promise.all([
+      refreshCenters(),
+      refreshHouseholds(),
+      refreshPlacements(),
+      refreshLogs(),
+    ]);
+  });
 
   const eventHouseholds = useMemo(() => {
     const eventPlacements = selectedEvent?.status === 'Active'
@@ -1266,6 +1298,7 @@ export default function EvacueeMonitoring() {
           statusOptions={STATUSES.map((s) => ({ id: s, label: s }))}
           statusValue={filterStatus}
           centerValue={filterCenter}
+          defaultCenterValue={defaultFilterCenter}
           roomValue={filterRoom}
           centersList={centers}
           resultCount={filtered.length}

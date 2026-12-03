@@ -20,6 +20,7 @@ import {
 } from '../../lib/householdService.js';
 import { useRooms } from '../../lib/roomService.js';
 import { useMonitoringLogs } from '../../lib/monitoringService.js';
+import { useRegisterAdminRefresh } from '../../hooks/useRegisterAdminRefresh.js';
 
 const DASHBOARD_PREVIEW_LIMIT = 5;
 
@@ -39,15 +40,15 @@ function formatTime(date) {
 
 export default function Dashboard() {
   const { selectedEvent, isReadOnly } = useContext(EventContext);
-  const { centers } = useEvacuationCenters({ pollingIntervalMs: 0 });
-  const { households } = useHouseholds(centers, {
+  const { centers, refetch: refreshCenters } = useEvacuationCenters({ pollingIntervalMs: 0 });
+  const { households, refresh: refreshHouseholds } = useHouseholds(centers, {
     fetchAll: true,
     evacueeStatus: 'Active',
     progressiveLoading: false,
     pollingIntervalMs: 0,
   });
-  const { rooms } = useRooms(centers, { pollingIntervalMs: 0 });
-  const { placements } = useEventRoomPlacements(selectedEvent?.id, { pollingIntervalMs: 0 });
+  const { rooms, refresh: refreshRooms } = useRooms(centers, { pollingIntervalMs: 0 });
+  const { placements, refresh: refreshPlacements } = useEventRoomPlacements(selectedEvent?.id, { pollingIntervalMs: 0 });
   const eventCenterIds = useMemo(() => [...new Set([
     ...placements
       .filter((placement) => placement.event_id === selectedEvent?.id)
@@ -56,7 +57,17 @@ export default function Dashboard() {
       ? households.filter((household) => household.evacueeStatus === 'Active').map((household) => household.centerId)
       : []),
   ].filter(Boolean))].sort(), [placements, households, selectedEvent?.id, selectedEvent?.status]);
-  const { logs } = useMonitoringLogs(centers, null, eventCenterIds, { pollingIntervalMs: 0 });
+  const { logs, refresh: refreshLogs } = useMonitoringLogs(centers, null, eventCenterIds, { pollingIntervalMs: 0 });
+
+  useRegisterAdminRefresh(async () => {
+    await Promise.all([
+      refreshCenters(),
+      refreshHouseholds(),
+      refreshRooms(),
+      refreshPlacements(),
+      refreshLogs(),
+    ]);
+  });
 
   const eventPlacements = useMemo(() => {
     const selectedPlacements = placements.filter((placement) => (

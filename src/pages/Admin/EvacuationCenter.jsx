@@ -22,18 +22,39 @@ import {
 import { createRoom, updateRoomCapacity, deleteRoom, useRooms } from '../../lib/roomService.js';
 import { EventContext } from '../../context/eventContext.js';
 import AdminSearchInput from '../../components/AdminSearchInput.jsx';
+import { useRegisterAdminRefresh } from '../../hooks/useRegisterAdminRefresh.js';
+import { ADMIN_POLLING_INTERVAL_MS } from '../../lib/adminRefreshConfig.js';
 
 export default function EvacuationCenter() {
   const { selectedEvent } = useContext(EventContext);
-  const { centers: dbCenters, refetch } = useEvacuationCenters();
-  const { households } = useHouseholds(dbCenters, { fetchAll: true });
-  const { rooms: databaseRooms, refresh: refreshRooms } = useRooms(dbCenters);
-  const { placements } = useEventRoomPlacements(selectedEvent?.id);
+  const { centers: dbCenters, refetch } = useEvacuationCenters({
+    pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
+  });
+  const { households, refresh: refreshHouseholds } = useHouseholds(dbCenters, {
+    fetchAll: true,
+    pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
+  });
+  const { rooms: databaseRooms, refresh: refreshRooms } = useRooms(dbCenters, {
+    pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
+  });
+  const { placements, refresh: refreshPlacements } = useEventRoomPlacements(
+    selectedEvent?.id,
+    { pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS }
+  );
   const [search, setSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState('All Status');
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
-  const pageSize = 6;
+  const pageSize = 10;
+
+  useRegisterAdminRefresh(async () => {
+    await Promise.all([
+      refetch(),
+      refreshHouseholds(),
+      refreshRooms(),
+      refreshPlacements(),
+    ]);
+  });
 
   const [selectedCenter, setSelectedCenter] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);

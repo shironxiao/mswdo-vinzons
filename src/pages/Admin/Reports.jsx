@@ -19,6 +19,9 @@ import {
   useHouseholds,
 } from '../../lib/householdService.js';
 import { useMonitoringLogs } from '../../lib/monitoringService.js';
+import { useAdminCenterFilter } from '../../hooks/useAdminCenterFilter.js';
+import { useRegisterAdminRefresh } from '../../hooks/useRegisterAdminRefresh.js';
+import { ADMIN_POLLING_INTERVAL_MS } from '../../lib/adminRefreshConfig.js';
 
 const AGE_GROUPS = [
   { label: 'INFANT (0-11 MOS)', min: 0, max: 1, units: 'months' },
@@ -589,11 +592,25 @@ function filterByDateRange(dateValue, startDate, endDate) {
 
 export default function Reports() {
   const { selectedEvent } = useContext(EventContext);
-  const { centers } = useEvacuationCenters();
-  const { households } = useHouseholds(centers, { fetchAll: true });
-  const { placements } = useEventRoomPlacements(selectedEvent?.id, { includeMemberAgeDetails: true });
+  const { centers, refetch: refreshCenters } = useEvacuationCenters({
+    pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
+  });
+  const {
+    filterCenter: selectedCenterId,
+    setFilterCenter: setSelectedCenterId,
+  } = useAdminCenterFilter(centers, { valueAsId: true });
+  const { households, refresh: refreshHouseholds } = useHouseholds(centers, {
+    fetchAll: true,
+    pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
+  });
+  const { placements, refresh: refreshPlacements } = useEventRoomPlacements(
+    selectedEvent?.id,
+    {
+      includeMemberAgeDetails: true,
+      pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
+    }
+  );
   const initialDisasterType = selectedEvent?.event_type || 'Typhoon';
-  const [selectedCenterId, setSelectedCenterId] = useState('');
   const [barangayName, setBarangayName] = useState('');
   const [centerAssignments, setCenterAssignments] = useState([]);
   const [centerAssignmentsLoading, setCenterAssignmentsLoading] = useState(true);
@@ -617,7 +634,7 @@ export default function Reports() {
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [printError, setPrintError] = useState('');
   const [reportPage, setReportPage] = useState(1);
-  const [reportPageSize, setReportPageSize] = useState(25);
+  const [reportPageSize, setReportPageSize] = useState(10);
 
   useEffect(() => {
     let isCurrent = true;
@@ -650,7 +667,26 @@ export default function Reports() {
   const {
     logs: monitoringLogs,
     loading: monitoringLogsLoading,
-  } = useMonitoringLogs(centers, null, eventCenterIds);
+    refresh: refreshMonitoringLogs,
+  } = useMonitoringLogs(centers, null, eventCenterIds, {
+    pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
+  });
+
+  useRegisterAdminRefresh(async () => {
+    setCenterAssignmentsLoading(true);
+    try {
+      const [assignments] = await Promise.all([
+        fetchBarangayEvacuationAssignments(),
+        refreshCenters(),
+        refreshHouseholds(),
+        refreshPlacements(),
+        refreshMonitoringLogs(),
+      ]);
+      setCenterAssignments(Array.isArray(assignments) ? assignments : []);
+    } finally {
+      setCenterAssignmentsLoading(false);
+    }
+  });
 
   // Derive all active evacuee households for the current operation (matching EvacueeMonitoring)
   const eventHouseholds = useMemo(() => {

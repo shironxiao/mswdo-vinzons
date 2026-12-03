@@ -262,6 +262,7 @@ export function AdminFilterModal({
   statusOptions = [],
   statusValue,
   centerValue,
+  defaultCenterValue,
   roomValue,
   centersList = [],
   hideRoom = false,
@@ -271,7 +272,8 @@ export function AdminFilterModal({
   onApply,
   onClose,
 }) {
-  const [draftStatus, setDraftStatus] = useState(statusValue || (statusOptions[0]?.id || 'All'));
+  const defaultStatus = statusOptions[0]?.id || 'All';
+  const [draftStatus, setDraftStatus] = useState(statusValue || defaultStatus);
   const [draftCenter, setDraftCenter] = useState(centerValue || 'All Centers');
   const [draftRoom, setDraftRoom] = useState(roomValue || 'All Rooms');
 
@@ -280,11 +282,9 @@ export function AdminFilterModal({
 
   if (!isOpen) return null;
 
-  const defaultStatus = statusOptions[0]?.id || 'All';
-
   const handleReset = () => {
     setDraftStatus(defaultStatus);
-    setDraftCenter('All Centers');
+    setDraftCenter(defaultCenterValue || 'All Centers');
     setDraftRoom('All Rooms');
   };
 

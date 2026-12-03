@@ -58,6 +58,69 @@
   margin-left: auto;
 }
 
+.vin-admin-refresh-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vin-admin-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid #ddd6fe;
+  border-radius: 9999px;
+  background: #fff;
+  color: #5b21b6;
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.vin-admin-refresh-btn:hover:not(:disabled) {
+  background: #f5f3ff;
+  border-color: #c4b5fd;
+}
+
+.vin-admin-refresh-btn:focus-visible {
+  outline: 3px solid rgba(139, 92, 246, 0.3);
+  outline-offset: 2px;
+}
+
+.vin-admin-refresh-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.vin-admin-refresh-btn .is-spinning {
+  animation: admin-refresh-spin 0.9s linear infinite;
+}
+
+.vin-admin-refresh-error {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 6px);
+  right: 0;
+  width: min(260px, 75vw);
+  padding: 8px 10px;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 4px 12px rgba(127, 29, 29, 0.12);
+  color: #b91c1c;
+  font-size: 0.75rem;
+}
+
+@keyframes admin-refresh-spin {
+  to { transform: rotate(360deg); }
+}
+
 .event-selector {
   min-width: 0;
 }
@@ -741,8 +804,11 @@
 @media (prefers-reduced-motion: reduce) {
   .event-modal-backdrop,
   .event-menu,
-  .event-action-spinner {
+  .event-action-spinner,
+  .vin-admin-refresh-btn,
+  .vin-admin-refresh-btn .is-spinning {
     animation: none;
+    transition: none;
   }
 }
 
@@ -781,12 +847,17 @@
     gap: 8px;
   }
 
+  .vin-admin-refresh-btn {
+    padding: 8px 10px;
+    font-size: 0.75rem;
+  }
+
   .vin-admin-content {
     padding: 0 14px 24px;
   }
 
   .event-btn {
-    max-width: 45vw;
+    max-width: 40vw;
     padding: 8px 10px;
     font-size: 0.75rem;
   }

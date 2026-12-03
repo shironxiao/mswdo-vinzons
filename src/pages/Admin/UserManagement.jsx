@@ -19,6 +19,9 @@ import {
   deleteUserAccount,
   MSWDO_ROLES,
 } from '../../lib/userAccountService.js';
+import { useAdminCenterFilter } from '../../hooks/useAdminCenterFilter.js';
+import { useRegisterAdminRefresh } from '../../hooks/useRegisterAdminRefresh.js';
+import { ADMIN_POLLING_INTERVAL_MS } from '../../lib/adminRefreshConfig.js';
 
 const ROLES = [
   'All Roles',
@@ -52,7 +55,10 @@ function getCenterSelection(selectedCenter, centers) {
 }
 
 export default function UserManagement() {
-  const { centers } = useEvacuationCenters();
+  const { centers, refetch: refreshCenters } = useEvacuationCenters({
+    pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
+  });
+  const { filterCenter, setFilterCenter, defaultFilterCenter } = useAdminCenterFilter(centers);
   const {
     users,
     loading: usersLoading,
@@ -60,10 +66,9 @@ export default function UserManagement() {
     refresh: refreshUsers,
   } = useUserAccounts(centers);
   const [filterRole, setFilterRole] = useState('All Roles');
-  const [filterCenter, setFilterCenter] = useState('All Centers');
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
+  const [pageSize, setPageSize] = useState(10);
   
   // Modals state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -98,6 +103,10 @@ export default function UserManagement() {
   const [showRolePicker, setShowRolePicker] = useState(null);
   const [showCenterPicker, setShowCenterPicker] = useState(null);
   const [showStatusPicker, setShowStatusPicker] = useState(false);
+
+  useRegisterAdminRefresh(async () => {
+    await Promise.all([refreshCenters(), refreshUsers()]);
+  });
 
   const validateForm = (data) => {
     const errors = {};
@@ -807,22 +816,25 @@ export default function UserManagement() {
       )}
 
       {/* ── Mobile-Style Filter Modal (No room filter) ── */}
-      <AdminFilterModal
-        isOpen={showFilterModal}
-        title="Filter Users"
-        hideRoom={true}
-        statusOptions={ROLES.map((r) => ({ id: r, label: r }))}
-        statusValue={filterRole}
-        centerValue={filterCenter}
-        centersList={centers}
-        resultCount={filtered.length}
-        onApply={({ status, center }) => {
-          setFilterRole(status);
-          setFilterCenter(center);
-          setCurrentPage(1);
-        }}
-        onClose={() => setShowFilterModal(false)}
-      />
+      {showFilterModal && (
+        <AdminFilterModal
+          isOpen={showFilterModal}
+          title="Filter Users"
+          hideRoom={true}
+          statusOptions={ROLES.map((r) => ({ id: r, label: r }))}
+          statusValue={filterRole}
+          centerValue={filterCenter}
+          defaultCenterValue={defaultFilterCenter}
+          centersList={centers}
+          resultCount={filtered.length}
+          onApply={({ status, center }) => {
+            setFilterRole(status);
+            setFilterCenter(center);
+            setCurrentPage(1);
+          }}
+          onClose={() => setShowFilterModal(false)}
+        />
+      )}
 
       {/* ── Role Select Sheet Popup Panel ── */}
       {showRolePicker && (

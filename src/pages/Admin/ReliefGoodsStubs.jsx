@@ -18,6 +18,9 @@ import { AdminFilterModal, AdminFilterBar } from '../../components/AdminFilterMo
 import { EventContext } from '../../context/eventContext.js';
 import AdminSearchInput from '../../components/AdminSearchInput.jsx';
 import { supabase } from '../../lib/supabase.js';
+import { useAdminCenterFilter } from '../../hooks/useAdminCenterFilter.js';
+import { useRegisterAdminRefresh } from '../../hooks/useRegisterAdminRefresh.js';
+import { ADMIN_POLLING_INTERVAL_MS } from '../../lib/adminRefreshConfig.js';
 
 const STATUSES = ['All Status', 'Issued', 'Pending'];
 const RELIEF_CACHE_TTL_MS = 30_000;
@@ -52,10 +55,18 @@ function upsertReliefStubRecord(records, nextRecord) {
 export default function ReliefGoodsStubs() {
   const { selectedEvent, isReadOnly } = useContext(EventContext);
   const selectedEventId = selectedEvent?.id;
-  const { centers } = useEvacuationCenters();
-  const { households } = useHouseholds(centers, { fetchAll: true });
-  const { placements } = useEventRoomPlacements(selectedEvent?.id);
-  const [filterCenter, setFilterCenter] = useState('All Centers');
+  const { centers, refetch: refreshCenters } = useEvacuationCenters({
+    pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
+  });
+  const { filterCenter, setFilterCenter, defaultFilterCenter } = useAdminCenterFilter(centers);
+  const { households, refresh: refreshHouseholds } = useHouseholds(centers, {
+    fetchAll: true,
+    pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
+  });
+  const { placements, refresh: refreshPlacements } = useEventRoomPlacements(
+    selectedEvent?.id,
+    { pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS }
+  );
   const [filterRoom, setFilterRoom] = useState('All Rooms');
   const [filterStatus, setFilterStatus] = useState('All Status');
   const [search, setSearch] = useState('');
@@ -71,7 +82,7 @@ export default function ReliefGoodsStubs() {
   const [selectedHistoryHousehold, setSelectedHistoryHousehold] = useState(null);
   const [householdReliefHistory, setHouseholdReliefHistory] = useState([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
-  const [pageSize, setPageSize] = useState(25);
+  const [pageSize, setPageSize] = useState(10);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
 
   const cachedEventStubRecords = eventStubRecordsCache.get(selectedEventId);
@@ -84,6 +95,30 @@ export default function ReliefGoodsStubs() {
   const stubError = stubErrorState.eventId === selectedEventId
     ? stubErrorState.message
     : '';
+
+  useRegisterAdminRefresh(async () => {
+    const requests = [getAllReliefStubs()];
+    if (selectedEventId && selectedEventId !== 'default-active-event') {
+      requests.push(getEventReliefStubRecords(selectedEventId));
+    }
+
+    const [allStubs, eventStubs] = await Promise.all(requests);
+    cachedAllStubRecords = { records: allStubs, updatedAt: Date.now() };
+    setAllStubsRecords(allStubs);
+    if (eventStubs) {
+      eventStubRecordsCache.set(selectedEventId, {
+        records: eventStubs,
+        updatedAt: Date.now(),
+      });
+      setStubRecordState({ eventId: selectedEventId, records: eventStubs });
+      setStubErrorState({ eventId: selectedEventId, message: '' });
+    }
+    await Promise.all([
+      refreshCenters(),
+      refreshHouseholds(),
+      refreshPlacements(),
+    ]);
+  });
 
   useEffect(() => {
     if (!stubRecordState.eventId) return;
@@ -825,23 +860,26 @@ export default function ReliefGoodsStubs() {
       )}
 
       {/* ── Mobile-Style Filter Modal ── */}
-      <AdminFilterModal
-        isOpen={showFilterModal}
-        title="Filter Relief Stubs"
-        statusOptions={STATUSES.map((s) => ({ id: s, label: s }))}
-        statusValue={filterStatus}
-        centerValue={filterCenter}
-        roomValue={filterRoom}
-        centersList={centers}
-        resultCount={filtered.length}
-        onApply={({ status, center, room }) => {
-          setFilterStatus(status);
-          setFilterCenter(center);
-          setFilterRoom(room);
-          setCurrentPage(1);
-        }}
-        onClose={() => setShowFilterModal(false)}
-      />
+      {showFilterModal && (
+        <AdminFilterModal
+          isOpen={showFilterModal}
+          title="Filter Relief Stubs"
+          statusOptions={STATUSES.map((s) => ({ id: s, label: s }))}
+          statusValue={filterStatus}
+          centerValue={filterCenter}
+          defaultCenterValue={defaultFilterCenter}
+          roomValue={filterRoom}
+          centersList={centers}
+          resultCount={filtered.length}
+          onApply={({ status, center, room }) => {
+            setFilterStatus(status);
+            setFilterCenter(center);
+            setFilterRoom(room);
+            setCurrentPage(1);
+          }}
+          onClose={() => setShowFilterModal(false)}
+        />
+      )}
 
       {/* ── PRINT RELIEF STUBS MODAL ── */}
       {isPrintModalOpen && (

@@ -14,6 +14,8 @@ import {
 import { fetchHouseholdBarangays, fetchHouseholdPuroks } from '../../lib/householdService.js';
 import { ConfirmModal } from '../../components/ConfirmModal.jsx';
 import './BarangayEvacuationAssignments.css';
+import { useRegisterAdminRefresh } from '../../hooks/useRegisterAdminRefresh.js';
+import { ADMIN_POLLING_INTERVAL_MS } from '../../lib/adminRefreshConfig.js';
 
 const EMPTY_FORM = {
   id: null,
@@ -47,7 +49,9 @@ function getPaginationItems(currentPage, totalPages) {
 }
 
 export default function BarangayEvacuationAssignments() {
-  const { centers } = useEvacuationCenters();
+  const { centers, refetch: refreshCenters } = useEvacuationCenters({
+    pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
+  });
   const [assignments, setAssignments] = useState([]);
   const [barangayOptions, setBarangayOptions] = useState([]);
   const [purokOptions, setPurokOptions] = useState([]);
@@ -146,6 +150,16 @@ export default function BarangayEvacuationAssignments() {
     }
   }, []);
 
+  useRegisterAdminRefresh(async () => {
+    const [latestBarangays] = await Promise.all([
+      fetchHouseholdBarangays(),
+      refreshCenters(),
+      loadAssignments(),
+    ]);
+    setBarangayOptions(latestBarangays);
+    setLocationError('');
+  });
+
   useEffect(() => {
     let refreshTimeout;
     const initialLoad = window.setTimeout(loadAssignments, 0);
@@ -189,7 +203,7 @@ export default function BarangayEvacuationAssignments() {
         .some((value) => value.toLowerCase().includes(query));
     });
   }, [assignments, centersById, search]);
-  const pageSize = 20;
+  const pageSize = 10;
   const totalPages = Math.ceil(filteredAssignments.length / pageSize) || 1;
   const visiblePage = Math.min(currentPage, totalPages);
   const startIndex = (visiblePage - 1) * pageSize;

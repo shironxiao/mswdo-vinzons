@@ -19,6 +19,9 @@ import { useRooms } from '../../lib/roomService.js';
 import { AdminFilterModal, AdminFilterBar } from '../../components/AdminFilterModal.jsx';
 import { EventContext } from '../../context/eventContext.js';
 import AdminSearchInput from '../../components/AdminSearchInput.jsx';
+import { useAdminCenterFilter } from '../../hooks/useAdminCenterFilter.js';
+import { useRegisterAdminRefresh } from '../../hooks/useRegisterAdminRefresh.js';
+import { ADMIN_POLLING_INTERVAL_MS } from '../../lib/adminRefreshConfig.js';
 
 const STATUSES = ['All Status', 'Active', 'Full'];
 
@@ -37,18 +40,28 @@ function getPaginationItems(currentPage, totalPages) {
 
 export default function RoomPlacement() {
   const { selectedEvent, isReadOnly } = useContext(EventContext);
-  const { centers } = useEvacuationCenters();
-  const { households, refresh: refreshHouseholds } = useHouseholds(centers, { fetchAll: true });
-  const { rooms: dbRooms } = useRooms(centers);
-  const { placements, refresh: refreshPlacements } = useEventRoomPlacements(selectedEvent?.id);
-  const [filterCenter, setFilterCenter] = useState('All Centers');
+  const { centers, refetch: refreshCenters } = useEvacuationCenters({
+    pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
+  });
+  const { filterCenter, setFilterCenter, defaultFilterCenter } = useAdminCenterFilter(centers);
+  const { households, refresh: refreshHouseholds } = useHouseholds(centers, {
+    fetchAll: true,
+    pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
+  });
+  const { rooms: dbRooms, refresh: refreshRooms } = useRooms(centers, {
+    pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
+  });
+  const { placements, refresh: refreshPlacements } = useEventRoomPlacements(
+    selectedEvent?.id,
+    { pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS }
+  );
   const [filterRoom, setFilterRoom] = useState('All Rooms');
   const [filterStatus, setFilterStatus] = useState('All Status');
   const [search, setSearch] = useState('');
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [selectedRoom, setSelectedRoom] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
+  const [pageSize, setPageSize] = useState(10);
 
   /* Transfer Modal State */
   const [transferTarget, setTransferTarget] = useState(null);
@@ -61,6 +74,15 @@ export default function RoomPlacement() {
   const [isTransferring, setIsTransferring] = useState(false);
   const [transferError, setTransferError] = useState('');
   const [transferSuccessDialog, setTransferSuccessDialog] = useState(null);
+
+  useRegisterAdminRefresh(async () => {
+    await Promise.all([
+      refreshCenters(),
+      refreshHouseholds(),
+      refreshRooms(),
+      refreshPlacements(),
+    ]);
+  });
 
   useEffect(() => {
     const refreshMemberRoomAssignments = () => {
@@ -1178,23 +1200,26 @@ export default function RoomPlacement() {
       )}
 
       {/* ── Mobile-Style Filter Modal ── */}
-      <AdminFilterModal
-        isOpen={showFilterModal}
-        title="Filter Rooms"
-        statusOptions={STATUSES.map((s) => ({ id: s, label: s }))}
-        statusValue={filterStatus}
-        centerValue={filterCenter}
-        roomValue={filterRoom}
-        centersList={centers}
-        resultCount={filtered.length}
-        onApply={({ status, center, room }) => {
-          setFilterStatus(status);
-          setFilterCenter(center);
-          setFilterRoom(room);
-          setCurrentPage(1);
-        }}
-        onClose={() => setShowFilterModal(false)}
-      />
+      {showFilterModal && (
+        <AdminFilterModal
+          isOpen={showFilterModal}
+          title="Filter Rooms"
+          statusOptions={STATUSES.map((s) => ({ id: s, label: s }))}
+          statusValue={filterStatus}
+          centerValue={filterCenter}
+          defaultCenterValue={defaultFilterCenter}
+          roomValue={filterRoom}
+          centersList={centers}
+          resultCount={filtered.length}
+          onApply={({ status, center, room }) => {
+            setFilterStatus(status);
+            setFilterCenter(center);
+            setFilterRoom(room);
+            setCurrentPage(1);
+          }}
+          onClose={() => setShowFilterModal(false)}
+        />
+      )}
     </div>
   );
 }

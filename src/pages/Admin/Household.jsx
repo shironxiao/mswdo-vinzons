@@ -66,6 +66,9 @@ import {
 import {
   REVIEW_WORKBOOK_COLUMNS,
 } from '../../lib/householdWorkbookPreview.js';
+import { useAdminCenterFilter } from '../../hooks/useAdminCenterFilter.js';
+import { useRegisterAdminRefresh } from '../../hooks/useRegisterAdminRefresh.js';
+import { ADMIN_POLLING_INTERVAL_MS } from '../../lib/adminRefreshConfig.js';
 
 const ADMIN_HOUSEHOLD_DRAFT_KEY = 'mswdo.admin.household-registration-draft';
 const REGISTRATION_YES_NO_FIELDS = [
@@ -424,7 +427,14 @@ function StubIssuanceModal({
    MAIN ADMIN HOUSEHOLD COMPONENT
    ────────────────────────────────────────────── */
 export default function Household() {
-  const { centers } = useEvacuationCenters();
+  const { centers, refetch: refreshCenters } = useEvacuationCenters({
+    pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
+  });
+  const {
+    filterCenter,
+    setFilterCenter,
+    defaultFilterCenter,
+  } = useAdminCenterFilter(centers);
   const {
     households,
     setHouseholds,
@@ -432,23 +442,30 @@ export default function Household() {
     error: householdFetchError,
     totalCount: dbTotalCount,
     isLoadingMore,
-  } = useHouseholds(centers, { fetchAll: true });
-  const { rooms: databaseRooms } = useRooms(centers);
+  } = useHouseholds(centers, {
+    fetchAll: true,
+    pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
+  });
+  const { rooms: databaseRooms, refresh: refreshRooms } = useRooms(centers, {
+    pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
+  });
   const { selectedEvent, isReadOnly } = useContext(EventContext);
-  const { placements, refresh: refreshPlacements } = useEventRoomPlacements(selectedEvent?.id);
+  const { placements, refresh: refreshPlacements } = useEventRoomPlacements(
+    selectedEvent?.id,
+    { pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS }
+  );
 
   const [activeTab, setActiveTab] = useState('active');        // 'active' | 'masterlist'
   const [filterStub, setFilterStub] = useState('All');         // 'All' | 'Issued' | 'Not Issued'
-  const [filterCenter, setFilterCenter] = useState('All Centers');
   const [filterRoom, setFilterRoom] = useState('All Rooms');
   const [search, setSearch] = useState('');
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
+  const [pageSize, setPageSize] = useState(10);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const [printModalInitialHh, setPrintModalInitialHh] = useState(null);
 
-  // Fast server-paginated masterlist hook (fetches only 25 items on-demand)
+  // Fast server-paginated masterlist hook (fetches only the current page on demand)
   const {
     data: masterlistPageData,
     totalCount: masterlistTotalCount,
@@ -459,11 +476,25 @@ export default function Household() {
     page: currentPage,
     pageSize,
     search,
-    centerId: filterCenter === 'All Centers' ? '' : filterCenter,
+    centerId: filterCenter === 'All Centers'
+      ? ''
+      : centers.find((center) =>
+        (center.displayName || center.name) === filterCenter || center.name === filterCenter
+      )?.id || filterCenter,
     roomId: filterRoom === 'All Rooms' ? '' : filterRoom,
     stubStatus: filterStub,
     centersList: centers,
     enabled: activeTab === 'masterlist',
+  });
+
+  useRegisterAdminRefresh(async () => {
+    await Promise.all([
+      refreshCenters(),
+      refreshHouseholds(),
+      refreshRooms(),
+      refreshPlacements(),
+      ...(activeTab === 'masterlist' ? [refreshMasterlist()] : []),
+    ]);
   });
 
   const [selectedHousehold, setSelectedHousehold] = useState(null);
@@ -3032,27 +3063,30 @@ export default function Household() {
       )}
 
       {/* ── Mobile-Style Filter Modal ── */}
-      <AdminFilterModal
-        isOpen={showFilterModal}
-        title="Filter Households"
-        statusOptions={[
-          { id: 'All', label: 'All Status' },
-          { id: 'Issued', label: 'Relief Received (Green)' },
-          { id: 'Not Issued', label: 'Not Received (Red)' },
-        ]}
-        statusValue={filterStub}
-        centerValue={filterCenter}
-        roomValue={filterRoom}
-        centersList={centers}
-        resultCount={totalCount}
-        onApply={({ status, center, room }) => {
-          setFilterStub(status);
-          setFilterCenter(center);
-          setFilterRoom(room);
-          setCurrentPage(1);
-        }}
-        onClose={() => setShowFilterModal(false)}
-      />
+      {showFilterModal && (
+        <AdminFilterModal
+          isOpen={showFilterModal}
+          title="Filter Households"
+          statusOptions={[
+            { id: 'All', label: 'All Status' },
+            { id: 'Issued', label: 'Relief Received (Green)' },
+            { id: 'Not Issued', label: 'Not Received (Red)' },
+          ]}
+          statusValue={filterStub}
+          centerValue={filterCenter}
+          defaultCenterValue={defaultFilterCenter}
+          roomValue={filterRoom}
+          centersList={centers}
+          resultCount={totalCount}
+          onApply={({ status, center, room }) => {
+            setFilterStub(status);
+            setFilterCenter(center);
+            setFilterRoom(room);
+            setCurrentPage(1);
+          }}
+          onClose={() => setShowFilterModal(false)}
+        />
+      )}
 
       {/* ── ADMIN FORM CATEGORY PICKER ── */}
       {showFormCategoryPicker && (
