@@ -74,7 +74,7 @@ export function PrintStubModal({
   const [searchHousehold, setSearchHousehold] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [singlePage, setSinglePage] = useState(1);
-  const singlePageSize = 8;
+  const singlePageSize = 5;
   const [singleResults, setSingleResults] = useState([]);
   const [singleTotalCount, setSingleTotalCount] = useState(0);
   const [singleTotalPages, setSingleTotalPages] = useState(1);

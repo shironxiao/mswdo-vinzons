@@ -444,6 +444,7 @@ export default function Household() {
     isLoadingMore,
   } = useHouseholds(centers, {
     fetchAll: true,
+    memberDataMode: 'room',
     pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
   });
   const { rooms: databaseRooms, refresh: refreshRooms } = useRooms(centers, {
@@ -461,7 +462,7 @@ export default function Household() {
   const [search, setSearch] = useState('');
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
+  const [pageSize, setPageSize] = useState(5);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const [printModalInitialHh, setPrintModalInitialHh] = useState(null);
 
@@ -657,9 +658,18 @@ export default function Household() {
   const eventHouseholds = useMemo(() => {
     const placedHouseholds = currentEventPlacements
       .map((placement) => {
-        const household = placement.household
+        const householdFromList = households.find((item) => (
+          String(item.id).toLowerCase() === String(placement.household_id).toLowerCase()
+        ));
+        const householdFromPlacement = placement.household
           ? normalizeHousehold(placement.household, centers)
-          : households.find((item) => item.id === placement.household_id);
+          : null;
+        const household = householdFromList || householdFromPlacement
+          ? {
+              ...(householdFromPlacement || {}),
+              ...(householdFromList || {}),
+            }
+          : null;
         if (!household) return null;
         const center = centers.find((item) => item.id === placement.center_id);
         const room = databaseRooms.find((item) => item.id === placement.room_id);
@@ -990,7 +1000,6 @@ export default function Household() {
         roomId: roomId || undefined,
         roomName: roomName,
         eventId: selectedEvent.id,
-        stubCode: checkInTarget.stubCode,
       });
       setCheckInTarget(null);
       await Promise.all([refreshHouseholds(), refreshPlacements()]);
@@ -2056,6 +2065,7 @@ export default function Household() {
                   setCurrentPage(1);
                 }}
               >
+                <option value={5}>5</option>
                 <option value={10}>10</option>
                 <option value={25}>25</option>
                 <option value={50}>50</option>

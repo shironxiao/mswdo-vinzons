@@ -203,7 +203,7 @@ export default function BarangayEvacuationAssignments() {
         .some((value) => value.toLowerCase().includes(query));
     });
   }, [assignments, centersById, search]);
-  const pageSize = 10;
+  const pageSize = 5;
   const totalPages = Math.ceil(filteredAssignments.length / pageSize) || 1;
   const visiblePage = Math.min(currentPage, totalPages);
   const startIndex = (visiblePage - 1) * pageSize;

@@ -3,6 +3,7 @@ import { Building, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Circl
 import './AdminFeatures.css';
 import { PrintStubModal } from '../../components/PrintStubModal.jsx';
 import {
+  getCenterRoomName,
   useEvacuationCenters,
   isCenterMatch,
 } from '../../lib/evacuationCenters.js';
@@ -61,6 +62,7 @@ export default function ReliefGoodsStubs() {
   const { filterCenter, setFilterCenter, defaultFilterCenter } = useAdminCenterFilter(centers);
   const { households, refresh: refreshHouseholds } = useHouseholds(centers, {
     fetchAll: true,
+    memberDataMode: 'count',
     pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
   });
   const { placements, refresh: refreshPlacements } = useEventRoomPlacements(
@@ -83,7 +85,7 @@ export default function ReliefGoodsStubs() {
   const [householdReliefHistory, setHouseholdReliefHistory] = useState([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [historyError, setHistoryError] = useState('');
-  const [pageSize, setPageSize] = useState(10);
+  const [pageSize, setPageSize] = useState(5);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
 
   const cachedEventStubRecords = eventStubRecordsCache.get(selectedEventId);
@@ -215,43 +217,83 @@ export default function ReliefGoodsStubs() {
   }, [selectedEventId]);
 
   const eventHouseholds = useMemo(() => {
-    const placedHouseholds = placements
+    const latestPlacementsByHousehold = new Map();
+    placements
       .filter((placement) => (
         placement.event_id === selectedEvent?.id &&
-        (selectedEvent?.status !== 'Active' || placement.status === 'Evacuated')
+        placement.household_id
       ))
+      .sort((left, right) => (
+        (Date.parse(right.check_in_at || '') || 0) -
+        (Date.parse(left.check_in_at || '') || 0)
+      ))
+      .forEach((placement) => {
+        if (!latestPlacementsByHousehold.has(placement.household_id)) {
+          latestPlacementsByHousehold.set(placement.household_id, placement);
+        }
+      });
+
+    const placedHouseholds = [...latestPlacementsByHousehold.values()]
       .map((placement) => {
         const household = households.find((item) => item.id === placement.household_id);
         return household ? { ...household, placement } : null;
       })
       .filter(Boolean);
 
-    if (selectedEvent?.status !== 'Active') return placedHouseholds;
-
     const placedIds = new Set(placedHouseholds.map((household) => household.id));
-    const directHouseholds = households
-      .filter((household) => (
-        household.evacueeStatus === 'Active' &&
-        household.centerId &&
-        household.roomId &&
-        household.room &&
-        household.room.trim().toLowerCase() !== 'unassigned' &&
-        !placedIds.has(household.id)
-      ))
-      .map((household) => ({
+    const directHouseholds = selectedEvent?.status === 'Active'
+      ? households
+        .filter((household) => (
+          household.evacueeStatus === 'Active' &&
+          household.centerId &&
+          household.roomId &&
+          household.room &&
+          household.room.trim().toLowerCase() !== 'unassigned' &&
+          !placedIds.has(household.id)
+        ))
+        .map((household) => ({
+          ...household,
+          placement: {
+            event_id: selectedEvent.id,
+            center_id: household.centerId,
+            room_id: household.roomId,
+            status: 'Evacuated',
+            check_in_at: household.createdAt,
+            check_out_at: null,
+          },
+        }))
+      : [];
+
+    const knownHouseholdIds = new Set([
+      ...placedIds,
+      ...directHouseholds.map((household) => household.id),
+    ]);
+    const householdsWithStubHistoryById = new Map();
+    stubRecords.forEach((record) => {
+      if (knownHouseholdIds.has(record.household_id)) return;
+      knownHouseholdIds.add(record.household_id);
+      const household = households.find((item) => item.id === record.household_id);
+      if (!household) return;
+      const historicalPlacement = placements.find((placement) => (
+        placement.event_id === selectedEvent?.id &&
+        placement.household_id === household.id
+      ));
+      householdsWithStubHistoryById.set(household.id, {
         ...household,
-        placement: {
-          event_id: selectedEvent.id,
+        placement: historicalPlacement || {
+          event_id: selectedEvent?.id,
           center_id: household.centerId,
           room_id: household.roomId,
-          status: 'Evacuated',
+          status: household.evacueeStatus,
           check_in_at: household.createdAt,
           check_out_at: null,
         },
-      }));
+      });
+    });
+    const householdsWithStubHistory = [...householdsWithStubHistoryById.values()];
 
-    return [...placedHouseholds, ...directHouseholds];
-  }, [placements, selectedEvent, households]);
+    return [...placedHouseholds, ...directHouseholds, ...householdsWithStubHistory];
+  }, [placements, selectedEvent, households, stubRecords]);
 
   const reliefCountsByHousehold = useMemo(() => {
     const map = new Map();
@@ -270,12 +312,23 @@ export default function ReliefGoodsStubs() {
 
     return eventHouseholds.map((household) => {
       const stubRecord = recordsByHousehold.get(household.id);
-      const center = centers.find((item) => item.id === household.placement.center_id);
+      const placementCenterId = household.placement?.center_id || household.centerId;
+      const center = centers.find((item) => item.id === placementCenterId);
+      const placedRoomName = getCenterRoomName(
+        centers,
+        placementCenterId,
+        household.placement?.room_id
+      );
+      const currentRoomName = String(household.room || '').trim();
       return {
         ...household,
         centerName: center?.displayName || household.center || 'Unassigned Center',
-        roomName: household.room || 'Unassigned',
-        stubCode: stubRecord?.stub_code || household.stubCode || '—',
+        roomName: placedRoomName || (
+          currentRoomName && currentRoomName.toLowerCase() !== 'unassigned'
+            ? currentRoomName
+            : 'Unassigned'
+        ),
+        stubCode: household.stubCode || stubRecord?.stub_code || '—',
         stubIssued: stubRecord
           ? Boolean(stubRecord.stub_issued)
           : Boolean(household.stubIssued),
@@ -354,6 +407,7 @@ export default function ReliefGoodsStubs() {
       isReadOnly ||
       !selectedEventId ||
       selectedEventId === 'default-active-event' ||
+      household.evacueeStatus !== 'Active' ||
       household.stubIssued
     ) return;
     setIssuingHouseholdId(household.id);
@@ -576,13 +630,16 @@ export default function ReliefGoodsStubs() {
                             isReadOnly ||
                             issuingHouseholdId === household.id ||
                             !selectedEventId ||
-                            selectedEventId === 'default-active-event'
+                            selectedEventId === 'default-active-event' ||
+                            household.evacueeStatus !== 'Active'
                           }
                           title={
                             isReadOnly
                               ? selectedEvent
                                 ? 'Relief stubs can only be issued in the active operation.'
                                 : 'Select an active operation before issuing relief stubs.'
+                              : household.evacueeStatus !== 'Active'
+                                ? 'Relief stubs can only be issued to active households.'
                               : 'Issue a relief stub for this household.'
                           }
                           aria-label={`Issue relief stub for ${household.name}`}
@@ -630,6 +687,7 @@ export default function ReliefGoodsStubs() {
                   setCurrentPage(1);
                 }}
               >
+                <option value={5}>5</option>
                 <option value={10}>10</option>
                 <option value={25}>25</option>
                 <option value={50}>50</option>

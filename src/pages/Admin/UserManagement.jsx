@@ -68,7 +68,7 @@ export default function UserManagement() {
   const [filterRole, setFilterRole] = useState('All Roles');
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
+  const [pageSize, setPageSize] = useState(5);
   
   // Modals state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -427,6 +427,7 @@ export default function UserManagement() {
                   setCurrentPage(1);
                 }}
               >
+                <option value={5}>5</option>
                 <option value={10}>10</option>
                 <option value={25}>25</option>
                 <option value={50}>50</option>

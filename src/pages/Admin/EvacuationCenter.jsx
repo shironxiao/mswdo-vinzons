@@ -39,6 +39,7 @@ export default function EvacuationCenter() {
   });
   const { households, refresh: refreshHouseholds } = useHouseholds(dbCenters, {
     fetchAll: true,
+    memberDataMode: 'room',
     pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
   });
   const { rooms: databaseRooms, refresh: refreshRooms } = useRooms(dbCenters, {
@@ -52,7 +53,7 @@ export default function EvacuationCenter() {
   const [filterStatus, setFilterStatus] = useState('All Status');
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
-  const pageSize = 10;
+  const pageSize = 5;
 
   useRegisterAdminRefresh(async () => {
     await Promise.all([

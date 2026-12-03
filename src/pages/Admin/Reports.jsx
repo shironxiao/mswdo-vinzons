@@ -164,10 +164,6 @@ function hasVulnerability(values, pattern) {
   return normalizedVulnerabilities(values).some((value) => value.includes(pattern));
 }
 
-function isTerminalHouseholdStatus(status) {
-  return ['decamped', 'returned home'].includes(String(status || '').trim().toLowerCase());
-}
-
 function ageInYears(person) {
   const unit = String(person.ageUnit || 'Years').toLowerCase();
   const normalizedAgeValue = Number(person.ageValue);
@@ -248,7 +244,9 @@ function personDromicRow(person, household, isHead) {
     row[26 + sexOffset] = 1;
   }
 
-  row[0] = person.name || person.head_name || person.full_name || household.name || household.head_name || 'Unnamed';
+  row[0] = formatDromicPersonName(
+    person.name || person.head_name || person.full_name || household.name || household.head_name
+  );
   return row;
 }
 
@@ -262,6 +260,17 @@ function normalizePersonName(value) {
 
 function normalizeEntityId(value) {
   return String(value || '').trim().toLowerCase();
+}
+
+function formatDromicPersonName(value) {
+  const name = String(value || '').trim().replace(/\s+/g, ' ');
+  if (!name) return 'Unnamed';
+  if (name.includes(',')) {
+    const [surname, ...givenNames] = name.split(',').map((part) => part.trim()).filter(Boolean);
+    return givenNames.length ? `${surname}, ${givenNames.join(' ')}` : surname;
+  }
+  const parts = name.split(' ');
+  return parts.length > 1 ? `${parts.pop()}, ${parts.join(' ')}` : name;
 }
 
 function mergeHouseholdMembers(currentMembers = [], placementMembers = []) {
@@ -382,19 +391,17 @@ function buildDromicRows(households) {
       for (let column = 22; column < DROMIC_COLUMN_COUNT; column += 1) headRow[column] = 0;
     }
     const personRows = [
-      headRow,
+      ...(headPresent ? [headRow] : []),
       ...presentMembers.map((member) => personDromicRow(member, { ...household, members }, false)),
     ];
     peopleCount += Number(headPresent) + presentMembers.length;
-    const familyRow = [...personRows[0]];
-
-    personRows.slice(1).forEach((personRow) => {
+    const householdRow = [...headRow];
+    personRows.filter((row) => row !== headRow).forEach((personRow) => {
       for (let column = 1; column < DROMIC_COLUMN_COUNT; column += 1) {
-        familyRow[column] += personRow[column];
+        householdRow[column] += personRow[column];
       }
     });
-
-    rows.push(familyRow);
+    rows.push(householdRow);
   });
 
   rows.sort((a, b) =>
@@ -674,7 +681,7 @@ export default function Reports() {
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [printError, setPrintError] = useState('');
   const [reportPage, setReportPage] = useState(1);
-  const [reportPageSize, setReportPageSize] = useState(10);
+  const [reportPageSize, setReportPageSize] = useState(5);
 
   useEffect(() => {
     let isCurrent = true;
@@ -733,10 +740,9 @@ export default function Reports() {
     const householdsById = new Map(
       households.map((household) => [normalizeEntityId(household.id), household])
     );
-    const activePlacements = placements
+    const placedHouseholds = placements
       .filter((placement) => (
-        placement.event_id === selectedEvent?.id &&
-        (selectedEvent?.status === 'Active' ? placement.status === 'Evacuated' : true)
+        placement.event_id === selectedEvent?.id
       ))
       .map((placement) => {
         const found = householdsById.get(normalizeEntityId(placement.household_id));
@@ -767,9 +773,9 @@ export default function Reports() {
       })
       .filter(Boolean);
 
-    if (selectedEvent?.status !== 'Active') return activePlacements;
+    if (selectedEvent?.status !== 'Active') return placedHouseholds;
 
-    const placedIds = new Set(activePlacements.map((household) => normalizeEntityId(household.id)));
+    const placedIds = new Set(placedHouseholds.map((household) => normalizeEntityId(household.id)));
     const unplacedActiveHouseholds = households
       .filter((household) => (
         household.evacueeStatus === 'Active' &&
@@ -792,7 +798,7 @@ export default function Reports() {
         },
       }));
 
-    return [...activePlacements, ...unplacedActiveHouseholds];
+    return [...placedHouseholds, ...unplacedActiveHouseholds];
   }, [placements, selectedEvent, households, centers]);
 
   // All evacuees placed in the selected evacuation center for the current operation
@@ -873,7 +879,6 @@ export default function Reports() {
           return Number.isFinite(createdAt) && createdAt >= placementStart && createdAt <= placementEnd;
         })
         .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-      const currentLog = operationLogs[0];
       const reportLog = operationLogs.find((log) => (
         filterByDateRange(log.createdAt, startDate, endDate)
       ));
@@ -884,9 +889,6 @@ export default function Reports() {
       );
 
       if (!reportLog && !includeUnloggedActiveHousehold) return;
-      if (selectedEvent?.status === 'Active' && household.evacueeStatus !== 'Active') return;
-      if (selectedEvent?.status === 'Active' && isTerminalHouseholdStatus(currentLog?.householdStatus)) return;
-      if (isTerminalHouseholdStatus(reportLog?.householdStatus)) return;
       if (
         reportLog?.membersAttendance?.length > 0 &&
         Number(reportLog.presentCount) === 0
@@ -988,10 +990,6 @@ export default function Reports() {
           <div>
             <span className="vin-reports-eyebrow">OFFICIAL DSWD INCIDENT REPORT</span>
             <h2>DROMIC Report</h2>
-            <p>
-              Active households assigned to this operation are included, using monitoring records
-              when available. A selected date range includes households with logs in that period.
-            </p>
           </div>
           <div className="dromic-actions">
             <button
@@ -1227,7 +1225,7 @@ export default function Reports() {
                   }}
                   aria-label="Rows per report page"
                 >
-                  {[10, 25, 50, 100].map((size) => (
+                  {[5, 10, 25, 50, 100].map((size) => (
                     <option key={size} value={size}>{size}</option>
                   ))}
                 </select>

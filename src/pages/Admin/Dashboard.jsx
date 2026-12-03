@@ -43,6 +43,7 @@ export default function Dashboard() {
   const { centers, refetch: refreshCenters } = useEvacuationCenters({ pollingIntervalMs: 0 });
   const { households, refresh: refreshHouseholds } = useHouseholds(centers, {
     fetchAll: true,
+    memberDataMode: 'count',
     evacueeStatus: 'Active',
     progressiveLoading: false,
     pollingIntervalMs: 0,

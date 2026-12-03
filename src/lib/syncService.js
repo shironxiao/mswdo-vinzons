@@ -87,8 +87,8 @@ export async function flushPendingMutations() {
             center_id: payload.centerId || null,
             room_id: roomId,
             stub_code: payload.stubCode,
-            stub_issued: Boolean(payload.stubIssued),
-            stub_issued_at: payload.stubIssued ? new Date().toISOString() : null,
+            stub_issued: false,
+            stub_issued_at: null,
           })
           .select()
           .single();
@@ -167,7 +167,6 @@ export async function flushPendingMutations() {
         const { error: householdUpdateError } = await supabase
           .from('households')
           .update({
-            stub_code: stubCode,
             stub_issued: true,
             stub_issued_at: issuedAt,
             updated_at: issuedAt,
@@ -184,7 +183,6 @@ export async function flushPendingMutations() {
         if (localHH) {
           await db.households.update(householdId, {
             stubIssued: true,
-            stubCode,
             stubIssuedAt: issuedAt,
             updatedAt: issuedAt,
           });

@@ -47,6 +47,7 @@ export default function RoomPlacement() {
   const { filterCenter, setFilterCenter, defaultFilterCenter } = useAdminCenterFilter(centers);
   const { households, refresh: refreshHouseholds } = useHouseholds(centers, {
     fetchAll: true,
+    memberDataMode: 'room',
     pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
   });
   const { rooms: dbRooms, refresh: refreshRooms } = useRooms(centers, {
@@ -62,7 +63,7 @@ export default function RoomPlacement() {
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [selectedRoom, setSelectedRoom] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
+  const [pageSize, setPageSize] = useState(5);
 
   /* Transfer Modal State */
   const [transferTarget, setTransferTarget] = useState(null);
@@ -598,6 +599,7 @@ export default function RoomPlacement() {
                   setCurrentPage(1);
                 }}
               >
+                <option value={5}>5</option>
                 <option value={10}>10</option>
                 <option value={25}>25</option>
                 <option value={50}>50</option>

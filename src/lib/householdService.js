@@ -288,6 +288,7 @@ export function getEventRoomPlacementsWithHouseholdFallback(
       household.centerId &&
       (
         (household.roomId && household.room && household.room.trim().toLowerCase() !== 'unassigned') ||
+        household.hasAssignedMemberRoom ||
         household.members?.some((member) => member.roomId || member.room_id)
       ) &&
       !placedHouseholdIds.has(household.id)
@@ -394,6 +395,12 @@ function getHouseholdStubCode(stubCode, householdCode, householdId) {
   return `STB-${String(householdId).replace(/-/g, '').toUpperCase()}`;
 }
 
+function generateReliefIssueCode() {
+  const token = globalThis.crypto?.randomUUID?.().replace(/-/g, '') ||
+    Math.random().toString(36).slice(2);
+  return `RLF-${Date.now().toString(36).toUpperCase()}-${token.slice(0, 8).toUpperCase()}`;
+}
+
 function normalizeHouseholdMember(member) {
   const memberProfile = Array.isArray(member.profile) ? member.profile[0] : member.profile;
   return {
@@ -428,7 +435,7 @@ function normalizeHouseholdMember(member) {
 /**
  * Normalizes raw Supabase joined records into the shape used across Mobile and Admin components
  */
-export function normalizeHousehold(row, centersList = []) {
+export function normalizeHousehold(row, centersList = [], includeMemberDetails = true) {
   if (!row) return null;
   const profile = Array.isArray(row.profile) ? row.profile[0] : row.profile;
 
@@ -449,27 +456,30 @@ export function normalizeHousehold(row, centersList = []) {
   const roomName = row.room?.room_name || 'Unassigned';
   const centerId = row.center_id || row.center?.id || null;
   const roomId = row.room_id || row.room?.id || null;
-  const members = Array.isArray(row.members)
-    ? row.members.map(normalizeHouseholdMember)
+  const memberRows = Array.isArray(row.members) ? row.members : [];
+  const headNameClean = (row.head_name || '').trim().toLowerCase();
+  const headIncludedInMembers = memberRows.some((member) =>
+    member.is_household_head ||
+    member.isHead ||
+    (member.relationship_to_head && String(member.relationship_to_head).trim().toLowerCase() === 'head') ||
+    (member.relationship && String(member.relationship).trim().toLowerCase() === 'head') ||
+    ((member.full_name || member.name) && headNameClean &&
+      String(member.full_name || member.name).trim().toLowerCase() === headNameClean)
+  );
+  const hasAssignedMemberRoom = memberRows.some((member) => member.room_id || member.roomId);
+  const members = includeMemberDetails
+    ? memberRows.map(normalizeHouseholdMember)
     : [];
   const storedStatus = String(row.evacuee_status || '').trim().toLowerCase();
-  const hasAssignedMemberRoom = members.some((member) => member.roomId);
   const evacueeStatus = storedStatus === 'decamped' || storedStatus === 'returned home'
     ? 'Decamped'
     : isAssignedToRoom(centerId, roomId) || (centerId && hasAssignedMemberRoom)
       ? 'Active'
       : 'Not Active';
 
-  const headNameClean = (row.head_name || '').trim().toLowerCase();
-  const headIncludedInMembers = members.some((m) =>
-    m.isHead ||
-    (m.relationship && String(m.relationship).trim().toLowerCase() === 'head') ||
-    (m.name && headNameClean && m.name.trim().toLowerCase() === headNameClean)
-  );
-
   const familyCount = headIncludedInMembers
-    ? Math.max(1, members.length)
-    : (members.length > 0 ? 1 + members.length : 1);
+    ? Math.max(1, memberRows.length)
+    : (memberRows.length > 0 ? 1 + memberRows.length : 1);
 
   return {
     id: row.id,
@@ -481,6 +491,8 @@ export function normalizeHousehold(row, centersList = []) {
     barangay: row.barangay || 'Unassigned',
     purok: row.purok || 'Unassigned',
     evacueeStatus,
+    evacueeStatusRaw: row.evacuee_status || '',
+    hasAssignedMemberRoom,
     vulnerabilities: Array.isArray(row.vulnerabilities) ? row.vulnerabilities : [],
     center: centerName,
     centerId,
@@ -552,6 +564,94 @@ export const HOUSEHOLD_SUMMARY_SELECT = `
   room:rooms ( id, room_name ),
   profile:household_profiles ( gov_assistance_availed ),
   members:household_members ( id, full_name, age, age_value, age_unit, sex, category, relationship_to_head, is_household_head, room_id, room:rooms ( id, room_name ), vulnerabilities, profile:household_member_profiles ( gov_assistance_availed ) )
+`;
+
+export const HOUSEHOLD_LIST_SELECT = `
+  id,
+  household_code,
+  head_name,
+  head_age,
+  head_sex,
+  head_occupation,
+  barangay,
+  purok,
+  evacuee_status,
+  vulnerabilities,
+  center_id,
+  room_id,
+  stub_code,
+  stub_issued,
+  stub_issued_at,
+  created_at,
+  center:evacuation_centers!households_center_id_fkey ( id, name, location ),
+  room:rooms ( id, room_name ),
+  members:household_members ( id, is_household_head, room_id )
+`;
+
+export const HOUSEHOLD_ROOM_SELECT = `
+  id,
+  household_code,
+  head_name,
+  head_age,
+  head_sex,
+  head_occupation,
+  barangay,
+  purok,
+  evacuee_status,
+  vulnerabilities,
+  center_id,
+  room_id,
+  stub_code,
+  stub_issued,
+  stub_issued_at,
+  created_at,
+  center:evacuation_centers!households_center_id_fkey ( id, name, location ),
+  room:rooms ( id, room_name ),
+  members:household_members ( id, full_name, relationship_to_head, is_household_head, room_id, room:rooms ( room_name ) )
+`;
+
+export const HOUSEHOLD_PLACEMENT_SELECT = `
+  id,
+  household_code,
+  head_name,
+  head_age,
+  head_sex,
+  head_occupation,
+  barangay,
+  purok,
+  evacuee_status,
+  vulnerabilities,
+  center_id,
+  room_id,
+  stub_code,
+  stub_issued,
+  stub_issued_at,
+  created_at,
+  center:evacuation_centers!households_center_id_fkey ( id, name, location ),
+  room:rooms ( id, room_name )
+`;
+
+export const HOUSEHOLD_REPORT_SELECT = `
+  id,
+  household_code,
+  head_name,
+  head_age,
+  head_sex,
+  head_occupation,
+  barangay,
+  purok,
+  evacuee_status,
+  vulnerabilities,
+  center_id,
+  room_id,
+  stub_code,
+  stub_issued,
+  stub_issued_at,
+  created_at,
+  center:evacuation_centers!households_center_id_fkey ( id, name, location ),
+  room:rooms ( id, room_name ),
+  profile:household_profiles ( gov_assistance_availed ),
+  members:household_members ( id, full_name, age, age_value, age_unit, sex, category, relationship_to_head, occupation, is_household_head, room_id, room:rooms ( id, room_name ), vulnerabilities, profile:household_member_profiles ( gov_assistance_availed ) )
 `;
 
 export const HOUSEHOLD_JOIN_SELECT = HOUSEHOLD_SUMMARY_SELECT;
@@ -1380,16 +1480,26 @@ export async function searchHouseholdsFromDatabase(query, centersList = [], limi
 export function useHouseholds(centersList = [], {
   centerId = null,
   fetchAll = false,
+  memberDataMode = 'full',
   pollingIntervalMs = 30000,
   evacueeStatus = null,
   progressiveLoading = true,
 } = {}) {
-  const cacheScope = centerId || (fetchAll ? 'all' : 'first-page');
+  if (!['full', 'room', 'count'].includes(memberDataMode)) {
+    throw new Error(`Unsupported household member data mode: ${memberDataMode}`);
+  }
+  const cacheScope = `${centerId || (fetchAll ? 'all' : 'first-page')}:${memberDataMode}`;
   const cacheKey = evacueeStatus ? `${cacheScope}:status:${evacueeStatus}` : cacheScope;
+  const householdSelect = memberDataMode === 'full'
+    ? HOUSEHOLD_SUMMARY_SELECT
+    : memberDataMode === 'room'
+      ? HOUSEHOLD_ROOM_SELECT
+      : HOUSEHOLD_LIST_SELECT;
+  const includeMemberDetails = memberDataMode !== 'count';
   const cachedHouseholds = householdRowsCache.get(cacheKey);
   const [households, setHouseholds] = useState(() => (
     cachedHouseholds
-      ? cachedHouseholds.rows.map((row) => normalizeHousehold(row, centersList)).filter(Boolean)
+      ? cachedHouseholds.rows.map((row) => normalizeHousehold(row, centersList, includeMemberDetails)).filter(Boolean)
       : []
   ));
   const [totalCount, setTotalCount] = useState(cachedHouseholds?.totalCount || 0);
@@ -1460,7 +1570,7 @@ export function useHouseholds(centersList = [], {
       cached?.complete &&
       Date.now() - cached.updatedAt < ADMIN_DATA_CACHE_TTL_MS
     ) {
-      setHouseholds(cached.rows.map((row) => normalizeHousehold(row, centersList)).filter(Boolean));
+      setHouseholds(cached.rows.map((row) => normalizeHousehold(row, centersList, includeMemberDetails)).filter(Boolean));
       hasLoadedHouseholdsRef.current = true;
       setTotalCount(cached.totalCount);
       setLoading(false);
@@ -1491,7 +1601,7 @@ export function useHouseholds(centersList = [], {
       const fetchHouseholdBatch = async (from) => {
         let householdsQuery = supabase
           .from('households')
-          .select(HOUSEHOLD_SUMMARY_SELECT)
+          .select(householdSelect)
           .order('created_at', { ascending: false });
         if (centerId) householdsQuery = householdsQuery.eq('center_id', centerId);
         if (evacueeStatus) householdsQuery = householdsQuery.eq('evacuee_status', evacueeStatus);
@@ -1510,7 +1620,7 @@ export function useHouseholds(centersList = [], {
           complete,
           updatedAt: complete ? Date.now() : 0,
         });
-        setHouseholds(householdRows.map((row) => normalizeHousehold(row, centersList)).filter(Boolean));
+        setHouseholds(householdRows.map((row) => normalizeHousehold(row, centersList, includeMemberDetails)).filter(Boolean));
       };
 
       if (isInitialLoad && !cached?.rows?.length && progressiveLoading) publishRows();
@@ -1549,7 +1659,7 @@ export function useHouseholds(centersList = [], {
       });
 
       const firstNormalized = householdRows
-        .map((row) => normalizeHousehold(row, centersList))
+        .map((row) => normalizeHousehold(row, centersList, includeMemberDetails))
         .filter(Boolean);
 
       hasLoadedHouseholdsRef.current = true;
@@ -1559,10 +1669,11 @@ export function useHouseholds(centersList = [], {
       setIsLoadingMore(false);
       setError(null);
 
-      // Async cache in Dexie for offline use
-      try {
-        db.households.bulkPut(firstNormalized).catch(() => {});
-      } catch {}
+      if (memberDataMode === 'full') {
+        try {
+          db.households.bulkPut(firstNormalized).catch(() => {});
+        } catch {}
+      }
     } catch (err) {
       if (requestId !== fetchSequence.current) return;
       console.warn('Network issue in fetchHouseholds, checking Dexie cache:', err?.message || err);
@@ -1589,6 +1700,9 @@ export function useHouseholds(centersList = [], {
     centerId,
     fetchAll,
     cacheKey,
+    householdSelect,
+    memberDataMode,
+    includeMemberDetails,
     evacueeStatus,
     fetchOfflineRows,
     progressiveLoading,
@@ -1674,8 +1788,8 @@ export function useEventRoomPlacements(eventId, {
   pollingIntervalMs = 30000,
 } = {}) {
   const householdSelect = includeMemberAgeDetails
-    ? HOUSEHOLD_DETAIL_SELECT
-    : HOUSEHOLD_SUMMARY_SELECT;
+    ? HOUSEHOLD_REPORT_SELECT
+    : HOUSEHOLD_PLACEMENT_SELECT;
   const cacheKey = `${eventId || 'none'}:${centerId || 'all'}:${includeMemberAgeDetails ? 'details' : 'summary'}`;
   const [placementState, setPlacementState] = useState(() => ({
     cacheKey,
@@ -1850,8 +1964,8 @@ export async function createHousehold(formData, centersList = [], eventId = null
       centerId,
       roomId: null,
       stubCode,
-      stubIssued: Boolean(formData.stubIssued),
-      stubIssuedAt: formData.stubIssued ? new Date().toISOString() : null,
+      stubIssued: false,
+      stubIssuedAt: null,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       members: Array.isArray(formData.members) ? formData.members : [],
@@ -1862,6 +1976,8 @@ export async function createHousehold(formData, centersList = [], eventId = null
       await db.households.put(localHousehold);
       await queuePendingMutation('CREATE_HOUSEHOLD', 'households', {
         ...formData,
+        stubIssued: false,
+        stubIssuedAt: null,
         tempId,
         householdCode,
         stubCode,
@@ -1919,8 +2035,8 @@ export async function createHousehold(formData, centersList = [], eventId = null
         center_id: centerId,
         room_id: roomId,
         stub_code: stubCode,
-        stub_issued: Boolean(formData.stubIssued),
-        stub_issued_at: formData.stubIssued ? new Date().toISOString() : null,
+        stub_issued: false,
+        stub_issued_at: null,
       })
       .select()
       .single();
@@ -1965,20 +2081,6 @@ export async function createHousehold(formData, centersList = [], eventId = null
       });
       if (placementError) {
         console.error('Household saved, but its evacuation placement could not be recorded:', placementError);
-      }
-    }
-
-    if (centerId && formData.stubIssued) {
-      const activeEventId = eventId && eventId !== 'default-active-event' ? eventId : null;
-      const { error: stubError } = await supabase.from('relief_goods_stubs').insert({
-        household_id: insertedH.id,
-        event_id: activeEventId,
-        stub_code: stubCode,
-        stub_issued: true,
-        stub_issued_at: insertedH.stub_issued_at || new Date().toISOString(),
-      });
-      if (stubError) {
-        console.error('Household saved, but its relief stub record could not be created:', stubError);
       }
     }
 
@@ -2028,8 +2130,8 @@ export async function createHousehold(formData, centersList = [], eventId = null
       centerId,
       roomId: null,
       stubCode,
-      stubIssued: Boolean(formData.stubIssued),
-      stubIssuedAt: formData.stubIssued ? new Date().toISOString() : null,
+      stubIssued: false,
+      stubIssuedAt: null,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       members: Array.isArray(formData.members) ? formData.members : [],
@@ -2040,6 +2142,8 @@ export async function createHousehold(formData, centersList = [], eventId = null
       await db.households.put(localHousehold);
       await queuePendingMutation('CREATE_HOUSEHOLD', 'households', {
         ...formData,
+        stubIssued: false,
+        stubIssuedAt: null,
         tempId,
         householdCode,
         stubCode,
@@ -2549,7 +2653,7 @@ export async function getHouseholdReliefHistory(householdId) {
 export async function persistReliefStubIssue({ householdId, eventId = null, stubCode, issuedAt }) {
   let existingQuery = supabase
     .from('relief_goods_stubs')
-    .select('id')
+    .select('id, stub_code')
     .eq('household_id', householdId)
     .eq('stub_issued', true)
     .eq('stub_issued_at', issuedAt);
@@ -2562,18 +2666,28 @@ export async function persistReliefStubIssue({ householdId, eventId = null, stub
   if (lookupError) throw lookupError;
   if (existing) return existing;
 
-  const { data, error } = await supabase
+  const insertIssue = (issueCode) => supabase
     .from('relief_goods_stubs')
     .insert({
       household_id: householdId,
       event_id: eventId || null,
-      stub_code: stubCode,
+      stub_code: issueCode,
       stub_issued: true,
       stub_issued_at: issuedAt,
     })
-    .select('id')
+    .select('id, stub_code')
     .single();
 
+  const { data, error } = await insertIssue(stubCode);
+  const errorText = `${error?.message || ''} ${error?.details || ''}`;
+  if (
+    error?.code === '23505' &&
+    errorText.includes('relief_goods_stubs_stub_code_key')
+  ) {
+    const retry = await insertIssue(generateReliefIssueCode());
+    if (retry.error) throw retry.error;
+    return retry.data;
+  }
   if (error) throw error;
   return data;
 }
@@ -2583,17 +2697,14 @@ export async function persistReliefStubIssue({ householdId, eventId = null, stub
  */
 export async function issueHouseholdStub(id, eventId = null) {
   const issuedAt = new Date().toISOString();
-
-  let localStubCode = `STB-${String(Date.now()).slice(-6)}`;
+  const issueCode = generateReliefIssueCode();
   let previousLocalHousehold = null;
   try {
     const localHH = await db.households.get(id);
     if (localHH) {
       previousLocalHousehold = localHH;
-      localStubCode = getHouseholdStubCode(localHH.stubCode, localHH.householdCode, localHH.id);
       await db.households.update(id, {
         stubIssued: true,
-        stubCode: localStubCode,
         stubIssuedAt: issuedAt,
         updatedAt: issuedAt,
       });
@@ -2605,54 +2716,50 @@ export async function issueHouseholdStub(id, eventId = null) {
   if (!isOnline()) {
     await queuePendingMutation('ISSUE_STUB', 'households', {
       householdId: id,
-      stubCode: localStubCode,
+      stubCode: issueCode,
       issuedAt,
       eventId,
     });
     notifyHouseholdChanges();
-    return { id, stub_code: localStubCode, stub_issued: true, issuedAt, isOffline: true };
+    return { id, stub_code: issueCode, stub_issued: true, issuedAt, isOffline: true };
   }
 
   let previousCloudHousehold = null;
   let cloudHouseholdUpdated = false;
-  let stubCode = localStubCode;
   try {
     const { data: currentHH, error: fetchErr } = await supabase
       .from('households')
-      .select('id, household_code, stub_code, stub_issued, stub_issued_at')
+      .select('id, stub_issued, stub_issued_at')
       .eq('id', id)
       .single();
 
     if (fetchErr) throw fetchErr;
     previousCloudHousehold = currentHH;
 
-    stubCode = getHouseholdStubCode(
-      currentHH?.stub_code,
-      currentHH?.household_code,
-      currentHH?.id
-    );
-
     const { data, error } = await supabase
       .from('households')
       .update({
-        stub_code: stubCode,
         stub_issued: true,
         stub_issued_at: issuedAt,
         updated_at: issuedAt,
       })
       .eq('id', id)
-      .select('id, stub_code')
+      .select('id')
       .single();
 
     if (error) throw error;
     cloudHouseholdUpdated = true;
 
-    await persistReliefStubIssue({ householdId: id, eventId, stubCode, issuedAt });
+    const issueRecord = await persistReliefStubIssue({
+      householdId: id,
+      eventId,
+      stubCode: issueCode,
+      issuedAt,
+    });
 
     try {
       await db.households.update(id, {
         stubIssued: true,
-        stubCode,
         stubIssuedAt: issuedAt,
         updatedAt: issuedAt,
       });
@@ -2661,24 +2768,23 @@ export async function issueHouseholdStub(id, eventId = null) {
     }
 
     notifyHouseholdChanges();
-    return { ...data, issuedAt };
+    return { ...data, stub_code: issueRecord.stub_code || issueCode, issuedAt };
   } catch (err) {
     if (isNetworkFailure(err)) {
       await queuePendingMutation('ISSUE_STUB', 'households', {
         householdId: id,
-        stubCode,
+        stubCode: issueCode,
         issuedAt,
         eventId,
       });
       notifyHouseholdChanges();
-      return { id, stub_code: stubCode, stub_issued: true, issuedAt, isOffline: true };
+      return { id, stub_code: issueCode, stub_issued: true, issuedAt, isOffline: true };
     }
 
     if (cloudHouseholdUpdated && previousCloudHousehold) {
       const { error: rollbackError } = await supabase
         .from('households')
         .update({
-          stub_code: previousCloudHousehold.stub_code,
           stub_issued: previousCloudHousehold.stub_issued,
           stub_issued_at: previousCloudHousehold.stub_issued_at,
         })
@@ -2692,7 +2798,6 @@ export async function issueHouseholdStub(id, eventId = null) {
       try {
         await db.households.update(id, {
           stubIssued: previousLocalHousehold.stubIssued,
-          stubCode: previousLocalHousehold.stubCode,
           stubIssuedAt: previousLocalHousehold.stubIssuedAt,
           updatedAt: previousLocalHousehold.updatedAt,
         });
@@ -2709,7 +2814,7 @@ export async function issueHouseholdStub(id, eventId = null) {
 /**
  * Check-in an existing household into an evacuation center & room for a disaster event
  */
-export async function checkInHousehold({ householdId, centerId, roomId, roomName = null, eventId = null, stubCode = null }) {
+export async function checkInHousehold({ householdId, centerId, roomId, roomName = null, eventId = null }) {
   const { data: existingPlacement, error: existingPlacementError } = await supabase
     .from('room_placements')
     .select('id')
@@ -2747,7 +2852,6 @@ export async function checkInHousehold({ householdId, centerId, roomId, roomName
 
   if (!centerId || !resolvedRoomId) throw new Error('Select an evacuation center and room before checking in.');
 
-  const code = stubCode || `STB-${String(Date.now()).slice(-6)}`;
   const { data: placement, error: placementError } = await supabase
     .from('room_placements')
     .insert({
@@ -2768,8 +2872,6 @@ export async function checkInHousehold({ householdId, centerId, roomId, roomName
     .update({
       center_id: centerId,
       room_id: resolvedRoomId,
-      stub_code: code,
-      stub_issued: false,
       evacuee_status: 'Active',
       updated_at: new Date().toISOString(),
     })
@@ -2785,7 +2887,7 @@ export async function checkInHousehold({ householdId, centerId, roomId, roomName
   }
 
   notifyHouseholdChanges();
-  return { success: true, stubCode: code };
+  return { success: true };
 }
 
 /**

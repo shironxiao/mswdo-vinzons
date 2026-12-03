@@ -10,82 +10,114 @@ export default function QrScannerModal({
   const instanceRef = useRef(null);
   const isStoppingRef = useRef(false);
   const onScanRef = useRef(onScan);
-  onScanRef.current = onScan;
+  const disposePromiseRef = useRef(null);
+  const disposeScannerRef = useRef(null);
+  const startPromiseRef = useRef(null);
 
   const [manualCode, setManualCode] = useState('');
   const [cameraError, setCameraError] = useState(null);
 
   useEffect(() => {
+    onScanRef.current = onScan;
+  }, [onScan]);
+
+  useEffect(() => {
     let isMounted = true;
-    let scanner = null;
+    const previousDispose = disposePromiseRef.current;
+    disposePromiseRef.current = null;
+    isStoppingRef.current = false;
 
-    const stopScanner = async (inst) => {
+    const disposeScanner = async (inst) => {
       if (!inst) return;
-      try {
-        // State 2 is SCANNING in Html5QrcodeScannerState
-        if (typeof inst.getState === 'function' && inst.getState() === 2) {
-          await inst.stop();
-        }
-      } catch (err) {
-        // Silently catch camera stop race errors
-      }
-    };
+      if (disposePromiseRef.current) return disposePromiseRef.current;
 
-    import('html5-qrcode')
-      .then(({ Html5Qrcode }) => {
+      disposePromiseRef.current = (async () => {
+        try {
+          await startPromiseRef.current;
+        } catch {
+          // A failed camera start still needs its scanner view cleared.
+        }
+
+        try {
+          if (typeof inst.getState === 'function' && inst.getState() === 2) {
+            await inst.stop();
+          }
+        } catch (err) {
+          console.warn('Could not stop the QR scanner cleanly:', err);
+        }
+
+        try {
+          inst.clear();
+        } catch (err) {
+          console.warn('Could not clear the QR scanner view:', err);
+        }
+      })();
+      return disposePromiseRef.current;
+    };
+    disposeScannerRef.current = disposeScanner;
+
+    const startScanner = async () => {
+      try {
+        await previousDispose;
+        if (!isMounted) return;
+        const { Html5Qrcode } = await import('html5-qrcode');
         if (!isMounted) return;
         const container = document.getElementById('qr-reader-el');
         if (!container) return;
 
-        scanner = new Html5Qrcode('qr-reader-el');
+        const scanner = new Html5Qrcode('qr-reader-el');
         instanceRef.current = scanner;
 
-        return scanner.start(
+        const startPromise = scanner.start(
           { facingMode: 'environment' },
           { fps: 10, qrbox: { width: 220, height: 220 } },
           async (text) => {
             if (isStoppingRef.current) return;
             isStoppingRef.current = true;
-
-            // Safely stop the camera feed before triggering parent modal state changes
-            await stopScanner(scanner);
+            await disposeScanner(scanner);
 
             if (isMounted && onScanRef.current) {
               onScanRef.current(text);
             }
           },
-          () => {} // Frame-by-frame miss (normal)
+          () => {}
         );
-      })
-      .catch((err) => {
+        startPromiseRef.current = startPromise;
+        try {
+          await startPromise;
+        } finally {
+          if (startPromiseRef.current === startPromise) {
+            startPromiseRef.current = null;
+          }
+        }
+      } catch (err) {
         console.warn('QR camera error:', err);
         if (isMounted) {
           setCameraError(err.message || 'Unable to access camera. Please allow camera permissions or enter code manually.');
         }
-      });
+        await disposeScanner(instanceRef.current);
+      }
+    };
+
+    startScanner();
 
     return () => {
       isMounted = false;
       isStoppingRef.current = true;
+      disposeScannerRef.current = null;
       if (instanceRef.current) {
-        stopScanner(instanceRef.current);
+        disposeScanner(instanceRef.current);
         instanceRef.current = null;
       }
     };
   }, []); // Run ONCE on mount so stream is never recreated repeatedly
 
-  const handleManualSubmit = (e) => {
+  const handleManualSubmit = async (e) => {
     e.preventDefault();
     if (manualCode.trim()) {
       isStoppingRef.current = true;
-      if (instanceRef.current) {
-        try {
-          if (typeof instanceRef.current.getState === 'function' && instanceRef.current.getState() === 2) {
-            instanceRef.current.stop().catch(() => {});
-          }
-        } catch (_) {}
-      }
-      onScan(manualCode.trim());
+      await disposeScannerRef.current?.(instanceRef.current);
+      onScanRef.current?.(manualCode.trim());
     }
   };
 

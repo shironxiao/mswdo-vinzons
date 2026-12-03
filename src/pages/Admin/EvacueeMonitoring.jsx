@@ -29,7 +29,7 @@ import { useAdminCenterFilter } from '../../hooks/useAdminCenterFilter.js';
 import { useRegisterAdminRefresh } from '../../hooks/useRegisterAdminRefresh.js';
 import { ADMIN_POLLING_INTERVAL_MS } from '../../lib/adminRefreshConfig.js';
 
-const STATUSES = ['All Status', 'Present', 'For Follow-up', 'Transferred', 'Absent', 'Not Monitored'];
+const STATUSES = ['All Status', 'Present', 'For Follow-up', 'Transferred', 'Returned Home', 'Absent', 'Not Monitored'];
 const MONITORING_FILTER_STORAGE_KEY = 'vinzons-admin-evacuee-monitoring-filters';
 const DEFAULT_MONITORING_FILTERS = {
   center: 'All Centers',
@@ -65,12 +65,11 @@ function readMonitoringFilterPreferences() {
   }
 }
 
-function getLatestActiveOperationPlacements(placements, eventId) {
+function getLatestEventPlacements(placements, eventId) {
   const latestByHousehold = new Map();
   placements
     .filter((placement) => (
       placement.event_id === eventId &&
-      placement.status === 'Evacuated' &&
       placement.household_id &&
       placement.center_id
     ))
@@ -119,7 +118,9 @@ function getMonitoringMembers(household) {
         name,
         isHead: Boolean(
           member?.isHead ||
-          String(member?.relationship || '').trim().toLowerCase() === 'head'
+          member?.is_household_head ||
+          String(member?.relationship || member?.relationship_to_head || member?.relationshipToHead || '')
+            .trim().toLowerCase() === 'head'
         ),
         roomId: typeof member === 'object' && member ? member.roomId || null : null,
       };
@@ -128,8 +129,9 @@ function getMonitoringMembers(household) {
 
   const headName = String(household.name || '').trim();
   if (headName) {
+    const normalizedHeadName = headName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
     const headMember = members.find((member) => member.isHead) ||
-      members.find((member) => member.name.toLowerCase() === headName.toLowerCase());
+      members.find((member) => member.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '') === normalizedHeadName);
     if (headMember) {
       headMember.isHead = true;
     } else {
@@ -171,6 +173,7 @@ export default function EvacueeMonitoring() {
   } = useAdminCenterFilter(centers);
   const { households, refresh: refreshHouseholds } = useHouseholds(centers, {
     fetchAll: true,
+    memberDataMode: 'count',
     pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
   });
   const { placements, refresh: refreshPlacements } = useEventRoomPlacements(
@@ -186,7 +189,7 @@ export default function EvacueeMonitoring() {
     [placements, households, selectedEvent]
   );
   const currentOperationPlacements = useMemo(
-    () => getLatestActiveOperationPlacements(operationPlacements, selectedEvent?.id),
+    () => getLatestEventPlacements(operationPlacements, selectedEvent?.id),
     [operationPlacements, selectedEvent?.id]
   );
   const legacyActiveHouseholds = useMemo(
@@ -237,7 +240,7 @@ export default function EvacueeMonitoring() {
       };
     });
   };
-  const [pageSize, setPageSize] = useState(10);
+  const [pageSize, setPageSize] = useState(5);
 
   useEffect(() => {
     try {
@@ -280,13 +283,10 @@ export default function EvacueeMonitoring() {
     const placedHouseholdIds = new Set(
       eventPlacements.map((placement) => placement.household_id).filter(Boolean)
     );
-    const activePlacements = eventPlacements
+    const placedHouseholds = eventPlacements
       .map((placement) => {
         const household = households.find((item) => item.id === placement.household_id);
-        if (!household || (
-          selectedEvent?.status === 'Active' &&
-          household.evacueeStatus !== 'Active'
-        )) return null;
+        if (!household) return null;
         const center = centers.find((item) => item.id === placement.center_id);
         return {
           ...household,
@@ -296,7 +296,7 @@ export default function EvacueeMonitoring() {
       })
       .filter(Boolean);
 
-    if (selectedEvent?.status !== 'Active') return activePlacements;
+    if (selectedEvent?.status !== 'Active') return placedHouseholds;
 
     const unplacedActiveHouseholds = legacyActiveHouseholds
       .filter((household) => !placedHouseholdIds.has(household.id))
@@ -312,7 +312,7 @@ export default function EvacueeMonitoring() {
         },
       }));
 
-    return [...activePlacements, ...unplacedActiveHouseholds];
+    return [...placedHouseholds, ...unplacedActiveHouseholds];
   }, [
     placements,
     currentOperationPlacements,
@@ -333,7 +333,9 @@ export default function EvacueeMonitoring() {
         const time = new Date(log.createdAt).getTime();
         const checkedInAt = placement.check_in_at ? new Date(placement.check_in_at).getTime() : 0;
         const checkedOutAt = placement.check_out_at ? new Date(placement.check_out_at).getTime() : Infinity;
-        return time >= checkedInAt && time <= checkedOutAt;
+        return time >= checkedInAt && (
+          time <= checkedOutAt || isTerminalHouseholdStatus(log.householdStatus)
+        );
       });
 
       const centerObj = centers.find((c) => c.displayName === h.center || isCenterMatch(h.center, c.displayName, centers));
@@ -342,14 +344,11 @@ export default function EvacueeMonitoring() {
         : 'EVAC';
 
       const allMembers = getMonitoringMembers(h);
-      const totalCount = allMembers.length || 1;
+      const totalCount = Number(h.familyCount) || allMembers.length || 1;
+      const returnedHome = [h.evacueeStatusRaw, h.evacueeStatus, latestLog?.householdStatus]
+        .some(isTerminalHouseholdStatus);
 
       if (latestLog) {
-        if (
-          selectedEvent?.status === 'Active' &&
-          isTerminalHouseholdStatus(latestLog.householdStatus)
-        ) return null;
-
         return {
           id: latestLog.id || `LOG-${h.id}`,
           household: h,
@@ -379,7 +378,7 @@ export default function EvacueeMonitoring() {
                 hour12: true,
               })
             : 'Today',
-          status: latestLog.householdStatus || 'Present',
+          status: returnedHome ? 'Returned Home' : (latestLog.householdStatus || 'Present'),
           remarks: latestLog.remarks,
           membersAttendance: latestLog.membersAttendance || [],
           rawLog: latestLog,
@@ -408,13 +407,13 @@ export default function EvacueeMonitoring() {
         checkedBy: null,
         monitoringInterval: null,
         time: 'Not monitored',
-        status: 'Not Monitored',
+        status: returnedHome ? 'Returned Home' : 'Not Monitored',
         remarks: null,
         membersAttendance: [],
         rawLog: null,
       };
     }).filter(Boolean);
-  }, [eventHouseholds, logs, centers, selectedEvent?.status]);
+  }, [eventHouseholds, logs, centers]);
 
   const decampedOperationHouseholds = useMemo(() => {
     if (selectedEvent?.status !== 'Active' || !selectedEvent.id) return [];
@@ -517,6 +516,7 @@ export default function EvacueeMonitoring() {
         (filterStatus === 'Present' && (m.status === 'Present' || m.status === 'Recorded' || m.status === 'Complete')) ||
         (filterStatus === 'For Follow-up' && (m.status === 'For Follow-up' || m.status === 'Pending')) ||
         (filterStatus === 'Transferred' && (m.status === 'Transferred' || m.status === 'Decamped')) ||
+        (filterStatus === 'Returned Home' && String(m.status).trim().toLowerCase() === 'returned home') ||
         (filterStatus === 'Absent' && m.status === 'Absent') ||
         (filterStatus === 'Not Monitored' && m.status === 'Not Monitored');
 
@@ -557,7 +557,7 @@ export default function EvacueeMonitoring() {
     };
   }, [filtered]);
   const decampedCount = useMemo(() => {
-    if (filterStatus !== 'All Status' && filterStatus !== 'Transferred') return 0;
+    if (!['All Status', 'Transferred', 'Returned Home'].includes(filterStatus)) return 0;
     const query = search.trim().toLowerCase();
     return decampedOperationHouseholds.filter((household) => {
       const matchCenter =
@@ -607,7 +607,6 @@ export default function EvacueeMonitoring() {
         record.household?.id,
         {
           startAt: placement?.check_in_at || null,
-          endAt: placement?.check_out_at || null,
           centersList: centers,
         }
       );
@@ -693,6 +692,14 @@ export default function EvacueeMonitoring() {
         </span>
       );
     }
+    if (String(status || '').trim().toLowerCase() === 'returned home') {
+      return (
+        <span className="vin-status-tag transferred">
+          <House size={13} style={{ marginRight: '4px' }} />
+          Returned Home
+        </span>
+      );
+    }
     if (status === 'Absent') {
       return (
         <span className="vin-status-tag absent">
@@ -719,24 +726,27 @@ export default function EvacueeMonitoring() {
         .filter((member) => member && member.name)
     : [];
   const householdMembersForAttendance = getMonitoringMembers(selectedRecord?.household || {});
-  const normalizeMemberName = (name) => String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const normalizeMemberName = (name) => String(name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, '');
   const loggedAttendanceById = new Map(
     loggedMemberAttendance
       .filter((member) => member.member_id)
       .map((member) => [member.member_id, member])
   );
-  const legacyAttendanceByName = new Map();
-  loggedMemberAttendance
-    .filter((member) => !member.member_id)
-    .forEach((member) => {
-      const key = normalizeMemberName(member.name);
-      const entries = legacyAttendanceByName.get(key) || [];
-      entries.push(member);
-      legacyAttendanceByName.set(key, entries);
-    });
+  const attendanceByName = new Map();
+  loggedMemberAttendance.forEach((member) => {
+    const key = normalizeMemberName(member.name);
+    if (!key) return;
+    const entries = attendanceByName.get(key) || [];
+    entries.push(member);
+    attendanceByName.set(key, entries);
+  });
   const matchedAttendance = new Set();
   const memberAttendanceEntries = householdMembersForAttendance.map((member) => {
-    const nameMatches = legacyAttendanceByName.get(normalizeMemberName(member.name)) || [];
+    const nameMatches = attendanceByName.get(normalizeMemberName(member.name)) || [];
     const loggedMember = (member.id && loggedAttendanceById.get(member.id)) ||
       nameMatches.find((entry) => !matchedAttendance.has(entry));
     if (loggedMember) matchedAttendance.add(loggedMember);
@@ -779,7 +789,7 @@ export default function EvacueeMonitoring() {
           <span className="vin-feature-eyebrow">DAILY VERIFICATION & HEADCOUNT</span>
           <h1 className="vin-feature-title">Evacuee Monitoring</h1>
           <p className="vin-feature-desc">
-            Track presence for {selectedEvent?.event_name || 'the selected operation'} across 2–3 hour inspection rounds.
+            Track presence for {selectedEvent?.event_name || 'the selected operation'}.
           </p>
         </div>
       </header>
@@ -1012,6 +1022,7 @@ export default function EvacueeMonitoring() {
                   setCurrentPage(1);
                 }}
               >
+                <option value={5}>5</option>
                 <option value={10}>10</option>
                 <option value={25}>25</option>
                 <option value={50}>50</option>
