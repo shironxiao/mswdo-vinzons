@@ -486,6 +486,7 @@ export const HOUSEHOLD_DETAIL_SELECT = `
   stub_issued,
   stub_issued_at,
   created_at,
+  updated_at,
   center:evacuation_centers!households_center_id_fkey ( id, name, location ),
   room:rooms ( id, room_name ),
   profile:household_profiles ( monthly_income, has_worked_dole, dole_employment_year, has_received_government_assistance, gov_assistance_availed, government_assistance_year, has_received_relief_assistance, other_income_source, flood_depth_level, characteristics_remarks ),

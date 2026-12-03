@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Bell,
   BellOff,
@@ -21,6 +21,7 @@ import { isOnline } from '../../lib/offlineDb.js';
 import { fetchBarangayEvacuationAssignments } from '../../lib/barangayEvacuationAssignments.js';
 import {
   downloadCenterOfflinePack,
+  getCenterHouseholdLatestUpdatedAt,
   getCenterOfflinePacks,
   removeCenterOfflinePack,
   clearAllOfflineData,
@@ -28,6 +29,12 @@ import {
   getSyncStatusSummary,
   buildCenterHouseholdFilter,
 } from '../../lib/syncService.js';
+import {
+  getOfflinePackDownloadJob,
+  isOfflinePackDownloadRunning,
+  startDownloadAllCenterPacks,
+  subscribeToOfflinePackDownloadJob,
+} from '../../lib/offlinePackDownloadManager.js';
 import { ConfirmModal } from '../../components/ConfirmModal.jsx';
 import './MobileCommon.css';
 import './MobileSubpages.css';
@@ -70,12 +77,14 @@ export default function MobileSettings() {
   const [offlinePacks, setOfflinePacks] = useState({});
   const [downloadingCenterId, setDownloadingCenterId] = useState('');
   const [downloadProgress, setDownloadProgress] = useState({ percent: 0, label: '' });
-  const [downloadAllProgress, setDownloadAllProgress] = useState(null);
+  const [downloadJob, setDownloadJob] = useState(getOfflinePackDownloadJob);
+  const [showDownloadDialog, setShowDownloadDialog] = useState(false);
   const [showAllCenters, setShowAllCenters] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null); // { type: 'center', center } | { type: 'all' }
 
   // Cloud household counts per center (for "not downloaded yet" cards)
   const [centerCounts, setCenterCounts] = useState({});
+  const [centerFreshness, setCenterFreshness] = useState({});
 
   // In-app alert / toast feedback
   const [feedback, setFeedback] = useState(null);
@@ -96,6 +105,15 @@ export default function MobileSettings() {
   useEffect(() => {
     loadOfflinePacks();
   }, [loadOfflinePacks]);
+
+  useEffect(() => {
+    const currentJob = getOfflinePackDownloadJob();
+    setDownloadJob(currentJob);
+    if (currentJob.status === 'running') setShowDownloadDialog(true);
+    return subscribeToOfflinePackDownloadJob(() => {
+      setDownloadJob(getOfflinePackDownloadJob());
+    });
+  }, []);
 
   // Load cloud household counts for undownloaded centers (all households in DB for each center)
   const loadCenterCounts = useCallback(async (packs = {}, centersArr = []) => {
@@ -143,6 +161,86 @@ export default function MobileSettings() {
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderedCenters?.length, Object.keys(offlinePacks || {}).join(',')]);
+
+  useEffect(() => {
+    if (!orderedCenters.length) return undefined;
+    let active = true;
+
+    const refreshFreshness = async () => {
+      if (!isOnline()) {
+        const offlineState = Object.fromEntries(orderedCenters.map((center) => [
+          center.id,
+          offlinePacks[center.id] ? 'offline' : 'not-downloaded',
+        ]));
+        if (active) setCenterFreshness(offlineState);
+        return;
+      }
+
+      if (active) {
+        setCenterFreshness((previous) => ({
+          ...previous,
+          ...Object.fromEntries(orderedCenters.map((center) => [center.id, 'checking'])),
+        }));
+      }
+
+      let assignments = [];
+      try {
+        assignments = await fetchBarangayEvacuationAssignments();
+      } catch (error) {
+        console.warn('Could not load center assignments for offline freshness check:', error);
+        if (active) {
+          setCenterFreshness(Object.fromEntries(orderedCenters.map((center) => [
+            center.id,
+            offlinePacks[center.id] ? 'check-failed' : 'not-downloaded',
+          ])));
+        }
+        return;
+      }
+
+      const results = await Promise.allSettled(orderedCenters.map(async (center) => {
+        const pack = offlinePacks[center.id];
+        if (!pack) return [center.id, 'not-downloaded'];
+        if (!pack.latestHouseholdUpdatedAt) {
+          return [center.id, Number(pack.householdCount) === 0 ? 'up-to-date' : 'update-required'];
+        }
+
+        const latestCloudUpdate = await getCenterHouseholdLatestUpdatedAt(center.id, orderedCenters, assignments);
+        if (!latestCloudUpdate) return [center.id, 'update-required'];
+        return [
+          center.id,
+          new Date(latestCloudUpdate) > new Date(pack.latestHouseholdUpdatedAt)
+            ? 'update-required'
+            : 'up-to-date',
+        ];
+      }));
+
+      if (!active) return;
+      const nextState = {};
+      results.forEach((result, index) => {
+        const centerId = orderedCenters[index].id;
+        nextState[centerId] = result.status === 'fulfilled'
+          ? result.value[1]
+          : 'check-failed';
+        if (result.status === 'rejected') {
+          console.warn(`Could not check offline data freshness for ${orderedCenters[index].displayName || orderedCenters[index].name}:`, result.reason);
+        }
+      });
+      setCenterFreshness(nextState);
+    };
+
+    refreshFreshness();
+    return () => {
+      active = false;
+    };
+  }, [orderedCenters, offlinePacks]);
+
+  const previousDownloadStatus = useRef(downloadJob.status);
+  useEffect(() => {
+    if (previousDownloadStatus.current === 'running' && downloadJob.status !== 'running') {
+      loadOfflinePacks();
+    }
+    previousDownloadStatus.current = downloadJob.status;
+  }, [downloadJob.status, loadOfflinePacks]);
 
   const showFeedback = (type, title, message) => {
     setFeedback({ type, title, message });
@@ -252,7 +350,7 @@ export default function MobileSettings() {
   };
 
   const handleDownloadCenter = async (center) => {
-    if (!center?.id || downloadingCenterId) return;
+    if (!center?.id || downloadingCenterId || isOfflinePackDownloadRunning()) return;
     setDownloadingCenterId(center.id);
     setDownloadProgress({ percent: 0, label: 'Starting download...' });
 
@@ -281,7 +379,7 @@ export default function MobileSettings() {
   };
 
   const handleDownloadAllCenters = async () => {
-    if (!orderedCenters.length || downloadingCenterId) return;
+    if (!orderedCenters.length || downloadingCenterId || isOfflinePackDownloadRunning()) return;
     if (!isOnline()) {
       showFeedback('info', 'Device Offline', 'Connect to WiFi or mobile data to download all center households.');
       return;
@@ -293,78 +391,13 @@ export default function MobileSettings() {
       return;
     }
 
-    const failedCenters = [];
     setShowAllCenters(true);
-    setDownloadAllProgress({ completed: 0, total: validCenters.length, percent: 0, label: 'Starting download...' });
-
-    try {
-      for (let index = 0; index < validCenters.length; index += 1) {
-        const center = validCenters[index];
-        const centerName = center.displayName || center.name || 'Evacuation Center';
-        setDownloadingCenterId(center.id);
-        setDownloadProgress({ percent: 0, label: '' });
-        setDownloadAllProgress({
-          completed: index,
-          total: validCenters.length,
-          percent: Math.round((index / validCenters.length) * 100),
-          label: `Downloading ${centerName} (${index + 1} of ${validCenters.length})`,
-        });
-
-        try {
-          await downloadCenterOfflinePack(center.id, centers, (progress) => {
-            const percent = Math.round(((index + progress.percent / 100) / validCenters.length) * 100);
-            setDownloadProgress({
-              ...progress,
-              label: `${centerName} (${index + 1}/${validCenters.length}): ${progress.label}`,
-            });
-            setDownloadAllProgress({
-              completed: index,
-              total: validCenters.length,
-              percent,
-              label: `${centerName} (${index + 1} of ${validCenters.length}): ${progress.label}`,
-            });
-          });
-        } catch (error) {
-          console.error(`Could not download offline data for ${centerName}:`, error);
-          failedCenters.push(centerName);
-        }
-
-        setDownloadAllProgress((current) => ({
-          ...current,
-          completed: index + 1,
-          percent: Math.round(((index + 1) / validCenters.length) * 100),
-        }));
-      }
-
-      const packs = await getCenterOfflinePacks();
-      setOfflinePacks(packs);
-      await loadCenterCounts(packs, orderedCenters);
-
-      if (failedCenters.length > 0) {
-        showFeedback(
-          'info',
-          'Download Partially Complete',
-          `Downloaded data for ${validCenters.length - failedCenters.length} of ${validCenters.length} centers. Failed: ${failedCenters.join(', ')}.`
-        );
-      } else {
-        showFeedback(
-          'success',
-          'All Center Data Ready',
-          `Downloaded offline household data for all ${validCenters.length} evacuation centers.`
-        );
-      }
-    } catch (error) {
-      console.error('Could not refresh downloaded offline center data:', error);
-      showFeedback('info', 'Download Completed with Refresh Issue', error?.message || 'Some offline data may have downloaded, but the center list could not be refreshed.');
-    } finally {
-      setDownloadingCenterId('');
-      setDownloadProgress({ percent: 0, label: '' });
-      setDownloadAllProgress(null);
-    }
+    setShowDownloadDialog(true);
+    await startDownloadAllCenterPacks(validCenters);
   };
 
   const handleConfirmDelete = async () => {
-    if (!deleteTarget || downloadingCenterId) return;
+    if (!deleteTarget || downloadingCenterId || isOfflinePackDownloadRunning()) return;
     const target = deleteTarget;
     setDeleteTarget(null);
 
@@ -390,6 +423,31 @@ export default function MobileSettings() {
       showFeedback('info', 'Cannot Delete Data', err?.message || 'Please sync pending changes first.');
     }
   };
+
+  const isDownloadingAll = downloadJob.status === 'running';
+  const centersNeedingDownload = orderedCenters.filter((center) =>
+    ['not-downloaded', 'update-required'].includes(centerFreshness[center.id])
+  ).length;
+  const freshnessCheckFailedCount = orderedCenters.filter((center) =>
+    centerFreshness[center.id] === 'check-failed'
+  ).length;
+  const freshnessCheckPending = orderedCenters.some((center) =>
+    !centerFreshness[center.id] || centerFreshness[center.id] === 'checking'
+  );
+  const freshnessUnavailableOffline = orderedCenters.some((center) =>
+    centerFreshness[center.id] === 'offline'
+  );
+  const allCenterPacksDownloaded = orderedCenters.length > 0 &&
+    orderedCenters.every((center) => Boolean(offlinePacks[center.id]));
+  const allCenterPacksCurrent = orderedCenters.length > 0 &&
+    orderedCenters.every((center) => centerFreshness[center.id] === 'up-to-date');
+  const downloadAllButtonLabel = isDownloadingAll
+    ? `Downloading All (${downloadJob.percent || 0}%)`
+    : freshnessUnavailableOffline
+      ? allCenterPacksDownloaded ? 'Offline Data Ready · Connect to Update' : 'Connect to Download All'
+      : allCenterPacksCurrent
+      ? 'Up to Date · Check for Updates'
+      : `Download / Update ${centersNeedingDownload + freshnessCheckFailedCount || orderedCenters.length} Center(s)`;
 
   return (
     <div className="vin-mob-page">
@@ -627,16 +685,17 @@ export default function MobileSettings() {
           <button
             type="button"
             onClick={handleDownloadAllCenters}
-            disabled={!orderedCenters.length || Boolean(downloadingCenterId)}
+            disabled={!orderedCenters.length || Boolean(downloadingCenterId) || isDownloadingAll}
             style={{
               padding: '10px 12px',
+              minHeight: '46px',
               borderRadius: '10px',
               border: 'none',
-              backgroundColor: downloadingCenterId ? '#a78bfa' : '#6b21a8',
+              backgroundColor: downloadingCenterId || isDownloadingAll ? '#a78bfa' : '#6b21a8',
               color: '#ffffff',
               fontSize: '0.82rem',
               fontWeight: 700,
-              cursor: downloadingCenterId ? 'not-allowed' : 'pointer',
+              cursor: downloadingCenterId || isDownloadingAll ? 'not-allowed' : 'pointer',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -644,15 +703,38 @@ export default function MobileSettings() {
             }}
           >
             <Download size={15} />
-            <span>{downloadAllProgress ? `Downloading All (${downloadAllProgress.percent}%)` : `Download All Households (${orderedCenters.length} Centers)`}</span>
+            <span>{downloadAllButtonLabel}</span>
           </button>
 
-          {downloadAllProgress && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }} role="status" aria-live="polite">
+          {orderedCenters.length > 0 && !isDownloadingAll && (
+            <div
+              style={{
+                padding: '9px 11px',
+                borderRadius: '9px',
+                backgroundColor: allCenterPacksCurrent ? '#f0fdf4' : '#fff7ed',
+                color: allCenterPacksCurrent ? '#166534' : '#9a3412',
+                fontSize: '0.76rem',
+                fontWeight: 700,
+              }}
+              role="status"
+              aria-live="polite"
+            >
+              {freshnessUnavailableOffline
+                ? `Offline: cached household data is available. Connect to check for updates.`
+                : freshnessCheckPending
+                  ? 'Checking downloaded household data for updates...'
+                  : allCenterPacksCurrent
+                ? `All ${orderedCenters.length} centers are downloaded and up to date.`
+                : `${centersNeedingDownload + freshnessCheckFailedCount} center${centersNeedingDownload + freshnessCheckFailedCount === 1 ? '' : 's'} need a download/update or update check.`}
+            </div>
+          )}
+
+          {isDownloadingAll && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }} role="status" aria-live="polite">
               <div style={{ width: '100%', height: '6px', borderRadius: '9999px', backgroundColor: '#e9d5ff', overflow: 'hidden' }}>
                 <div
                   style={{
-                    width: `${downloadAllProgress.percent}%`,
+                    width: `${downloadJob.percent || 0}%`,
                     height: '100%',
                     backgroundColor: '#7c3aed',
                     transition: 'width 0.15s ease',
@@ -660,16 +742,86 @@ export default function MobileSettings() {
                 />
               </div>
               <span style={{ fontSize: '0.72rem', color: '#6b21a8', fontWeight: 600 }}>
-                {downloadAllProgress.label} · {downloadAllProgress.completed}/{downloadAllProgress.total} centers
+                {downloadJob.label} · {downloadJob.completed || 0}/{downloadJob.total} centers
               </span>
+              <button
+                type="button"
+                onClick={() => setShowDownloadDialog(true)}
+                style={{
+                  minHeight: '44px',
+                  alignSelf: 'flex-start',
+                  padding: '7px 10px',
+                  border: '1px solid #c4b5fd',
+                  borderRadius: '8px',
+                  background: '#fff',
+                  color: '#5b21b6',
+                  fontSize: '0.76rem',
+                  fontWeight: 700,
+                }}
+              >
+                View Download Progress
+              </button>
+            </div>
+          )}
+
+          {!isDownloadingAll && downloadJob.status !== 'idle' && (
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: '9px',
+                backgroundColor: downloadJob.status === 'complete' ? '#f0fdf4' : '#fff7ed',
+                color: downloadJob.status === 'complete' ? '#166534' : '#9a3412',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '8px',
+                fontSize: '0.76rem',
+                fontWeight: 700,
+              }}
+              role="status"
+            >
+              <span>{downloadJob.message || downloadJob.label}</span>
+              <button
+                type="button"
+                onClick={() => setShowDownloadDialog(true)}
+                style={{
+                  minHeight: '44px',
+                  padding: '7px 10px',
+                  border: '1px solid currentColor',
+                  borderRadius: '8px',
+                  background: 'transparent',
+                  color: 'inherit',
+                  fontSize: '0.74rem',
+                  fontWeight: 700,
+                  flexShrink: 0,
+                }}
+              >
+                Details
+              </button>
             </div>
           )}
 
           {(showAllCenters ? orderedCenters : orderedCenters.slice(0, activeCenterId ? 1 : 3)).map((center) => {
             const pack = offlinePacks[center.id];
-            const isDownloadingThis = downloadingCenterId === center.id;
+            const isDownloadingThis = downloadingCenterId === center.id ||
+              (isDownloadingAll && downloadJob.currentCenterId === center.id);
             const isAssigned = center.id === activeCenterId;
             const centerTitle = center.displayName || center.name;
+            const freshness = centerFreshness[center.id] || 'checking';
+            const centerNeedsUpdate = freshness !== 'up-to-date';
+            const freshnessLabel = !pack
+              ? centerCounts[center.id] !== undefined
+                ? `Not downloaded yet — ${centerCounts[center.id]} household${centerCounts[center.id] !== 1 ? 's' : ''} available`
+                : 'Not downloaded yet'
+              : freshness === 'up-to-date'
+                ? `Up to date • ${pack.householdCount || 0} households`
+                : freshness === 'update-required'
+                  ? `Update available • ${pack.householdCount || 0} households cached`
+                  : freshness === 'offline'
+                    ? `Ready offline • ${pack.householdCount || 0} households (freshness unknown offline)`
+                    : freshness === 'check-failed'
+                      ? `Ready offline • ${pack.householdCount || 0} households (could not check for updates)`
+                      : `Checking for updates • ${pack.householdCount || 0} households cached`;
 
             return (
               <div
@@ -707,12 +859,13 @@ export default function MobileSettings() {
                         </span>
                       )}
                     </div>
-                    <span style={{ fontSize: '0.76rem', color: pack ? '#15803d' : '#64748b', fontWeight: pack ? 600 : 400 }}>
-                      {pack
-                        ? `Ready Offline • ${pack.householdCount || 0} households${pack.downloadedAt ? ` (${new Date(pack.downloadedAt).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })})` : ''}`
-                        : centerCounts[center.id] !== undefined
-                          ? `Not downloaded yet — ${centerCounts[center.id]} household${centerCounts[center.id] !== 1 ? 's' : ''} available`
-                          : 'Not downloaded yet'}
+                    <span style={{
+                      fontSize: '0.76rem',
+                      color: freshness === 'up-to-date' ? '#15803d' : freshness === 'update-required' ? '#b45309' : '#64748b',
+                      fontWeight: pack ? 600 : 400,
+                    }}>
+                      {freshnessLabel}
+                      {pack?.downloadedAt && ` (${new Date(pack.downloadedAt).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })})`}
                     </span>
                   </div>
 
@@ -721,7 +874,7 @@ export default function MobileSettings() {
                       <button
                         type="button"
                         onClick={() => setDeleteTarget({ type: 'center', center })}
-                        disabled={Boolean(downloadingCenterId)}
+                        disabled={Boolean(downloadingCenterId) || isDownloadingAll}
                         title="Delete downloaded data"
                         style={{
                           padding: '7px 10px',
@@ -745,24 +898,29 @@ export default function MobileSettings() {
                     <button
                       type="button"
                       onClick={() => handleDownloadCenter(center)}
-                      disabled={Boolean(downloadingCenterId)}
+                      disabled={Boolean(downloadingCenterId) || isDownloadingAll || (!isDownloadingThis && !centerNeedsUpdate)}
                       style={{
                         padding: '7px 12px',
+                        minHeight: '44px',
                         borderRadius: '8px',
                         border: 'none',
-                        backgroundColor: isDownloadingThis ? '#581c87' : '#7c3aed',
+                        backgroundColor: isDownloadingThis ? '#581c87' : centerNeedsUpdate ? '#7c3aed' : '#15803d',
                         color: '#ffffff',
                         fontSize: '0.78rem',
                         fontWeight: 700,
-                        cursor: downloadingCenterId ? 'not-allowed' : 'pointer',
+                        cursor: downloadingCenterId || isDownloadingAll || !centerNeedsUpdate ? 'not-allowed' : 'pointer',
                         display: 'flex',
                         alignItems: 'center',
                         gap: '5px',
-                        opacity: downloadingCenterId && !isDownloadingThis ? 0.5 : 1,
+                        opacity: (downloadingCenterId || isDownloadingAll) && !isDownloadingThis ? 0.5 : 1,
                       }}
                     >
                       <Download size={14} />
-                      <span>{isDownloadingThis ? `${downloadProgress.percent}%` : (pack ? 'Update' : (centerCounts[center.id] !== undefined ? `Download (${centerCounts[center.id]})` : 'Download'))}</span>
+                      <span>{isDownloadingThis
+                        ? `${isDownloadingAll ? downloadJob.percent || 0 : downloadProgress.percent}%`
+                        : centerNeedsUpdate
+                          ? pack ? 'Update' : 'Download'
+                          : 'Up to date'}</span>
                     </button>
                   </div>
                 </div>
@@ -828,7 +986,7 @@ export default function MobileSettings() {
             <button
               type="button"
               onClick={() => setDeleteTarget({ type: 'all' })}
-              disabled={Boolean(downloadingCenterId)}
+              disabled={Boolean(downloadingCenterId) || isDownloadingAll}
               style={{
                 padding: '9px 12px',
                 borderRadius: '10px',
@@ -837,7 +995,7 @@ export default function MobileSettings() {
                 color: '#dc2626',
                 fontSize: '0.8rem',
                 fontWeight: 700,
-                cursor: downloadingCenterId ? 'not-allowed' : 'pointer',
+                cursor: downloadingCenterId || isDownloadingAll ? 'not-allowed' : 'pointer',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -850,6 +1008,122 @@ export default function MobileSettings() {
           )}
         </div>
       </div>
+
+      {showDownloadDialog && (
+        <div
+          className="vin-mob-sheet-overlay"
+          onClick={() => setShowDownloadDialog(false)}
+          style={{ zIndex: 1200, alignItems: 'center', padding: 20 }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="offline-download-title"
+            className="vin-mob-sheet-content"
+            onClick={(event) => event.stopPropagation()}
+            style={{ maxWidth: 440, borderRadius: 20 }}
+          >
+            <div className="vin-mob-sheet-header">
+              <div>
+                <h2 id="offline-download-title" className="vin-mob-sheet-title">
+                  {isDownloadingAll ? 'Downloading Offline Center Data' : 'Offline Download Status'}
+                </h2>
+                <p style={{ margin: '4px 0 0', color: '#475569', fontSize: '0.82rem', lineHeight: 1.45 }}>
+                  {isDownloadingAll
+                    ? 'You can continue using other sections. This download will keep running.'
+                    : downloadJob.message || downloadJob.label}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDownloadDialog(false)}
+                aria-label={isDownloadingAll ? 'Continue download in background' : 'Close download status'}
+                style={{
+                  minWidth: 44,
+                  minHeight: 44,
+                  border: 0,
+                  borderRadius: 10,
+                  background: '#f1f5f9',
+                  color: '#334155',
+                  display: 'grid',
+                  placeItems: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {isDownloadingAll ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 16 }}>
+                <div
+                  role="progressbar"
+                  aria-label="All center download progress"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={downloadJob.percent || 0}
+                  style={{ height: 9, borderRadius: 9999, background: '#e9d5ff', overflow: 'hidden' }}
+                >
+                  <div
+                    style={{
+                      width: `${downloadJob.percent || 0}%`,
+                      height: '100%',
+                      borderRadius: 9999,
+                      background: '#7c3aed',
+                      transition: 'width 160ms ease',
+                    }}
+                  />
+                </div>
+                <strong style={{ color: '#5b21b6', fontSize: '0.88rem' }}>
+                  {downloadJob.percent || 0}% · {downloadJob.completed || 0} of {downloadJob.total} centers
+                </strong>
+                <p aria-live="polite" style={{ margin: 0, color: '#334155', fontSize: '0.84rem', lineHeight: 1.5 }}>
+                  {downloadJob.label}
+                </p>
+                <button
+                  type="button"
+                  className="vin-mob-sheet-submit-btn"
+                  onClick={() => setShowDownloadDialog(false)}
+                  style={{ minHeight: 46, marginTop: 4 }}
+                >
+                  Continue in Background
+                </button>
+              </div>
+            ) : (
+              <div style={{ marginTop: 16 }}>
+                <div
+                  role="status"
+                  aria-live="polite"
+                  style={{
+                    padding: 12,
+                    borderRadius: 10,
+                    background: downloadJob.status === 'complete' ? '#f0fdf4' : '#fff7ed',
+                    color: downloadJob.status === 'complete' ? '#166534' : '#9a3412',
+                    lineHeight: 1.5,
+                    fontSize: '0.86rem',
+                  }}
+                >
+                  <strong>{downloadJob.status === 'complete' ? 'Download complete' : downloadJob.status === 'interrupted' ? 'Download interrupted' : 'Download finished with issues'}</strong>
+                  <div>{downloadJob.message || downloadJob.label}</div>
+                </div>
+                {downloadJob.finishedAt && (
+                  <p style={{ margin: '10px 0 0', color: '#64748b', fontSize: '0.76rem' }}>
+                    Last run: {new Date(downloadJob.finishedAt).toLocaleString()}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  className="vin-mob-sheet-submit-btn"
+                  onClick={() => setShowDownloadDialog(false)}
+                  style={{ minHeight: 46, width: '100%', marginTop: 14 }}
+                >
+                  Done
+                </button>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
 
       {/* App Info Box */}
       <div className="vin-mob-settings-card" style={{ marginTop: '2px' }}>

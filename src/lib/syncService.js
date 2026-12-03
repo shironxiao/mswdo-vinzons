@@ -677,6 +677,35 @@ export function buildCenterHouseholdFilter(centerId, center, assignments = []) {
   return buildCenterHouseholdFilterTerms(centerId, center, assignments).join(',');
 }
 
+export async function getCenterHouseholdLatestUpdatedAt(centerId, centersList = [], assignments = null) {
+  if (!centerId) return null;
+
+  const allAssignments = assignments || await fetchBarangayEvacuationAssignments();
+  const center = centersList.find((item) => item.id === centerId);
+  const filterTerms = buildCenterHouseholdFilterTerms(centerId, center, allAssignments);
+  const FILTER_GROUP_SIZE = 8;
+  let latestUpdatedAt = null;
+
+  for (let index = 0; index < filterTerms.length; index += FILTER_GROUP_SIZE) {
+    const { data, error } = await supabase
+      .from('households')
+      .select('updated_at, created_at')
+      .or(filterTerms.slice(index, index + FILTER_GROUP_SIZE).join(','))
+      .order('updated_at', { ascending: false, nullsFirst: false })
+      .order('created_at', { ascending: false })
+      .limit(1);
+
+    if (error) throw error;
+
+    const updatedAt = data?.[0]?.updated_at || data?.[0]?.created_at;
+    if (updatedAt && (!latestUpdatedAt || new Date(updatedAt) > new Date(latestUpdatedAt))) {
+      latestUpdatedAt = updatedAt;
+    }
+  }
+
+  return latestUpdatedAt;
+}
+
 /**
  * Download an entire evacuation center's data pack (rooms, assignments, all community households)
  * in lean batches with main-thread yields so low-end devices stay smooth.
@@ -767,6 +796,7 @@ export async function downloadCenterOfflinePack(centerId, centersList = [], onPr
   await yieldToUi();
 
   const downloadedHouseholdIds = new Set();
+  let latestHouseholdUpdatedAt = null;
   for (const terms of filterGroups) {
     for (let offset = 0; ; offset += BATCH_SIZE) {
       const { data: batch, error: batchErr } = await supabase
@@ -780,6 +810,14 @@ export async function downloadCenterOfflinePack(centerId, centersList = [], onPr
       if (batchErr) throw batchErr;
       const rows = batch || [];
       if (rows.length === 0) break;
+
+      rows.forEach((row) => {
+        const rowUpdatedAt = row.updated_at || row.created_at;
+        if (rowUpdatedAt && (!latestHouseholdUpdatedAt ||
+          new Date(rowUpdatedAt) > new Date(latestHouseholdUpdatedAt))) {
+          latestHouseholdUpdatedAt = rowUpdatedAt;
+        }
+      });
 
       const uniqueRows = rows.filter((row) => row?.id && !downloadedHouseholdIds.has(row.id));
       uniqueRows.forEach((row) => downloadedHouseholdIds.add(row.id));
@@ -816,6 +854,7 @@ export async function downloadCenterOfflinePack(centerId, centersList = [], onPr
     centerName: centerData?.name || matchedCenter?.displayName || matchedCenter?.name || 'Evacuation Center',
     householdCount: downloadedHouseholdIds.size,
     householdIds: [...downloadedHouseholdIds],
+    latestHouseholdUpdatedAt,
     downloadedAt: nowIso,
   };
   await setSyncMeta(`center_pack_${centerId}`, packMeta);
