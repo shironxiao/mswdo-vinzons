@@ -523,6 +523,7 @@ export function normalizeHousehold(row, centersList = [], includeMemberDetails =
     stubIssued: Boolean(row.stub_issued),
     stubIssuedAt: row.stub_issued_at || null,
     createdAt: row.created_at || null,
+    updatedAt: row.updated_at || null,
   };
 }
 
@@ -567,6 +568,7 @@ export const HOUSEHOLD_SUMMARY_SELECT = `
   stub_issued,
   stub_issued_at,
   created_at,
+  updated_at,
   center:evacuation_centers!households_center_id_fkey ( id, name, location ),
   room:rooms ( id, room_name ),
   profile:household_profiles ( gov_assistance_availed ),
@@ -590,6 +592,7 @@ export const HOUSEHOLD_LIST_SELECT = `
   stub_issued,
   stub_issued_at,
   created_at,
+  updated_at,
   center:evacuation_centers!households_center_id_fkey ( id, name, location ),
   room:rooms ( id, room_name ),
   members:household_members ( id, is_household_head, room_id )

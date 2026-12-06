@@ -817,6 +817,38 @@ export default function MobileMonitor() {
     });
   };
 
+  const recordReturnedHomeLog = async (household, centerId, roomId) => {
+    const householdId = household?.householdId || household?.id;
+    const resolvedCenterId = centerId || household?.centerId || activeCenterId;
+    if (!householdId || !resolvedCenterId) {
+      throw new Error('Could not record the Returned Home status without a household and evacuation center.');
+    }
+
+    const members = Array.isArray(household.members) ? household.members : [];
+    await recordMonitoringLog({
+      householdId,
+      centerId: resolvedCenterId,
+      roomId: roomId || household.roomId || null,
+      monitoringInterval: 'Every 2-3 hours',
+      checkedBy: mobileUser?.name || mobileUser?.email || 'MSWDO Personnel',
+      checkedByUserId: mobileUser?.id || null,
+      householdStatus: 'Returned Home',
+      membersAttendance: members.map((member) => ({
+        member_id: member.id || null,
+        name: member.name || member.full_name || '',
+        room_id: member.roomId || roomId || null,
+        room_name: member.roomName || member.room_name || household.room || 'Unassigned',
+        status: 'Returned Home',
+        check_in_time: null,
+      })),
+      totalMembers: Number(household.familyCount) || members.length || 1,
+      presentCount: 0,
+      absentCount: 0,
+      lateCount: 0,
+      remarks: 'Household returned home from the evacuation center.',
+    });
+  };
+
   const confirmReliefIssue = async () => {
     if (!pendingReliefIssue || isIssuingRelief) return;
     setIsIssuingRelief(true);
@@ -2469,6 +2501,11 @@ export default function MobileMonitor() {
                       ? activeEvent.id
                       : null;
                     await decampHousehold(hh.id, eventId, 'Returned Home');
+                    await recordReturnedHomeLog(
+                      hh,
+                      hh.centerId || targetHh.centerId,
+                      hh.roomId || targetHh.roomId
+                    );
                     setConfirmReliefDepartOpen(false);
                     setReliefScanModal(null);
                     setReturnedHomeDoneMsg({
@@ -2553,6 +2590,11 @@ export default function MobileMonitor() {
                       ? activeEvent.id
                       : null;
                     await decampHousehold(hh.id, eventId, 'Returned Home');
+                    await recordReturnedHomeLog(
+                      hh,
+                      hh.centerId || activeFamily.centerId,
+                      hh.roomId || activeFamily.roomId
+                    );
                     const decampedMap = {};
                     (activeFamily.members || []).forEach((m) => {
                       const key = typeof m === 'object' ? m.key : m;

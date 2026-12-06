@@ -226,6 +226,7 @@ export default function MobileDashboard() {
         .from('monitoring_logs')
         .select(`
           id,
+          household_id,
           center_id,
           household_status,
           total_members,
@@ -248,7 +249,7 @@ export default function MobileDashboard() {
           status,
           check_in_at,
           check_out_at,
-          household:households ( id, head_name, evacuee_status, updated_at ),
+          household:households ( id, head_name, evacuee_status ),
           center:evacuation_centers ( id, name, location ),
           room:rooms ( id, room_name )
         `)
@@ -310,18 +311,43 @@ export default function MobileDashboard() {
         }
       });
 
+      const latestPlacementByHousehold = new Map();
+      (placementsResult.data || []).forEach((placement) => {
+        if (!latestPlacementByHousehold.has(placement.household_id)) {
+          latestPlacementByHousehold.set(placement.household_id, placement);
+        }
+      });
+
+      const matchedReturnedHomeLogIds = new Set();
       (placementsResult.data || []).forEach((placement) => {
         if (!placement.check_in_at) return;
         const { center, room } = getCenterAndRoom(placement, centers);
         const title = placement.household?.head_name || 'Household';
         const isDecamped = placement.status === 'Decamped';
-        const isReturnedHome =
+        const checkOutAt = Date.parse(placement.check_out_at || '');
+        const isLatestPlacement =
+          latestPlacementByHousehold.get(placement.household_id)?.id === placement.id;
+        const returnedHomeLog = isDecamped
+          ? (monitoringResult.data || []).find((log) => {
+            const logCreatedAt = Date.parse(log.created_at || '');
+            return log.household_id === placement.household_id &&
+              log.center_id === placement.center_id &&
+              log.household_status === 'Returned Home' &&
+              Number.isFinite(checkOutAt) &&
+              logCreatedAt >= checkOutAt &&
+              logCreatedAt - checkOutAt <= 5 * 60 * 1000;
+          })
+          : null;
+        const isReturnedHome = Boolean(returnedHomeLog) || (
           isDecamped &&
-          String(placement.household?.evacuee_status || '').trim().toLowerCase() === 'returned home' &&
-          Math.abs(
-            Date.parse(placement.household?.updated_at || '') -
-            Date.parse(placement.check_out_at || '')
-          ) < 120000;
+          isLatestPlacement &&
+          String(placement.household?.evacuee_status || '').trim().toLowerCase() === 'returned home'
+        );
+        if (returnedHomeLog) {
+          matchedReturnedHomeLogIds.add(returnedHomeLog.id);
+        }
+        if (returnedHomeLog) return;
+
         activities.push({
           id: `placement-${placement.id}`,
           path: '/mobile/households',
@@ -338,20 +364,24 @@ export default function MobileDashboard() {
       });
 
       (monitoringResult.data || []).forEach((log) => {
+        if (matchedReturnedHomeLogIds.has(log.id)) return;
         const { center, room } = getCenterAndRoom(log, centers);
         const status = log.household_status || 'Recorded';
+        const isReturnedHome = status === 'Returned Home';
         activities.push({
           id: `monitoring-${log.id}`,
           path: '/mobile/monitor',
-          type: 'Attendance Check',
+          type: isReturnedHome ? 'Returned Home' : 'Attendance Check',
           title: `${log.household?.head_name || 'Household'} Family`,
-          sub: `${center} • ${log.present_count || 0}/${log.total_members || 0} Present • ${room}`,
+          sub: isReturnedHome
+            ? `${center} • Returned Home • ${room}`
+            : `${center} • ${log.present_count || 0}/${log.total_members || 0} Present • ${room}`,
           timestamp: log.created_at,
           badge: status,
-          badgeVariant: 'blue',
-          icon: Activity,
-          iconColor: '#0284c7',
-          iconBgClass: 'blue',
+          badgeVariant: isReturnedHome ? 'mint' : 'blue',
+          icon: isReturnedHome ? Home : Activity,
+          iconColor: isReturnedHome ? '#16a34a' : '#0284c7',
+          iconBgClass: isReturnedHome ? 'green' : 'blue',
         });
       });
 

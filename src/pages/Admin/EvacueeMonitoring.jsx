@@ -124,6 +124,9 @@ function getTerminalDisplayStatus(household, latestLog) {
   const householdUpdatedAt = Date.parse(household?.updatedAt || '');
   const logCreatedAt = Date.parse(latestLog?.createdAt || '');
 
+  if (storedStatus === 'returned home' || householdStatus === 'returned home') {
+    return 'Returned Home';
+  }
   if (
     isTerminalHouseholdStatus(logStatus) &&
     Number.isFinite(logCreatedAt) &&
@@ -131,7 +134,6 @@ function getTerminalDisplayStatus(household, latestLog) {
   ) {
     return logStatus === 'returned home' ? 'Returned Home' : 'Decamped';
   }
-  if (storedStatus === 'returned home' || householdStatus === 'returned home') return 'Returned Home';
   if (storedStatus === 'decamped' || householdStatus === 'decamped') return 'Decamped';
   if (isTerminalHouseholdStatus(logStatus)) {
     return logStatus === 'returned home' ? 'Returned Home' : 'Decamped';
