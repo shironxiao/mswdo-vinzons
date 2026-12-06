@@ -889,6 +889,10 @@
   font-weight: 700;
 }
 
+.vin-hh-filters-trigger .vin-hh-filters-trigger-badge {
+  color: #ffffff;
+}
+
 .vin-hh-filters-trigger-badge {
   display: inline-flex;
   align-items: center;
