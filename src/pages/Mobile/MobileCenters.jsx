@@ -724,7 +724,7 @@ export default function MobileCenters() {
     assignedCenterObj,
     setAssignedCenter,
   } = useMobileCenter();
-  const { activeEvent } = useActiveEvent();
+  const { activeEvent, loading: activeEventLoading } = useActiveEvent();
   // Center room totals must be based on every household assigned to a center.
   // The default hook intentionally loads only the first page for general lists.
   const { households, refresh: refreshHouseholds } = useHouseholds(dbCenters, { fetchAll: true, pollingIntervalMs: 300000 });
@@ -733,6 +733,7 @@ export default function MobileCenters() {
     { pollingIntervalMs: 300000 }
   );
   const activeOperationPlacements = useMemo(() => {
+    if (activeEventLoading) return [];
     const eventPlacements = getEventRoomPlacementsWithHouseholdFallback(placements, households, activeEvent);
     const knownHouseholdIds = new Set(eventPlacements.map((placement) => placement.household_id));
     const activeEventPlacements = eventPlacements.filter((placement) => placement.status === 'Evacuated');
@@ -745,7 +746,7 @@ export default function MobileCenters() {
           !household.roomId ||
           knownHouseholdIds.has(household.id)
         ) return false;
-        if (!Number.isFinite(operationStart)) return true;
+        if (!Number.isFinite(operationStart)) return false;
         const lastHouseholdChange = Math.max(
           Date.parse(household.createdAt || '') || 0,
           Date.parse(household.updatedAt || '') || 0
@@ -759,7 +760,7 @@ export default function MobileCenters() {
         status: 'Evacuated',
       }));
     return [...activeEventPlacements, ...offlineCurrentAssignments];
-  }, [placements, households, activeEvent]);
+  }, [placements, households, activeEvent, activeEventLoading]);
   const centers = useMemo(() => dbCenters.map((center) => ({
     id: center.id,
     name: center.displayName || center.name,
