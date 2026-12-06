@@ -678,7 +678,6 @@ export default function Reports() {
     const d = String(now.getDate()).padStart(2, '0');
     return `${y}-${m}-${d}`;
   }, []);
-  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [printError, setPrintError] = useState('');
   const [reportPage, setReportPage] = useState(1);
   const [reportPageSize, setReportPageSize] = useState(5);
@@ -1151,7 +1150,7 @@ export default function Reports() {
           <strong>DATE / PERIOD:</strong><span>{headerDate || '—'}</span><span />
           <strong>NAME OF EVACUATION CENTER:</strong><span>{selectedCenter?.displayName || selectedCenter?.name || '—'}</span><span />
         </div>
-        <div className={`dromic-table-wrap ${isPreviewOpen ? 'is-open' : ''}`}>
+        <div className="dromic-table-wrap">
           <table className="dromic-table">
             <thead>
               <tr>
@@ -1288,9 +1287,6 @@ export default function Reports() {
             </div>
           </div>
         )}
-        <button type="button" className="dromic-expand-btn" onClick={() => setIsPreviewOpen((open) => !open)}>
-          {isPreviewOpen ? 'Collapse table preview' : 'Expand table preview'}
-        </button>
       </section>
 
       <ConfirmModal
