@@ -38,6 +38,13 @@ import { useMobilePullToRefresh } from '../../hooks/useMobilePullToRefresh.js';
 
 const QrScannerModal = lazy(() => import('../../components/QrScannerModal'));
 
+function getReliefHistoryCountLabel(count) {
+  if (count === undefined) return 'Checking relief history...';
+  if (count === null) return 'Relief count unavailable';
+  if (count === 0) return 'No relief received';
+  return `${count} relief pack${count === 1 ? '' : 's'} received`;
+}
+
 function getMonitoringMembers(household) {
   const householdId = household.id || household.householdId || 'household';
   const members = (Array.isArray(household.members) ? household.members : [])
@@ -151,6 +158,7 @@ export default function MobileMonitor() {
   const [historyTab, setHistoryTab] = useState('attendance'); // 'attendance' | 'relief'
   const [familyReliefHistory, setFamilyReliefHistory] = useState([]);
   const [loadingReliefHistory, setLoadingReliefHistory] = useState(false);
+  const [reliefHistoryCounts, setReliefHistoryCounts] = useState({});
   const [attendance, setAttendance] = useState({});
   const [checkInTimes, setCheckInTimes] = useState({});
   const [memberRoomSelections, setMemberRoomSelections] = useState({});
@@ -441,6 +449,43 @@ export default function MobileMonitor() {
   const totalPages = Math.ceil(filtered.length / pageSize) || 1;
   const startIndex = (currentPage - 1) * pageSize;
   const paginatedRecords = filtered.slice(startIndex, startIndex + pageSize);
+  const paginatedHouseholdIdsKey = paginatedRecords
+    .map((record) => record.householdId)
+    .filter(Boolean)
+    .join('|');
+
+  useEffect(() => {
+    const householdIds = paginatedHouseholdIdsKey
+      ? [...new Set(paginatedHouseholdIdsKey.split('|'))]
+      : [];
+    if (!householdIds.length) return undefined;
+
+    let active = true;
+    const loadReliefHistoryCounts = async () => {
+      const results = await Promise.all(householdIds.map(async (householdId) => {
+        try {
+          const history = await getHouseholdReliefHistory(householdId);
+          return { householdId, count: history.length };
+        } catch (error) {
+          console.warn(`Could not load relief history count for ${householdId}:`, error);
+          return { householdId, count: null };
+        }
+      }));
+
+      if (!active) return;
+      setReliefHistoryCounts((current) => ({
+        ...current,
+        ...Object.fromEntries(results.map(({ householdId, count }) => [householdId, count])),
+      }));
+    };
+
+    loadReliefHistoryCounts();
+    window.addEventListener(RELIEF_HISTORY_CHANGED_EVENT, loadReliefHistoryCounts);
+    return () => {
+      active = false;
+      window.removeEventListener(RELIEF_HISTORY_CHANGED_EVENT, loadReliefHistoryCounts);
+    };
+  }, [paginatedHouseholdIdsKey]);
 
   /* Selected family's historical monitoring logs */
   const historyFamilyLogs = useMemo(() => {
@@ -1105,6 +1150,11 @@ export default function MobileMonitor() {
               ) : (
                 paginatedRecords.map((item) => {
                   const statusKey = item.status === 'Recorded' ? 'Present' : item.status;
+                  const reliefHistoryCount = reliefHistoryCounts[item.householdId];
+                  const reliefHistoryCountLabel = getReliefHistoryCountLabel(reliefHistoryCount);
+                  const hasReliefHistory = typeof reliefHistoryCount === 'number'
+                    ? reliefHistoryCount > 0
+                    : item.stubIssued;
                   let iconCls = 'present';
                   let badgeCls = 'badge-present';
                   let IconComp = CheckCircle2;
@@ -1157,13 +1207,16 @@ export default function MobileMonitor() {
                               <span className={`vin-mon-tile-badge ${badgeCls}`}>
                                 {statusKey} ({item.ratio})
                               </span>
-                              <span className={item.stubIssued ? 'vin-hh-badge-issued' : 'vin-hh-badge-notissued'}>
+                              <span
+                                className={hasReliefHistory ? 'vin-hh-badge-issued' : 'vin-hh-badge-notissued'}
+                                aria-label={`${item.name}: ${reliefHistoryCountLabel}`}
+                              >
                                 <img
-                                  src={item.stubIssued ? checkIcon : removeIcon}
+                                  src={hasReliefHistory ? checkIcon : removeIcon}
                                   alt=""
                                   className="vin-badge-img-icon"
                                 />
-                                <span>{item.stubIssued ? 'Relief Received' : 'Not Received'}</span>
+                                <span>{reliefHistoryCountLabel}</span>
                               </span>
                               <span className="vin-mon-table-time">{item.timestamp}</span>
                             </div>
@@ -1316,6 +1369,15 @@ export default function MobileMonitor() {
                 </div>
                 <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 2 }}>
                   Stub: <strong>{activeFamily.stubCode || 'N/A'}</strong>
+                </div>
+                <div
+                  role="status"
+                  aria-atomic="true"
+                  style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 2 }}
+                >
+                  History: <strong>{getReliefHistoryCountLabel(
+                    reliefHistoryCounts[activeFamily.householdId || activeFamily.id]
+                  )}</strong>
                 </div>
               </div>
               <button

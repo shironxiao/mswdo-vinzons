@@ -397,6 +397,7 @@ export default function EvacueeMonitoring() {
           householdHead: latestLog.headName || h.name,
           householdCode: latestLog.householdCode || h.code || `HH-${String(index + 1).padStart(3, '0')}`,
           stubCode: h.stubCode || h.householdCode || latestLog.householdCode || h.code || `HH-${String(index + 1).padStart(3, '0')}`,
+          sortTimestamp: latestLog.createdAt || placement.check_in_at || h.createdAt,
           checked: `${latestLog.presentCount}/${latestLog.totalMembers}`,
           presentCount: latestLog.presentCount,
           totalCount: latestLog.totalMembers,
@@ -434,6 +435,7 @@ export default function EvacueeMonitoring() {
         householdHead: h.name,
         householdCode: h.code || `HH-${String(index + 1).padStart(3, '0')}`,
         stubCode: h.stubCode || h.householdCode || h.code || `HH-${String(index + 1).padStart(3, '0')}`,
+        sortTimestamp: placement.check_in_at || h.createdAt,
         checked: null,
         presentCount: 0,
         totalCount,
@@ -567,9 +569,10 @@ export default function EvacueeMonitoring() {
       ].some((value) => String(value || '').toLowerCase().includes(query));
 
       return matchSearch && matchCenter && matchRoom && matchStatus;
-    }).sort((a, b) =>
-      (a.householdHead || '').localeCompare(b.householdHead || '', undefined, { sensitivity: 'base', numeric: true })
-    );
+    }).sort((a, b) => (
+      (Date.parse(b.sortTimestamp || '') || 0) -
+      (Date.parse(a.sortTimestamp || '') || 0)
+    ));
   }, [monitoringRecords, filterCenter, filterRoom, filterStatus, centers, search]);
 
   const stats = useMemo(() => {

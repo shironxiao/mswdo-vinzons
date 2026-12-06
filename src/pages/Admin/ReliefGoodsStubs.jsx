@@ -327,6 +327,10 @@ export default function ReliefGoodsStubs() {
           ? Boolean(stubRecord.stub_issued)
           : Boolean(household.stubIssued),
         stubIssuedAt: stubRecord?.stub_issued_at || household.stubIssuedAt,
+        sortTimestamp: stubRecord?.stub_issued_at ||
+          household.stubIssuedAt ||
+          household.placement?.check_in_at ||
+          household.createdAt,
       };
     });
   }, [eventHouseholds, centers, stubRecords]);
@@ -358,9 +362,10 @@ export default function ReliefGoodsStubs() {
         .some((value) => String(value || '').toLowerCase().includes(query));
 
       return matchSearch && matchCenter && matchRoom && matchStatus;
-    }).sort((a, b) =>
-      (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base', numeric: true })
-    );
+    }).sort((a, b) => (
+      (Date.parse(b.sortTimestamp || '') || 0) -
+      (Date.parse(a.sortTimestamp || '') || 0)
+    ));
   }, [householdRows, filterCenter, filterRoom, filterStatus, centers, search]);
 
   const totalPages = Math.ceil(filtered.length / pageSize) || 1;
