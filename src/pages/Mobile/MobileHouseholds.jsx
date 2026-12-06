@@ -45,7 +45,7 @@ import {
 } from '../../lib/householdService.js';
 import { fetchBarangayEvacuationAssignments } from '../../lib/barangayEvacuationAssignments.js';
 import { getCenterCommunityBarangay } from '../../lib/syncService.js';
-import { getCenterRoomName } from '../../lib/evacuationCenters.js';
+import { getCenterRoomName, sortRoomsNaturally } from '../../lib/evacuationCenters.js';
 import { useActiveEvent } from '../../lib/evacuationEventService.js';
 import { useMobileCenter } from '../../context/MobileCenterContext.jsx';
 import { supabase } from '../../lib/supabase.js';
@@ -870,6 +870,12 @@ function TransferCenterSheet({ household, centers, centerRooms, currentStationId
   const targetCenterName = targetCenter?.displayName || targetCenter?.name || '';
   const rooms = (targetCenterId && centerRooms?.[targetCenterId]) || targetCenter?.rooms || [];
   const neededSlots = household.familyCount || 1;
+  const selectedRoomDetails = selectedRoom
+    ? rooms.find((room) =>
+      (room.dbId && selectedRoom.dbId && room.dbId === selectedRoom.dbId) ||
+      room.id === selectedRoom.id
+    )
+    : null;
   const isAlreadyUnassignedHere =
     targetCenterId === household.centerId &&
     !household.roomId &&
@@ -918,18 +924,22 @@ function TransferCenterSheet({ household, centers, centerRooms, currentStationId
         setFeedback({ type: 'error', message: 'Select a room below or choose "Assign Room Later (Unassigned)".' });
         return;
       }
-      if (isCurrentRoom(selectedRoom)) {
+      if (!selectedRoomDetails) {
+        setFeedback({ type: 'error', message: 'That room is no longer available. Please select another room.' });
+        return;
+      }
+      if (isCurrentRoom(selectedRoomDetails)) {
         setFeedback({
           type: 'info',
-          message: `${household.name} is already in ${selectedRoom.name || selectedRoom.id} at ${targetCenterName}.`,
+          message: `${household.name} is already in ${selectedRoomDetails.name || selectedRoomDetails.id} at ${targetCenterName}.`,
         });
         return;
       }
-      const remaining = (selectedRoom.capacity || 0) - (selectedRoom.occupied || 0);
+      const remaining = (selectedRoomDetails.capacity || 0) - (selectedRoomDetails.occupied || 0);
       if (remaining < neededSlots) {
         setFeedback({
           type: 'error',
-          message: `${selectedRoom.name || selectedRoom.id} only has ${Math.max(0, remaining)} free slot(s), but this household needs ${neededSlots}.`,
+          message: `${selectedRoomDetails.name || selectedRoomDetails.id} only has ${Math.max(0, remaining)} free slot(s), but this household needs ${neededSlots}.`,
         });
         return;
       }
@@ -944,7 +954,7 @@ function TransferCenterSheet({ household, centers, centerRooms, currentStationId
     try {
       const result = await onTransfer(household.id, {
         centerId: targetCenterId,
-        room: assignLater ? null : selectedRoom,
+        room: assignLater ? null : selectedRoomDetails,
         assignRoomLater: assignLater,
       });
       if (result?.success === false) {
@@ -953,7 +963,7 @@ function TransferCenterSheet({ household, centers, centerRooms, currentStationId
       }
       const roomLabel = assignLater
         ? 'Unassigned (Needs Room upon arrival)'
-        : (selectedRoom.name || selectedRoom.id);
+        : (selectedRoomDetails.name || selectedRoomDetails.id);
       setFeedback({
         type: 'success',
         message: `${household.name} has been transferred to ${targetCenterName} — ${roomLabel}.`,
@@ -1063,7 +1073,7 @@ function TransferCenterSheet({ household, centers, centerRooms, currentStationId
                 <strong>{targetCenterName}</strong>
                 {assignLater
                   ? ' with no room assigned yet?'
-                  : ` (${selectedRoom?.name || selectedRoom?.id})?`}
+                  : ` (${selectedRoomDetails?.name || selectedRoomDetails?.id})?`}
               </p>
               <div style={{ display: 'flex', gap: 10, width: '100%' }}>
                 <button
@@ -1130,7 +1140,7 @@ function TransferCenterSheet({ household, centers, centerRooms, currentStationId
                   const remaining = Math.max(0, (room.capacity || 0) - (room.occupied || 0));
                   const percentFilled = room.capacity > 0 ? Math.min(100, Math.round(((room.occupied || 0) / room.capacity) * 100)) : 0;
                   const isCurrent = isCurrentRoom(room);
-                  const isSelected = selectedRoom?.id === room.id;
+                  const isSelected = selectedRoomDetails?.id === room.id;
                   const hasCapacity = remaining >= neededSlots;
                   const isFull = remaining <= 0;
 
@@ -1198,24 +1208,16 @@ function TransferCenterSheet({ household, centers, centerRooms, currentStationId
         <div className="vin-transfer-sheet-footer">
           <button
             type="button"
-            className="vin-hh-filter-pill"
-            onClick={onClose}
-            disabled={isSubmitting}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
             className="vin-hh-filter-sheet-apply"
             style={{ flex: 1, marginTop: 0 }}
             onClick={handleConfirmTransfer}
-            disabled={isSubmitting || !targetCenterId || (!assignLater && !selectedRoom)}
+            disabled={isSubmitting || !targetCenterId || (!assignLater && !selectedRoomDetails)}
           >
             {isSubmitting
               ? 'Transferring...'
               : assignLater
               ? 'Transfer to Center'
-              : `Transfer to ${selectedRoom?.id || 'Room'}`}
+              : `Transfer to ${selectedRoomDetails?.id || 'Room'}`}
           </button>
         </div>
       </div>
@@ -1483,7 +1485,7 @@ export default function MobileHouseholds() {
     const activeEventPlacements = (placements || []).filter((p) => p.status === 'Evacuated');
     const hasPlacements = activeEventPlacements.length > 0;
     return Object.fromEntries(centers.map((center) => {
-      const rooms = (center.rooms || []).map((room) => {
+      const rooms = sortRoomsNaturally(center.rooms || []).map((room) => {
         const centerPlacements = activeEventPlacements.filter((p) => p.center_id === center.id);
         const occupied = hasPlacements
           ? centerPlacements.reduce((sum, placement) => sum + getPlacementMemberCount(
@@ -1555,6 +1557,10 @@ export default function MobileHouseholds() {
     governmentAssistanceYear: '', hasReceivedReliefAssistance: null,
     otherIncomeSource: '', floodDepthLevel: '', characteristicsRemarks: '',
   });
+  const activeFormCenter = centers.find((center) =>
+    center.displayName === activeForm.center || center.name === activeForm.center
+  );
+  const activeFormRooms = activeFormCenter ? centerRooms[activeFormCenter.id] || [] : [];
 
   useEffect(() => {
     if (modalMode !== 'register') {
@@ -1737,7 +1743,25 @@ export default function MobileHouseholds() {
       (selectedHousehold?.id === hhId ? selectedHousehold : null) ||
       (transferringHousehold?.id === hhId ? transferringHousehold : null);
     const resolvedCenterName = targetCenter.displayName || targetCenter.name;
-    const resolvedRoomName = assignRoomLater ? 'Unassigned' : (room?.name || room?.id || 'Unassigned');
+    const targetRoom = assignRoomLater
+      ? null
+      : (centerRooms[targetCenter.id] || []).find((item) =>
+        (item.dbId && room?.dbId && item.dbId === room.dbId) || item.id === room?.id
+      );
+    if (!assignRoomLater) {
+      if (!targetRoom) {
+        return { success: false, message: 'That room is no longer available. Please select another room.' };
+      }
+      const neededSlots = household?.familyCount || 1;
+      const remaining = Math.max(0, targetRoom.capacity - targetRoom.occupied);
+      if (remaining < neededSlots) {
+        return {
+          success: false,
+          message: `${targetRoom.name || targetRoom.id} only has ${remaining} free slot(s), but this household needs ${neededSlots}.`,
+        };
+      }
+    }
+    const resolvedRoomName = assignRoomLater ? 'Unassigned' : (targetRoom.name || targetRoom.id);
 
     try {
       const eventId = activeEvent?.status === 'Active' && activeEvent.id !== 'default-active-event'
@@ -1748,7 +1772,7 @@ export default function MobileHouseholds() {
         eventId,
         centerId: targetCenter.id,
         centerName: resolvedCenterName,
-        roomId: assignRoomLater ? null : (room?.dbId || null),
+        roomId: targetRoom?.dbId || null,
         roomName: resolvedRoomName,
         assignRoomLater,
         householdSnapshot: household,
@@ -1757,7 +1781,7 @@ export default function MobileHouseholds() {
       const patchedFields = {
         centerId: targetCenter.id,
         center: resolvedCenterName,
-        roomId: assignRoomLater ? null : (room?.dbId || null),
+        roomId: targetRoom?.dbId || null,
         room: resolvedRoomName,
         evacueeStatus: assignRoomLater ? 'Not Active' : 'Active',
         status: assignRoomLater ? 'Not Active' : 'Evacuated',
@@ -1782,12 +1806,18 @@ export default function MobileHouseholds() {
   /* ── Register / Edit ── */
   const openRegister = () => {
     setShowHouseholdReview(false);
-    const defaultCenterObj = centers[0];
+    const defaultCenterObj = currentCenter || centers[0];
     const defaultCenter = defaultCenterObj?.displayName || defaultCenterObj?.name || '';
+    const defaultCenterRooms = defaultCenterObj?.id
+      ? centerRooms[defaultCenterObj.id] || defaultCenterObj.rooms || []
+      : [];
+    const defaultRoom = defaultCenterRooms.find(
+      (room) => room.capacity - (room.occupied || 0) >= 1
+    );
     const emptyForm = {
       head: '', headFirstName: '', headMiddleName: '', headLastName: '',
       age: '', sex: 'Male', barangay: '', purok: '', headOccupation: '',
-      center: defaultCenter, room: defaultCenterObj?.rooms?.[0]?.name || 'Unassigned',
+      center: defaultCenter, room: defaultRoom?.name || 'Unassigned',
       vulnerabilities: [], members: [], monthlyIncome: '',
       hasWorkedDole: null, doleEmploymentYear: '',
       hasReceivedGovernmentAssistance: null, govAssistanceAvailed: [],
@@ -1903,6 +1933,25 @@ export default function MobileHouseholds() {
     let errors = {};
     if (modalMode === 'register') {
       errors = validateHouseholdRegistration(activeForm);
+      const formCenter = centers.find((center) =>
+        center.displayName === activeForm.center || center.name === activeForm.center
+      );
+      const selectedRoom = formCenter
+        ? (centerRooms[formCenter.id] || []).find((room) =>
+          room.name === activeForm.room || room.id === activeForm.room
+        )
+        : null;
+      if (activeForm.room && activeForm.room !== 'Unassigned') {
+        if (!selectedRoom) {
+          errors.room = 'This room is no longer available. Please choose another room.';
+        } else {
+          const remaining = Math.max(0, selectedRoom.capacity - selectedRoom.occupied);
+          const neededSlots = activeForm.members.length + 1;
+          if (remaining < neededSlots) {
+            errors.room = `${selectedRoom.name || selectedRoom.id} has ${remaining} free slot(s), but this household needs ${neededSlots}.`;
+          }
+        }
+      }
     } else {
       if (!activeForm.headFirstName?.trim()) errors.headFirstName = 'This field is required.';
       if (!activeForm.headLastName?.trim()) errors.headLastName = 'This field is required.';
@@ -2724,10 +2773,15 @@ export default function MobileHouseholds() {
                     role="button"
                     tabIndex={0}
                     onKeyDown={(e) => e.key === 'Enter' && setShowFormRoomPicker(true)}
+                    data-validation-field="room"
+                    aria-invalid={validationErrors.room ? 'true' : undefined}
                   >
                     <div className="vin-hh-filter-select-display-txt">{activeForm.room}</div>
                     <ChevronDown size={16} className="vin-hh-filter-select-icon" />
                   </div>
+                  {validationErrors.room && (
+                    <span className="vin-mob-field-error" role="alert">{validationErrors.room}</span>
+                  )}
                 </div>
               </div>
               <div className="vin-mob-input-group">
@@ -3556,6 +3610,7 @@ export default function MobileHouseholds() {
           showAllOption={false}
           allCentersSub="Select the evacuation center for this household"
           onSelect={(c) => {
+            clearValidationError('room');
             setActiveForm((prev) => ({
               ...prev,
               center: c,
@@ -3573,10 +3628,13 @@ export default function MobileHouseholds() {
           selected={activeForm.room}
           centerName={activeForm.center}
           centersList={centers}
+          roomOptions={activeFormRooms}
+          requiredCapacity={activeForm.members.length + 1}
           showAllOption={false}
           includeUnassigned={true}
           allRoomsSub="Select the room at this evacuation center"
           onSelect={(r) => {
+            clearValidationError('room');
             setActiveForm((prev) => ({ ...prev, room: r }));
             setShowFormRoomPicker(false);
           }}

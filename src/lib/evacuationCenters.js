@@ -360,10 +360,19 @@ export function getRoomsForCenter(centerName, centersList = []) {
   );
 
   if (found && Array.isArray(found.rooms)) {
-    return ['All Rooms', ...found.rooms.map((r) => r.name || r.id)];
+    return ['All Rooms', ...sortRoomsNaturally(found.rooms).map((r) => r.name || r.id)];
   }
 
   return ['All Rooms'];
+}
+
+export function sortRoomsNaturally(rooms = []) {
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  const getRoomLabel = (room) => typeof room === 'string'
+    ? room
+    : String(room?.id || room?.name || '');
+
+  return [...rooms].sort((a, b) => collator.compare(getRoomLabel(a), getRoomLabel(b)));
 }
 
 /**
@@ -377,12 +386,7 @@ export function getAllUniqueRooms(centersList = []) {
     });
   });
 
-  // Sort rooms naturally (Room 1, Room 2, Room 10, etc.)
-  const sorted = Array.from(roomSet).sort((a, b) => {
-    const numA = parseInt(a.replace(/\D/g, ''), 10) || 0;
-    const numB = parseInt(b.replace(/\D/g, ''), 10) || 0;
-    return numA - numB;
-  });
+  const sorted = sortRoomsNaturally(Array.from(roomSet));
 
   return ['All Rooms', ...sorted];
 }

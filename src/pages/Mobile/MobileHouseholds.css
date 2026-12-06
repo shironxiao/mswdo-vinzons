@@ -1462,6 +1462,21 @@
   border-color: #c4b5fd;
 }
 
+.vin-center-picker-item.unavailable {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.vin-room-picker-capacity {
+  flex-shrink: 0;
+  align-self: center;
+  padding: 5px 9px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 /* Custom Radio Circle */
 .vin-center-picker-radio {
   width: 18px;
@@ -1558,6 +1573,12 @@
 
 .vin-center-picker-submit:active {
   transform: scale(0.99);
+}
+
+.vin-center-picker-submit:disabled {
+  background: #cbd5e1;
+  box-shadow: none;
+  cursor: not-allowed;
 }
 
 /* ── Global Search Notice Banner & Center Tags ── */

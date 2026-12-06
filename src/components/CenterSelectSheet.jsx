@@ -281,23 +281,30 @@ export function RoomSelectSheet({
   selected,
   centerName,
   centersList = [],
+  roomOptions,
+  requiredCapacity = 1,
   onSelect,
   onClose,
   allRoomsSub = 'Show records from all rooms',
   showAllOption = true,
   includeUnassigned = false,
 }) {
-  const roomNames = getRoomsForCenter(centerName, centersList);
-  const baseRooms = roomNames
-    .filter((r) => r !== 'All Rooms')
-    .map((r) => ({
-      id: r,
-      name: r,
-      description:
-        centerName && centerName !== 'All Centers'
-          ? `Designated room at ${centerName}`
-          : 'Evacuation room',
-    }));
+  const baseRooms = roomOptions
+    ? roomOptions.map((room) => ({
+        ...room,
+        id: room.name || room.id,
+        name: room.name || room.id,
+      }))
+    : getRoomsForCenter(centerName, centersList)
+        .filter((room) => room !== 'All Rooms')
+        .map((room) => ({
+          id: room,
+          name: room,
+          description:
+            centerName && centerName !== 'All Centers'
+              ? `Designated room at ${centerName}`
+              : 'Evacuation room',
+        }));
 
   const roomsList = includeUnassigned
     ? [
@@ -323,8 +330,16 @@ export function RoomSelectSheet({
     if (!q) return true;
     return r.name.toLowerCase().includes(q) || r.id.toLowerCase().includes(q);
   });
+  const selectedRoom = roomsList.find((room) => room.id === tempSelected);
+  const isAllRoomsSelection = showAllOption && tempSelected === 'All Rooms';
+  const selectedRoomRemaining = selectedRoom?.capacity == null
+    ? null
+    : Math.max(0, selectedRoom.capacity - (selectedRoom.occupied || 0));
+  const selectedRoomUnavailable = (!selectedRoom && !isAllRoomsSelection) ||
+    (selectedRoomRemaining != null && selectedRoomRemaining < requiredCapacity);
 
   const handleConfirm = () => {
+    if (selectedRoomUnavailable) return;
     onSelect(tempSelected);
     onClose();
   };
@@ -383,19 +398,39 @@ export function RoomSelectSheet({
 
           {filteredRooms.map((r) => {
             const isSelected = tempSelected === r.id;
+            const remaining = r.capacity == null
+              ? null
+              : Math.max(0, r.capacity - (r.occupied || 0));
+            const unavailable = remaining != null && remaining < requiredCapacity;
             return (
               <div
                 key={r.id}
-                className={`vin-center-picker-item ${isSelected ? 'selected' : ''}`}
-                onClick={() => setTempSelected(r.id)}
+                className={`vin-center-picker-item ${isSelected ? 'selected' : ''}${unavailable ? ' unavailable' : ''}`}
+                aria-disabled={unavailable}
+                onClick={() => !unavailable && setTempSelected(r.id)}
               >
                 <div className="vin-center-picker-radio">
                   <div className="vin-center-picker-radio-dot" />
                 </div>
                 <div className="vin-center-picker-info">
                   <span className="vin-center-picker-name">{r.name}</span>
-                  <span className="vin-center-picker-loc">{r.description}</span>
+                  <span className="vin-center-picker-loc">
+                    {remaining == null
+                      ? r.description
+                      : `${r.occupied || 0} occupied · Capacity ${r.capacity}`}
+                  </span>
                 </div>
+                {remaining != null && (
+                  <span
+                    className="vin-room-picker-capacity"
+                    style={{
+                      color: unavailable ? '#991b1b' : '#166534',
+                      background: unavailable ? '#fee2e2' : '#dcfce7',
+                    }}
+                  >
+                    {remaining === 0 ? 'Full' : `${remaining} free`}
+                  </span>
+                )}
               </div>
             );
           })}
@@ -412,6 +447,7 @@ export function RoomSelectSheet({
           type="button"
           className="vin-center-picker-submit"
           onClick={handleConfirm}
+          disabled={selectedRoomUnavailable}
         >
           Select room
         </button>
