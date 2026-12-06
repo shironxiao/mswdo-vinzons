@@ -231,7 +231,7 @@ function StubIssuanceModal({
     .filter((d) => d.holder);
 
   const alreadyIssued = !!household.stubIssued;
-  const isDecamped = household.evacueeStatus === 'Decamped';
+  const isDecamped = ['Decamped', 'Returned Home'].includes(household.evacueeStatus);
   const isReturnedHome = household.evacueeStatusRaw?.trim().toLowerCase() === 'returned home';
 
   return (
@@ -676,11 +676,13 @@ export default function Household() {
         if (!household) return null;
         const center = centers.find((item) => item.id === placement.center_id);
         const room = databaseRooms.find((item) => item.id === placement.room_id);
-        const evacueeStatus = household.evacueeStatus === 'Decamped' || placement.status === 'Decamped'
-          ? 'Decamped'
-          : placement.status === 'Evacuated' && household.evacueeStatus === 'Active'
-            ? 'Active'
-            : 'Not Active';
+        const evacueeStatus = household.evacueeStatus === 'Returned Home'
+          ? 'Returned Home'
+          : household.evacueeStatus === 'Decamped' || placement.status === 'Decamped'
+            ? 'Decamped'
+            : placement.status === 'Evacuated' && household.evacueeStatus === 'Active'
+              ? 'Active'
+              : 'Not Active';
         return {
           ...household,
           center: center?.displayName || center?.name || household.center,
@@ -901,7 +903,7 @@ export default function Household() {
     : masterlistPageData;
 
   const filteredIssued = activeTab === 'active'
-    ? filteredActive.filter((h) => h.stubIssued && h.evacueeStatus !== 'Decamped')
+    ? filteredActive.filter((h) => h.stubIssued && !['Decamped', 'Returned Home'].includes(h.evacueeStatus))
     : [];
 
   /* ── Issue stub ── */
@@ -1966,7 +1968,7 @@ export default function Household() {
                           : <span style={{ color: '#94a3b8' }}>--</span>}
                       </td>
                       <td>
-                        {item.evacueeStatus === 'Decamped' ? (
+                        {['Decamped', 'Returned Home'].includes(item.evacueeStatus) ? (
                           <span style={{ fontSize: '0.75rem', padding: '3px 8px', borderRadius: 6, background: '#f1f5f9', color: '#64748b', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                             <LogOut size={12} />
                             {item.evacueeStatusRaw?.trim().toLowerCase() === 'returned home' ? 'Returned Home' : 'Decamped'}
@@ -2012,7 +2014,7 @@ export default function Household() {
                         )
                       )}
 
-                      {activeTab === 'active' && !isReadOnly && item.evacueeStatus !== 'Decamped' && (
+                      {activeTab === 'active' && !isReadOnly && !['Decamped', 'Returned Home'].includes(item.evacueeStatus) && (
                         <button
                           type="button"
                           className="vin-hh-btn vin-hh-btn--checkout"

@@ -232,9 +232,9 @@ export async function flushPendingMutations() {
         const localHousehold = await db.households.get(householdId);
         if (localHousehold) {
           await db.households.update(householdId, {
-            evacueeStatus: 'Decamped',
+            evacueeStatus: terminalStatus === 'Returned Home' ? 'Returned Home' : 'Decamped',
             evacueeStatusRaw: terminalStatus === 'Returned Home' ? 'Returned Home' : 'Decamped',
-            status: 'Decamped',
+            status: terminalStatus === 'Returned Home' ? 'Returned Home' : 'Decamped',
             roomId: null,
             room: 'Unassigned',
             updatedAt: decampedAt || new Date().toISOString(),

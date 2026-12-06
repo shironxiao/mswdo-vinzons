@@ -481,7 +481,7 @@ export default function EvacueeMonitoring() {
       households.forEach((household) => {
         const createdAt = Date.parse(household.createdAt || '');
         if (
-          household.evacueeStatus === 'Decamped' &&
+          ['Decamped', 'Returned Home'].includes(household.evacueeStatus) &&
           household.centerId &&
           Number.isFinite(createdAt) &&
           createdAt >= operationStart

@@ -203,7 +203,7 @@ function StubIssuancePanel({ household, households, centers, onClose }) {
     })
     .filter((d) => d.holder);
   const alreadyIssued = !!household.stubIssued;
-  const isDecamped = household.evacueeStatus === 'Decamped';
+  const isDecamped = ['Decamped', 'Returned Home'].includes(household.evacueeStatus);
   const departureStatus = household.evacueeStatusRaw?.trim().toLowerCase() === 'returned home'
     ? 'Returned Home'
     : 'Decamped';

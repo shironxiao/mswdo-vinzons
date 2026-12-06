@@ -267,7 +267,7 @@ export default function MobileMonitor() {
   const records = useMemo(() => {
     // 1. Filter: exclude unassigned households and decamped evacuees
     const assignedHouseholds = centerHouseholds.filter((h) => {
-      if (h.evacueeStatus === 'Decamped') return false;
+      if (['Decamped', 'Returned Home'].includes(h.evacueeStatus)) return false;
 
       // Check if room is directly assigned on the household
       const hasDirectRoom = Boolean(
@@ -404,7 +404,7 @@ export default function MobileMonitor() {
         stubIssued: !!h.stubIssued,
         stubIssuedAt: h.stubIssuedAt,
         vulnerabilities: h.vulnerabilities || [],
-        evacueeStatus: h.evacueeStatus === 'Decamped' ? 'Decamped' : 'Active',
+        evacueeStatus: ['Decamped', 'Returned Home'].includes(h.evacueeStatus) ? h.evacueeStatus : 'Active',
         evacueeStatusRaw: h.evacueeStatusRaw || '',
       };
     });
@@ -742,7 +742,7 @@ export default function MobileMonitor() {
       return;
     }
 
-    const isDecamped = found.evacueeStatus === 'Decamped';
+    const isDecamped = ['Decamped', 'Returned Home'].includes(found.evacueeStatus);
     const hasDirectCenterRoom = Boolean(
       found.centerId &&
       found.roomId &&
@@ -1308,7 +1308,7 @@ export default function MobileMonitor() {
                   {activeFamily.name}
                 </h3>
               </div>
-              {activeFamily.evacueeStatus === 'Decamped' ? (
+              {['Decamped', 'Returned Home'].includes(activeFamily.evacueeStatus) ? (
                 <span
                   style={{
                     fontSize: '.75rem',
@@ -2553,12 +2553,6 @@ export default function MobileMonitor() {
                   }
                   setIsDecamping(true);
                   try {
-                    await updateHousehold(hh.id, {
-                      ...hh,
-                      evacueeStatus: 'Returned Home',
-                      room: 'Unassigned',
-                      roomId: null,
-                    });
                     const eventId = activeEvent?.status === 'Active' && activeEvent.id !== 'default-active-event'
                       ? activeEvent.id
                       : null;
@@ -2642,12 +2636,6 @@ export default function MobileMonitor() {
                   const hh = centerHouseholds.find((h) => h.id === hhId);
                   try {
                     if (!hh?.id) throw new Error('Could not find the household record to update its status.');
-                    await updateHousehold(hh.id, {
-                      ...hh,
-                      evacueeStatus: 'Returned Home',
-                      room: 'Unassigned',
-                      roomId: null,
-                    });
                     const eventId = activeEvent?.status === 'Active' && activeEvent.id !== 'default-active-event'
                       ? activeEvent.id
                       : null;

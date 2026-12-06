@@ -478,11 +478,13 @@ export function normalizeHousehold(row, centersList = [], includeMemberDetails =
     ? memberRows.map(normalizeHouseholdMember)
     : [];
   const storedStatus = String(row.evacuee_status || '').trim().toLowerCase();
-  const evacueeStatus = storedStatus === 'decamped' || storedStatus === 'returned home'
-    ? 'Decamped'
-    : isAssignedToRoom(centerId, roomId) || (centerId && hasAssignedMemberRoom)
-      ? 'Active'
-      : 'Not Active';
+  const evacueeStatus = storedStatus === 'returned home'
+    ? 'Returned Home'
+    : storedStatus === 'decamped'
+      ? 'Decamped'
+      : isAssignedToRoom(centerId, roomId) || (centerId && hasAssignedMemberRoom)
+        ? 'Active'
+        : 'Not Active';
 
   const familyCount = headIncludedInMembers
     ? Math.max(1, memberRows.length)
@@ -1090,7 +1092,7 @@ export async function countHouseholdsForPrint({
 }
 
 export function isHouseholdNeedsRoom(household, stationCenterId = '') {
-  if (!household || household.evacueeStatus === 'Decamped') return false;
+  if (!household || ['Decamped', 'Returned Home'].includes(household.evacueeStatus)) return false;
   const matchesCenter = stationCenterId
     ? household.centerId === stationCenterId
     : Boolean(household.centerId);
@@ -2239,7 +2241,7 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
       localRoomId = localRooms.find((room) => room.name === roomName)?.id || localRoomId;
     }
     const nextEvacueeStatus = isDeparted
-      ? 'Decamped'
+      ? (requestedStatus === 'returned home' ? 'Returned Home' : 'Decamped')
       : (isAssignedToRoom(centerId, localRoomId) ? 'Active' : 'Not Active');
     const nextEvacueeStatusRaw = isDeparted
       ? (requestedStatus === 'returned home' ? 'Returned Home' : 'Decamped')
@@ -2265,7 +2267,7 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
         evacueeStatus: nextEvacueeStatus,
         evacueeStatusRaw: nextEvacueeStatusRaw,
         status: isDeparted
-          ? 'Decamped'
+          ? nextEvacueeStatus
           : (isAssignedToRoom(centerId, localRoomId) ? 'Evacuated' : 'Not Active'),
       } : {}),
       updatedAt: now,
@@ -3287,14 +3289,14 @@ export async function transferHouseholdRoom({
 export async function decampHousehold(householdId, eventId = null, terminalStatus = 'Decamped') {
   const decampedAt = new Date().toISOString();
   const storedStatus = terminalStatus === 'Returned Home' ? 'Returned Home' : 'Decamped';
-  if (!isOnline()) {
+  const updateLocalTerminalStatus = async () => {
     await updateCachedAllMemberRooms(householdId, null, null);
     const household = await db.households.get(householdId).catch(() => null);
     if (household) {
       await db.households.update(householdId, {
-        evacueeStatus: 'Decamped',
+        evacueeStatus: storedStatus,
         evacueeStatusRaw: storedStatus,
-        status: 'Decamped',
+        status: storedStatus,
         roomId: null,
         room: 'Unassigned',
         updatedAt: decampedAt,
@@ -3306,9 +3308,9 @@ export async function decampHousehold(householdId, eventId = null, terminalStatu
         ...detail,
         data: {
           ...detail.data,
-          evacueeStatus: 'Decamped',
+          evacueeStatus: storedStatus,
           evacueeStatusRaw: storedStatus,
-          status: 'Decamped',
+          status: storedStatus,
           roomId: null,
           room: 'Unassigned',
           members: mapMembersToRoom(detail.data.members, null, null),
@@ -3317,6 +3319,10 @@ export async function decampHousehold(householdId, eventId = null, terminalStatu
         updatedAt: Date.now(),
       });
     }
+  };
+
+  if (!isOnline()) {
+    await updateLocalTerminalStatus();
     await queuePendingMutation('DECAMP_HOUSEHOLD', 'households', {
       householdId,
       eventId,
@@ -3357,6 +3363,7 @@ export async function decampHousehold(householdId, eventId = null, terminalStatu
 
   if (hErr) throw hErr;
 
+  await updateLocalTerminalStatus();
   notifyHouseholdChanges();
   return { success: true };
 }
