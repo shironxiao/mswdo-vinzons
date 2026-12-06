@@ -2424,14 +2424,6 @@ export default function MobileMonitor() {
               <h2 className="vin-mob-sheet-title" style={{ fontSize: '1.05rem', color: '#dc2626' }}>
                 Confirm Returned Home
               </h2>
-              <button
-                type="button"
-                className="vin-mob-sheet-close"
-                onClick={() => !isDecamping && setConfirmReliefDepartOpen(false)}
-                aria-label="Close"
-              >
-                <X size={18} />
-              </button>
             </div>
             <p style={{ margin: '0 0 16px', fontSize: '.9rem', color: '#334155', lineHeight: 1.5 }}>
               Mark <strong>{reliefScanModal.household.name}</strong> as <strong>Returned Home</strong>? This will set the household status to Returned Home (not Active) in Households.
