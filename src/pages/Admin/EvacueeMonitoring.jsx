@@ -85,6 +85,20 @@ function getLatestEventPlacements(placements, eventId) {
   return [...latestByHousehold.values()];
 }
 
+function getMonitoringRoom(centers, placement, household, latestLog) {
+  const placementRoom = getCenterRoomName(
+    centers,
+    placement?.center_id || household?.centerId,
+    placement?.room_id
+  );
+  const fallbackRoom = [latestLog?.room, household?.room].find((room) => (
+    String(room || '').trim() &&
+    String(room).trim().toLowerCase() !== 'unassigned'
+  ));
+
+  return placementRoom || fallbackRoom || 'Unassigned';
+}
+
 function getLegacyActiveOperationHouseholds(households, event) {
   const operationStart = Date.parse(event?.declared_at || '');
   if (!Number.isFinite(operationStart)) return [];
@@ -299,9 +313,7 @@ export default function EvacueeMonitoring() {
   });
 
   const eventHouseholds = useMemo(() => {
-    const eventPlacements = selectedEvent?.status === 'Active'
-      ? currentOperationPlacements
-      : placements.filter((placement) => placement.event_id === selectedEvent?.id);
+    const eventPlacements = currentOperationPlacements;
     const placedHouseholdIds = new Set(
       eventPlacements.map((placement) => placement.household_id).filter(Boolean)
     );
@@ -336,7 +348,6 @@ export default function EvacueeMonitoring() {
 
     return [...placedHouseholds, ...unplacedActiveHouseholds];
   }, [
-    placements,
     currentOperationPlacements,
     selectedEvent,
     households,
@@ -368,6 +379,7 @@ export default function EvacueeMonitoring() {
       const allMembers = getMonitoringMembers(h);
       const totalCount = Number(h.familyCount) || allMembers.length || 1;
       const terminalStatus = getTerminalDisplayStatus(h, latestLog);
+      const room = getMonitoringRoom(centers, placement, h, latestLog);
 
       if (latestLog) {
         return {
@@ -377,7 +389,7 @@ export default function EvacueeMonitoring() {
           code,
           reliefReceived: Boolean(h.stubIssued),
           center: latestLog.center || h.center || 'Unassigned Center',
-          room: latestLog.room || h.room || 'Unassigned',
+          room,
           barangay: h.barangay || 'Unassigned',
           purok: h.purok || 'Unassigned',
           householdHead: latestLog.headName || h.name,
@@ -414,7 +426,7 @@ export default function EvacueeMonitoring() {
         code,
         reliefReceived: Boolean(h.stubIssued),
         center: h.center || 'Unassigned Center',
-        room: h.room || 'Unassigned',
+        room,
         barangay: h.barangay || 'Unassigned',
         purok: h.purok || 'Unassigned',
         householdHead: h.name,
