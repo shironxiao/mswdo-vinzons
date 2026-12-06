@@ -11,7 +11,6 @@ import {
   getEventReliefStubRecords,
   getAllReliefStubs,
   getHouseholdReliefHistory,
-  issueHouseholdStub,
   useEventRoomPlacements,
   useHouseholds,
 } from '../../lib/householdService.js';
@@ -41,18 +40,6 @@ function getPaginationItems(currentPage, totalPages) {
   return [1, '...', currentPage - 1, currentPage, currentPage + 1, '...', totalPages];
 }
 
-function upsertReliefStubRecord(records, nextRecord) {
-  const recordIndex = records.findIndex((record) => (
-    record.household_id === nextRecord.household_id &&
-    record.event_id === nextRecord.event_id
-  ));
-
-  if (recordIndex === -1) return [...records, nextRecord];
-  return records.map((record, index) => (
-    index === recordIndex ? nextRecord : record
-  ));
-}
-
 export default function ReliefGoodsStubs() {
   const { selectedEvent, isReadOnly } = useContext(EventContext);
   const selectedEventId = selectedEvent?.id;
@@ -79,7 +66,6 @@ export default function ReliefGoodsStubs() {
     return { eventId: selectedEventId || null, records: cached?.records || [] };
   });
   const [stubErrorState, setStubErrorState] = useState({ eventId: null, message: '' });
-  const [issuingHouseholdId, setIssuingHouseholdId] = useState(null);
   const [allStubsRecords, setAllStubsRecords] = useState(cachedAllStubRecords.records);
   const [selectedHistoryHousehold, setSelectedHistoryHousehold] = useState(null);
   const [householdReliefHistory, setHouseholdReliefHistory] = useState([]);
@@ -306,9 +292,17 @@ export default function ReliefGoodsStubs() {
   }, [allStubsRecords]);
 
   const householdRows = useMemo(() => {
-    const recordsByHousehold = new Map(
-      stubRecords.map((record) => [record.household_id, record])
-    );
+    const recordsByHousehold = new Map();
+    stubRecords.forEach((record) => {
+      const current = recordsByHousehold.get(record.household_id);
+      if (
+        !current ||
+        (Date.parse(record.stub_issued_at || '') || 0) >=
+          (Date.parse(current.stub_issued_at || '') || 0)
+      ) {
+        recordsByHousehold.set(record.household_id, record);
+      }
+    });
 
     return eventHouseholds.map((household) => {
       const stubRecord = recordsByHousehold.get(household.id);
@@ -399,41 +393,6 @@ export default function ReliefGoodsStubs() {
       setHistoryError(err.message || 'Could not load relief assistance history.');
     } finally {
       setLoadingHistory(false);
-    }
-  };
-
-  const handleIssueStub = async (household) => {
-    if (
-      isReadOnly ||
-      !selectedEventId ||
-      selectedEventId === 'default-active-event' ||
-      household.evacueeStatus !== 'Active' ||
-      household.stubIssued
-    ) return;
-    setIssuingHouseholdId(household.id);
-    setStubErrorState({ eventId: selectedEventId, message: '' });
-
-    try {
-      const result = await issueHouseholdStub(household.id, selectedEventId);
-      const issuedRecord = {
-        household_id: household.id,
-        event_id: selectedEventId,
-        stub_code: result.stub_code || household.stubCode,
-        stub_issued: true,
-        stub_issued_at: result.issuedAt || new Date().toISOString(),
-      };
-      const updatedEventRecords = upsertReliefStubRecord(stubRecords, issuedRecord);
-      const updatedAllRecords = upsertReliefStubRecord(allStubsRecords, issuedRecord);
-
-      setStubRecordState({ eventId: selectedEventId, records: updatedEventRecords });
-      setAllStubsRecords(updatedAllRecords);
-    } catch (error) {
-      setStubErrorState({
-        eventId: selectedEventId,
-        message: error.message || 'Could not issue the relief stub.',
-      });
-    } finally {
-      setIssuingHouseholdId(null);
     }
   };
 
@@ -564,7 +523,12 @@ export default function ReliefGoodsStubs() {
               </tr>
             ) : (
               paginatedHouseholds.map((household) => (
-                <tr key={household.id}>
+                <tr
+                  key={household.id}
+                  className="vin-relief-stub-row"
+                  title="Click to view relief assistance history"
+                  onClick={() => handleOpenHistory(household)}
+                >
                   <td>
                     <div style={{ fontWeight: 700, color: '#0f172a' }}>{household.name}</div>
                   </td>
@@ -592,7 +556,10 @@ export default function ReliefGoodsStubs() {
                         <button
                           type="button"
                           className="vin-relief-history-badge-btn"
-                          onClick={() => handleOpenHistory(household)}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            handleOpenHistory(household);
+                          }}
                           title="Click to view complete relief history"
                         >
                           <History size={13} />
@@ -615,42 +582,13 @@ export default function ReliefGoodsStubs() {
                   </td>
                   <td>
                     <div className="vin-relief-stub-actions">
-                      {household.stubIssued ? (
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: '#15803d', fontWeight: 700 }}>
-                          <CircleCheck size={16} />
-                          Issued
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          className="vin-btn-submit"
-                          onClick={() => handleIssueStub(household)}
-                          disabled={
-                            isReadOnly ||
-                            issuingHouseholdId === household.id ||
-                            !selectedEventId ||
-                            selectedEventId === 'default-active-event' ||
-                            household.evacueeStatus !== 'Active'
-                          }
-                          title={
-                            isReadOnly
-                              ? selectedEvent
-                                ? 'Relief stubs can only be issued in the active operation.'
-                                : 'Select an active operation before issuing relief stubs.'
-                              : household.evacueeStatus !== 'Active'
-                                ? 'Relief stubs can only be issued to active households.'
-                              : 'Issue a relief stub for this household.'
-                          }
-                          aria-label={`Issue relief stub for ${household.name}`}
-                        >
-                          {issuingHouseholdId === household.id ? 'Issuing…' : 'Issue stub'}
-                        </button>
-                      )}
-
                       <button
                         type="button"
                         className="vin-btn-view-relief-history"
-                        onClick={() => handleOpenHistory(household)}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          handleOpenHistory(household);
+                        }}
                         title="View relief assistance history"
                         aria-label={`View relief assistance history for ${household.name}`}
                       >

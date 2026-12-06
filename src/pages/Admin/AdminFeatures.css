@@ -818,8 +818,16 @@
 }
 
 .vin-relief-stubs-table td:last-child {
-  min-width: 210px;
+  min-width: 110px;
   white-space: nowrap;
+}
+
+.vin-relief-stub-row {
+  cursor: pointer;
+}
+
+.vin-relief-stub-row:hover {
+  background-color: #f8fafc;
 }
 
 .vin-relief-stub-actions {
@@ -829,21 +837,6 @@
   flex-wrap: nowrap;
 }
 
-.vin-relief-stub-actions .vin-btn-submit {
-  flex: 0 0 auto;
-  min-width: 112px;
-  min-height: 44px;
-  padding: 8px 12px;
-  white-space: nowrap;
-}
-
-.vin-relief-stub-actions .vin-btn-submit:disabled {
-  background: #e2e8f0;
-  color: #64748b;
-  cursor: not-allowed;
-}
-
-.vin-relief-stub-actions .vin-btn-submit:focus-visible,
 .vin-relief-stub-actions .vin-btn-view-relief-history:focus-visible {
   outline: 3px solid #7c3aed;
   outline-offset: 2px;
