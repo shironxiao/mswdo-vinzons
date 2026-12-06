@@ -970,12 +970,12 @@ export async function fetchPaginatedHouseholds({
       query = query
         .eq('center_id', stationCenterId)
         .is('room_id', null)
-        .neq('evacuee_status', 'Decamped');
+        .not('evacuee_status', 'in', '("Decamped","Returned Home")');
     } else {
       query = query
         .not('center_id', 'is', null)
         .is('room_id', null)
-        .neq('evacuee_status', 'Decamped');
+        .not('evacuee_status', 'in', '("Decamped","Returned Home")');
     }
   } else if (evacueeStatus === 'Not Active') {
     query = query.or('evacuee_status.neq.Active,room_id.is.null,center_id.is.null');
@@ -1115,7 +1115,7 @@ export async function countNeedsRoomHouseholds(stationCenterId = '') {
       .from('households')
       .select('*', { count: 'exact', head: true })
       .is('room_id', null)
-      .neq('evacuee_status', 'Decamped');
+      .not('evacuee_status', 'in', '("Decamped","Returned Home")');
 
     if (stationCenterId) {
       query = query.eq('center_id', stationCenterId);
@@ -2235,6 +2235,12 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
       const localRooms = await db.rooms.where('centerId').equals(centerId).toArray();
       localRoomId = localRooms.find((room) => room.name === roomName)?.id || localRoomId;
     }
+    const nextEvacueeStatus = isDeparted
+      ? 'Decamped'
+      : (isAssignedToRoom(centerId, localRoomId) ? 'Active' : 'Not Active');
+    const nextEvacueeStatusRaw = isDeparted
+      ? (requestedStatus === 'returned home' ? 'Returned Home' : 'Decamped')
+      : nextEvacueeStatus;
     const updatedLocal = {
       ...base,
       id,
@@ -2253,9 +2259,8 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
         center: formData.center || base.center || 'Unassigned Center',
         room: explicitlyUnassigned ? 'Unassigned' : (formData.room || base.room || 'Unassigned'),
         roomId: localRoomId,
-        evacueeStatus: isDeparted
-          ? 'Decamped'
-          : (isAssignedToRoom(centerId, localRoomId) ? 'Active' : 'Not Active'),
+        evacueeStatus: nextEvacueeStatus,
+        evacueeStatusRaw: nextEvacueeStatusRaw,
         status: isDeparted
           ? 'Decamped'
           : (isAssignedToRoom(centerId, localRoomId) ? 'Evacuated' : 'Not Active'),
@@ -2319,11 +2324,11 @@ export async function updateHousehold(id, formData, centersList = [], { preserve
     if (!preservePlacement) {
       payload.center_id = centerId || null;
       payload.room_id = roomId;
-      payload.evacuee_status = formData.evacueeStatus === 'Decamped'
-        ? 'Decamped'
+      payload.evacuee_status = ['Decamped', 'Returned Home'].includes(formData.evacueeStatus)
+        ? formData.evacueeStatus
         : (isAssignedToRoom(centerId, roomId) ? 'Active' : 'Not Active');
-    } else if (formData.evacueeStatus === 'Decamped') {
-      payload.evacuee_status = 'Decamped';
+    } else if (['Decamped', 'Returned Home'].includes(formData.evacueeStatus)) {
+      payload.evacuee_status = formData.evacueeStatus;
     }
 
     let memberPlacementChanged = false;
@@ -3276,14 +3281,16 @@ export async function transferHouseholdRoom({
   }
 }
 
-export async function decampHousehold(householdId, eventId = null) {
+export async function decampHousehold(householdId, eventId = null, terminalStatus = 'Decamped') {
   const decampedAt = new Date().toISOString();
+  const storedStatus = terminalStatus === 'Returned Home' ? 'Returned Home' : 'Decamped';
   if (!isOnline()) {
     await updateCachedAllMemberRooms(householdId, null, null);
     const household = await db.households.get(householdId).catch(() => null);
     if (household) {
       await db.households.update(householdId, {
         evacueeStatus: 'Decamped',
+        evacueeStatusRaw: storedStatus,
         status: 'Decamped',
         roomId: null,
         room: 'Unassigned',
@@ -3297,6 +3304,7 @@ export async function decampHousehold(householdId, eventId = null) {
         data: {
           ...detail.data,
           evacueeStatus: 'Decamped',
+          evacueeStatusRaw: storedStatus,
           status: 'Decamped',
           roomId: null,
           room: 'Unassigned',
@@ -3306,7 +3314,12 @@ export async function decampHousehold(householdId, eventId = null) {
         updatedAt: Date.now(),
       });
     }
-    await queuePendingMutation('DECAMP_HOUSEHOLD', 'households', { householdId, eventId, decampedAt });
+    await queuePendingMutation('DECAMP_HOUSEHOLD', 'households', {
+      householdId,
+      eventId,
+      decampedAt,
+      terminalStatus: storedStatus,
+    });
     notifyHouseholdChanges();
     return { success: true, isOffline: true };
   }
@@ -3333,7 +3346,7 @@ export async function decampHousehold(householdId, eventId = null) {
   const { error: hErr } = await supabase
     .from('households')
     .update({
-      evacuee_status: 'Decamped',
+      evacuee_status: storedStatus,
       room_id: null,
       updated_at: decampedAt,
     })

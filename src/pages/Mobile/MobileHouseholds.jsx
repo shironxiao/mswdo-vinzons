@@ -204,6 +204,9 @@ function StubIssuancePanel({ household, households, centers, onClose }) {
     .filter((d) => d.holder);
   const alreadyIssued = !!household.stubIssued;
   const isDecamped = household.evacueeStatus === 'Decamped';
+  const departureStatus = household.evacueeStatusRaw?.trim().toLowerCase() === 'returned home'
+    ? 'Returned Home'
+    : 'Decamped';
   const needsRoom = isHouseholdNeedsRoom(household);
 
   return (
@@ -363,7 +366,9 @@ function StubIssuancePanel({ household, households, centers, onClose }) {
             }}
           >
             <LogOut size={14} />
-            Household has decamped from the evacuation center
+            {departureStatus === 'Returned Home'
+              ? 'Household has returned home and is no longer active at the evacuation center'
+              : 'Household has decamped from the evacuation center'}
           </div>
         )}
       </div>

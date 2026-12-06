@@ -203,7 +203,7 @@ export async function flushPendingMutations() {
           window.dispatchEvent(new CustomEvent(RELIEF_HISTORY_CHANGED_EVENT));
         }
       } else if (type === 'DECAMP_HOUSEHOLD') {
-        const { householdId, eventId, decampedAt } = payload;
+        const { householdId, eventId, decampedAt, terminalStatus = 'Decamped' } = payload;
         const { error: membersError } = await supabase
           .from('household_members')
           .update({ room_id: null })
@@ -222,7 +222,7 @@ export async function flushPendingMutations() {
         const { error: householdError } = await supabase
           .from('households')
           .update({
-            evacuee_status: 'Decamped',
+            evacuee_status: terminalStatus === 'Returned Home' ? 'Returned Home' : 'Decamped',
             room_id: null,
             updated_at: decampedAt || new Date().toISOString(),
           })
@@ -233,6 +233,7 @@ export async function flushPendingMutations() {
         if (localHousehold) {
           await db.households.update(householdId, {
             evacueeStatus: 'Decamped',
+            evacueeStatusRaw: terminalStatus === 'Returned Home' ? 'Returned Home' : 'Decamped',
             status: 'Decamped',
             roomId: null,
             room: 'Unassigned',
@@ -457,8 +458,10 @@ export async function flushPendingMutations() {
           updatePayload.center_id = centerId;
           updatePayload.room_id = roomId;
           updatePayload.evacuee_status = ['decamped', 'returned home'].includes(requestedStatus)
-            ? 'Decamped'
+            ? (requestedStatus === 'returned home' ? 'Returned Home' : 'Decamped')
             : (centerId && roomId ? 'Active' : 'Not Active');
+        } else if (['decamped', 'returned home'].includes(requestedStatus)) {
+          updatePayload.evacuee_status = requestedStatus === 'returned home' ? 'Returned Home' : 'Decamped';
         }
 
         const { error: updErr } = await supabase

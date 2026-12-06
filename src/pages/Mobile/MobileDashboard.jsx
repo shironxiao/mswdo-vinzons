@@ -248,7 +248,7 @@ export default function MobileDashboard() {
           status,
           check_in_at,
           check_out_at,
-          household:households ( id, head_name ),
+          household:households ( id, head_name, evacuee_status, updated_at ),
           center:evacuation_centers ( id, name, location ),
           room:rooms ( id, room_name )
         `)
@@ -315,18 +315,25 @@ export default function MobileDashboard() {
         const { center, room } = getCenterAndRoom(placement, centers);
         const title = placement.household?.head_name || 'Household';
         const isDecamped = placement.status === 'Decamped';
+        const isReturnedHome =
+          isDecamped &&
+          String(placement.household?.evacuee_status || '').trim().toLowerCase() === 'returned home' &&
+          Math.abs(
+            Date.parse(placement.household?.updated_at || '') -
+            Date.parse(placement.check_out_at || '')
+          ) < 120000;
         activities.push({
           id: `placement-${placement.id}`,
           path: '/mobile/households',
-          type: isDecamped ? 'Decamped from Center' : 'Assigned to Center',
+          type: isReturnedHome ? 'Returned Home' : isDecamped ? 'Decamped from Center' : 'Assigned to Center',
           title: `${title} & Family`,
           sub: `${room} • ${center}`,
           timestamp: isDecamped ? (placement.check_out_at || placement.check_in_at) : placement.check_in_at,
-          badge: isDecamped ? 'Decamped' : 'Assigned',
-          badgeVariant: isDecamped ? 'blue' : 'mint',
-          icon: MapPin,
-          iconColor: isDecamped ? '#0284c7' : '#6b21a8',
-          iconBgClass: isDecamped ? 'blue' : 'mint',
+          badge: isReturnedHome ? 'Returned Home' : isDecamped ? 'Decamped' : 'Assigned',
+          badgeVariant: isReturnedHome ? 'mint' : isDecamped ? 'blue' : 'mint',
+          icon: isReturnedHome ? Home : MapPin,
+          iconColor: isReturnedHome ? '#16a34a' : isDecamped ? '#0284c7' : '#6b21a8',
+          iconBgClass: isReturnedHome ? 'green' : isDecamped ? 'blue' : 'mint',
         });
       });
 
@@ -368,20 +375,22 @@ export default function MobileDashboard() {
             .slice(0, 10)
             .map((h) => {
               const isAssigned = Boolean(h.room && h.room !== 'Unassigned');
+              const isReturnedHome = h.evacueeStatusRaw?.trim().toLowerCase() === 'returned home';
+              const isDecamped = h.evacueeStatus === 'Decamped' && !isReturnedHome;
               return {
                 id: `hh-${h.id}`,
                 path: '/mobile/households',
-                type: isAssigned ? 'Assigned to Center' : 'Household Registered',
+                type: isReturnedHome ? 'Returned Home' : isDecamped ? 'Decamped from Center' : isAssigned ? 'Assigned to Center' : 'Household Registered',
                 title: `${h.headName || h.name || 'Household'} Family`,
                 sub: isAssigned
                   ? `${h.room} • ${h.center || 'Assigned Center'}`
                   : `${h.purok || ''}, ${h.barangay || ''}`,
                 timestamp: h.updatedAt || h.createdAt || new Date().toISOString(),
-                badge: h.stubIssued ? 'Stub Issued' : (isAssigned ? 'Assigned' : 'Registered'),
-                badgeVariant: isAssigned ? 'mint' : 'purple',
-                icon: Home,
-                iconColor: '#7c3aed',
-                iconBgClass: isAssigned ? 'mint' : 'purple',
+                badge: isReturnedHome ? 'Returned Home' : isDecamped ? 'Decamped' : h.stubIssued ? 'Stub Issued' : (isAssigned ? 'Assigned' : 'Registered'),
+                badgeVariant: isReturnedHome ? 'mint' : isDecamped ? 'blue' : isAssigned ? 'mint' : 'purple',
+                icon: isDecamped ? MapPin : Home,
+                iconColor: isReturnedHome ? '#16a34a' : isDecamped ? '#0284c7' : '#7c3aed',
+                iconBgClass: isReturnedHome ? 'green' : isDecamped ? 'blue' : isAssigned ? 'mint' : 'purple',
               };
             });
           setActivityState({

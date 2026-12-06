@@ -232,6 +232,7 @@ function StubIssuanceModal({
 
   const alreadyIssued = !!household.stubIssued;
   const isDecamped = household.evacueeStatus === 'Decamped';
+  const isReturnedHome = household.evacueeStatusRaw?.trim().toLowerCase() === 'returned home';
 
   return (
     <div className="vin-admin-modal-overlay" onClick={onClose}>
@@ -414,7 +415,9 @@ function StubIssuanceModal({
               }}
             >
               <LogOut size={14} />
-              This household is officially Decamped (Checked out)
+              {isReturnedHome
+                ? 'This household has returned home and is no longer active at the evacuation center'
+                : 'This household is officially Decamped (Checked out)'}
             </div>
           )}
         </div>
@@ -1965,7 +1968,8 @@ export default function Household() {
                       <td>
                         {item.evacueeStatus === 'Decamped' ? (
                           <span style={{ fontSize: '0.75rem', padding: '3px 8px', borderRadius: 6, background: '#f1f5f9', color: '#64748b', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                            <LogOut size={12} /> Decamped
+                            <LogOut size={12} />
+                            {item.evacueeStatusRaw?.trim().toLowerCase() === 'returned home' ? 'Returned Home' : 'Decamped'}
                           </span>
                         ) : (
                           <span className={item.stubIssued ? 'vin-admin-hh-badge-issued' : 'vin-admin-hh-badge-notissued'}>

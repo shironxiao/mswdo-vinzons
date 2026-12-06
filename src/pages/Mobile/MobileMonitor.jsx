@@ -397,6 +397,7 @@ export default function MobileMonitor() {
         stubIssuedAt: h.stubIssuedAt,
         vulnerabilities: h.vulnerabilities || [],
         evacueeStatus: h.evacueeStatus === 'Decamped' ? 'Decamped' : 'Active',
+        evacueeStatusRaw: h.evacueeStatusRaw || '',
       };
     });
   }, [centerHouseholds, centerPlacements, centers, centerLogs, attendanceOverrides]);
@@ -531,6 +532,7 @@ export default function MobileMonitor() {
     try {
       const householdId = familyToSave.householdId || familyToSave.id;
       const isHouseholdDeparting = ['Decamped', 'Returned Home'].includes(monitorForm.householdStatus);
+      const terminalStatus = monitorForm.householdStatus === 'Returned Home' ? 'Returned Home' : 'Decamped';
       const memberRooms = familyToSave.members.map((member) => {
         const selectedRoomId = memberRoomSelections[member.key] || null;
         const roomId = selectedRoomId || familyToSave.roomId || null;
@@ -571,12 +573,12 @@ export default function MobileMonitor() {
           center: household.center,
           room: 'Unassigned',
           roomId: null,
-          evacueeStatus: 'Decamped',
+          evacueeStatus: terminalStatus,
         });
         const eventId = activeEvent?.status === 'Active' && activeEvent.id !== 'default-active-event'
           ? activeEvent.id
           : null;
-        await decampHousehold(householdId, eventId);
+        await decampHousehold(householdId, eventId, terminalStatus);
       }
 
       const savedLog = await recordMonitoringLog({
@@ -1233,7 +1235,7 @@ export default function MobileMonitor() {
                     borderRadius: 999,
                   }}
                 >
-                  Returned Home
+                  {activeFamily.evacueeStatusRaw?.toLowerCase() === 'returned home' ? 'Returned Home' : 'Decamped'}
                 </span>
               ) : (
                 <button
@@ -2449,9 +2451,9 @@ export default function MobileMonitor() {
                     setConfirmReliefDepartOpen(false);
                     setReliefScanModal(null);
                     setReturnedHomeDoneMsg({
-                      type: 'success',
-                      title: 'All Done!',
-                      message: `${hh.name || 'Household'} has been marked as Returned Home (not Active) and their room has been freed.`,
+                      type: 'error',
+                      title: 'Unable to update household',
+                      message: 'Could not find the household record. Please close this dialog and try again.',
                     });
                     return;
                   }
@@ -2459,23 +2461,28 @@ export default function MobileMonitor() {
                   try {
                     await updateHousehold(hh.id, {
                       ...hh,
-                      evacueeStatus: 'Decamped',
+                      evacueeStatus: 'Returned Home',
                       room: 'Unassigned',
                       roomId: null,
                     });
                     const eventId = activeEvent?.status === 'Active' && activeEvent.id !== 'default-active-event'
                       ? activeEvent.id
                       : null;
-                    await decampHousehold(hh.id, eventId);
+                    await decampHousehold(hh.id, eventId, 'Returned Home');
                     setConfirmReliefDepartOpen(false);
                     setReliefScanModal(null);
                     setReturnedHomeDoneMsg({
                       type: 'success',
                       title: 'All Done!',
-                      message: `${hh.name || 'Household'} has been marked as Returned Home (not Active) and their room has been freed.`,
+                      message: `${hh.name || 'Household'} has been marked as Returned Home and their room is now available for another household.`,
                     });
                   } catch (err) {
                     console.warn('Could not depart/decamp household:', err);
+                    setReturnedHomeDoneMsg({
+                      type: 'error',
+                      title: 'Unable to mark Returned Home',
+                      message: err.message || 'Please try again.',
+                    });
                   } finally {
                     setIsDecamping(false);
                   }
@@ -2513,14 +2520,6 @@ export default function MobileMonitor() {
               <h2 className="vin-mob-sheet-title" style={{ fontSize: '1.05rem', color: '#dc2626' }}>
                 Returned Home
               </h2>
-              <button
-                type="button"
-                className="vin-mob-sheet-close"
-                onClick={() => !isDecamping && setConfirmDecampOpen(false)}
-                aria-label="Close"
-              >
-                <X size={18} />
-              </button>
             </div>
             <p style={{ margin: '0 0 16px', fontSize: '.9rem', color: '#334155', lineHeight: 1.5 }}>
               Mark <strong>{activeFamily.name}</strong> as <strong>Returned Home</strong>? This will set the household status to Returned Home (not Active) in Households.
@@ -2543,18 +2542,17 @@ export default function MobileMonitor() {
                   const hhId = activeFamily.householdId || activeFamily.id;
                   const hh = centerHouseholds.find((h) => h.id === hhId);
                   try {
-                    if (hh) {
-                      await updateHousehold(hh.id, {
-                        ...hh,
-                        evacueeStatus: 'Decamped',
-                        room: 'Unassigned',
-                        roomId: null,
-                      });
-                      const eventId = activeEvent?.status === 'Active' && activeEvent.id !== 'default-active-event'
-                        ? activeEvent.id
-                        : null;
-                      await decampHousehold(hh.id, eventId);
-                    }
+                    if (!hh?.id) throw new Error('Could not find the household record to update its status.');
+                    await updateHousehold(hh.id, {
+                      ...hh,
+                      evacueeStatus: 'Returned Home',
+                      room: 'Unassigned',
+                      roomId: null,
+                    });
+                    const eventId = activeEvent?.status === 'Active' && activeEvent.id !== 'default-active-event'
+                      ? activeEvent.id
+                      : null;
+                    await decampHousehold(hh.id, eventId, 'Returned Home');
                     const decampedMap = {};
                     (activeFamily.members || []).forEach((m) => {
                       const key = typeof m === 'object' ? m.key : m;
@@ -2566,10 +2564,15 @@ export default function MobileMonitor() {
                     setReturnedHomeDoneMsg({
                       type: 'success',
                       title: 'All Done!',
-                      message: `${activeFamily.name || 'Household'} has been marked as Returned Home (not Active) and their room has been freed.`,
+                      message: `${activeFamily.name || 'Household'} has been marked as Returned Home and their room is now available for another household.`,
                     });
                   } catch (err) {
                     console.warn('Could not decamp household:', err);
+                    setReturnedHomeDoneMsg({
+                      type: 'error',
+                      title: 'Unable to mark Returned Home',
+                      message: err.message || 'Please try again.',
+                    });
                   } finally {
                     setIsDecamping(false);
                   }
