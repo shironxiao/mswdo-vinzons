@@ -26,6 +26,19 @@ import AdminSearchInput from '../../components/AdminSearchInput.jsx';
 import { useRegisterAdminRefresh } from '../../hooks/useRegisterAdminRefresh.js';
 import { ADMIN_POLLING_INTERVAL_MS } from '../../lib/adminRefreshConfig.js';
 
+function getPaginationItems(currentPage, totalPages) {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, index) => index + 1);
+  }
+  if (currentPage <= 4) {
+    return [1, 2, 3, 4, 5, '...', totalPages];
+  }
+  if (currentPage >= totalPages - 3) {
+    return [1, '...', totalPages - 4, totalPages - 3, totalPages - 2, totalPages - 1, totalPages];
+  }
+  return [1, '...', currentPage - 1, currentPage, currentPage + 1, '...', totalPages];
+}
+
 export default function EvacuationCenter() {
   const { selectedEvent } = useContext(EventContext);
   const {
@@ -483,16 +496,27 @@ export default function EvacuationCenter() {
             </button>
 
             <div className="vin-page-numbers">
-              {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
-                <button
-                  key={pageNum}
-                  type="button"
-                  className={`vin-page-num-btn ${pageNum === currentPage ? 'active' : ''}`}
-                  onClick={() => setCurrentPage(pageNum)}
-                >
-                  {pageNum}
-                </button>
-              ))}
+              {getPaginationItems(currentPage, totalPages).map((item, index) => {
+                if (item === '...') {
+                  return (
+                    <span key={`dots-${index}`} className="vin-page-ellipsis" aria-hidden="true">
+                      …
+                    </span>
+                  );
+                }
+                const pageNum = Number(item);
+                return (
+                  <button
+                    key={pageNum}
+                    type="button"
+                    className={`vin-page-num-btn ${pageNum === currentPage ? 'active' : ''}`}
+                    aria-current={pageNum === currentPage ? 'page' : undefined}
+                    onClick={() => setCurrentPage(pageNum)}
+                  >
+                    {pageNum}
+                  </button>
+                );
+              })}
             </div>
 
             <button

@@ -499,6 +499,56 @@
   box-shadow: 0 2px 6px rgba(107, 33, 168, 0.25);
 }
 
+@media (max-width: 768px) {
+  .vin-admin-pagination {
+    box-sizing: border-box;
+    width: 100%;
+    align-items: stretch;
+    gap: 12px;
+    padding: 14px;
+  }
+
+  .vin-pagination-info {
+    text-align: center;
+    line-height: 1.4;
+  }
+
+  .vin-pagination-btns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .vin-page-numbers {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .vin-pagination-btns > .vin-page-nav-btn:first-child {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .vin-pagination-btns > .vin-page-nav-btn:last-child {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .vin-page-nav-btn,
+  .vin-page-num-btn {
+    min-height: 44px;
+  }
+
+  .vin-page-num-btn {
+    min-width: 44px;
+    height: 44px;
+  }
+}
+
 /* ==========================================================
    Center Details & Room Renaming Pop-Up Modal
    ========================================================== */
