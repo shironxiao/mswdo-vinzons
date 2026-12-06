@@ -196,8 +196,8 @@ export default function PWAInstallBanner() {
             }}
           >
             {lang === 'fil'
-              ? 'I-install sa cellphone para sa mabilis at offline-ready na access sa Evacuee Management System.'
-              : 'Install on your device for fast, offline-ready access to the Evacuee Management System.'}
+              ? 'I-install sa cellphone para sa mabilis at madaling access sa Evacuee Management System.'
+              : 'Install on your device for quick access to the Evacuee Management System.'}
           </p>
 
           {showIOSInstructions ? (
