@@ -9,7 +9,13 @@ import './MobileSubpages.css';
 import './MobileCenters.css';
 import { createEvacuationCenter } from '../../lib/evacuationCenters';
 import { useMobileCenter } from '../../context/MobileCenterContext.jsx';
-import { getHouseholdRoomOccupancy, useHouseholds } from '../../lib/householdService.js';
+import {
+  getEventRoomPlacementsWithHouseholdFallback,
+  getHouseholdRoomOccupancy,
+  useEventRoomPlacements,
+  useHouseholds,
+} from '../../lib/householdService.js';
+import { useActiveEvent } from '../../lib/evacuationEventService.js';
 import { CenterSelectSheet, RoomSelectSheet } from '../../components/CenterSelectSheet';
 import { createRoom, updateRoomCapacity, deleteRoom } from '../../lib/roomService.js';
 import { supabase } from '../../lib/supabase.js';
@@ -718,9 +724,42 @@ export default function MobileCenters() {
     assignedCenterObj,
     setAssignedCenter,
   } = useMobileCenter();
+  const { activeEvent } = useActiveEvent();
   // Center room totals must be based on every household assigned to a center.
   // The default hook intentionally loads only the first page for general lists.
   const { households, refresh: refreshHouseholds } = useHouseholds(dbCenters, { fetchAll: true, pollingIntervalMs: 300000 });
+  const { placements, refresh: refreshPlacements } = useEventRoomPlacements(
+    activeEvent?.id,
+    { pollingIntervalMs: 300000 }
+  );
+  const activeOperationPlacements = useMemo(() => {
+    const eventPlacements = getEventRoomPlacementsWithHouseholdFallback(placements, households, activeEvent);
+    const knownHouseholdIds = new Set(eventPlacements.map((placement) => placement.household_id));
+    const activeEventPlacements = eventPlacements.filter((placement) => placement.status === 'Evacuated');
+    const operationStart = Date.parse(activeEvent?.declared_at || '');
+    const offlineCurrentAssignments = households
+      .filter((household) => {
+        if (
+          household.evacueeStatus !== 'Active' ||
+          !household.centerId ||
+          !household.roomId ||
+          knownHouseholdIds.has(household.id)
+        ) return false;
+        if (!Number.isFinite(operationStart)) return true;
+        const lastHouseholdChange = Math.max(
+          Date.parse(household.createdAt || '') || 0,
+          Date.parse(household.updatedAt || '') || 0
+        );
+        return lastHouseholdChange >= operationStart;
+      })
+      .map((household) => ({
+        household_id: household.id,
+        center_id: household.centerId,
+        room_id: household.roomId,
+        status: 'Evacuated',
+      }));
+    return [...activeEventPlacements, ...offlineCurrentAssignments];
+  }, [placements, households, activeEvent]);
   const centers = useMemo(() => dbCenters.map((center) => ({
     id: center.id,
     name: center.displayName || center.name,
@@ -729,17 +768,21 @@ export default function MobileCenters() {
     status: 'Active',
     rooms: (center.rooms || []).map((room) => ({
       ...room,
-      occupied: households
-        .filter((household) => household.evacueeStatus === 'Active' && household.centerId === center.id)
-        .reduce((sum, household) => sum + getHouseholdRoomOccupancy(
-          household,
-          room.dbId || null,
-          room.name,
-          household.roomId,
-          household.room
-        ), 0),
+      occupied: activeOperationPlacements
+        .filter((placement) => placement.center_id === center.id && placement.room_id === (room.dbId || null))
+        .reduce((sum, placement) => {
+          const household = households.find((item) => item.id === placement.household_id);
+          if (!household || ['Decamped', 'Returned Home'].includes(household.evacueeStatus)) return sum;
+          return sum + getHouseholdRoomOccupancy(
+            household,
+            room.dbId || null,
+            room.name,
+            placement.room_id || household.roomId,
+            household.room
+          );
+        }, 0),
     })),
-  })), [dbCenters, households]);
+  })), [dbCenters, households, activeOperationPlacements]);
   const [search, setSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState('All'); // 'All' | 'Available' | 'Occupied' | 'Empty'
   const [filterCenter, setFilterCenter] = useState('All Centers');
@@ -812,10 +855,10 @@ export default function MobileCenters() {
   };
 
   const refreshCenterSection = async () => {
-    if (isOnline()) await Promise.all([refreshCenters(), refreshHouseholds()]);
+    if (isOnline()) await Promise.all([refreshCenters(), refreshHouseholds(), refreshPlacements()]);
     else await refreshHouseholds();
   };
-  const { isRefreshing: isPullRefreshing, pullToRefreshProps } = useMobilePullToRefresh(refreshCenterSection);
+  const { pullToRefreshProps } = useMobilePullToRefresh(refreshCenterSection);
 
   return (
     <div className="vin-mob-page" {...pullToRefreshProps}>
@@ -830,8 +873,6 @@ export default function MobileCenters() {
           <Plus size={16} /><span>Add</span>
         </button>
       </header>
-      {isPullRefreshing && <span className="vin-mob-refresh-status" role="status">Refreshing evacuation centers…</span>}
-
       <div className="vin-mob-search-wrapper">
         <Search size={18} className="vin-mob-search-icon" />
         <input

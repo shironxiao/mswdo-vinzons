@@ -170,7 +170,6 @@ export default function MobileMonitor() {
   const [toastMsg, setToastMsg] = useState('');
   const [monitorFeedback, setMonitorFeedback] = useState(null);
   const [isSavingMonitor, setIsSavingMonitor] = useState(false);
-  const [isRefreshingMonitor, setIsRefreshingMonitor] = useState(false);
   const refreshMonitorInProgressRef = useRef(false);
   const [monitorForm, setMonitorForm] = useState({
     householdStatus: 'Present',
@@ -953,10 +952,8 @@ export default function MobileMonitor() {
   const handleRefreshMonitor = useCallback(async () => {
     if (refreshMonitorInProgressRef.current) return;
     refreshMonitorInProgressRef.current = true;
-    setIsRefreshingMonitor(true);
     const timeoutId = window.setTimeout(() => {
       refreshMonitorInProgressRef.current = false;
-      setIsRefreshingMonitor(false);
       setToastMsg('Refresh is taking too long. Showing the latest available data.');
       window.setTimeout(() => setToastMsg(''), 4000);
     }, 15000);
@@ -985,10 +982,9 @@ export default function MobileMonitor() {
     } finally {
       window.clearTimeout(timeoutId);
       refreshMonitorInProgressRef.current = false;
-      setIsRefreshingMonitor(false);
     }
   }, [refreshHouseholds, refreshPlacements, refreshLogs]);
-  const { isRefreshing: isPullRefreshing, pullToRefreshProps } = useMobilePullToRefresh(handleRefreshMonitor);
+  const { pullToRefreshProps } = useMobilePullToRefresh(handleRefreshMonitor);
 
   return (
     <div className="vin-mob-page" {...pullToRefreshProps}>
@@ -1026,10 +1022,6 @@ export default function MobileMonitor() {
           <QrCode size={18} /> Scan Relief
         </button>
       </header>
-      {(isPullRefreshing || isRefreshingMonitor) && (
-        <span className="vin-mob-refresh-status" role="status">Refreshing monitoring data…</span>
-      )}
-
       {/* Search + Scan Toolbar */}
       <div className="vin-hh-toolbar">
         <div className="vin-mob-search-wrapper" style={{ flex: 1, marginBottom: 0 }}>

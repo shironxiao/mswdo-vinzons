@@ -40,6 +40,94 @@ function getCenterAndRoom(row, centers) {
   };
 }
 
+async function loadOfflineDashboardActivities(centerId, centers) {
+  const [households, monitoringEntries, reliefStubs] = await Promise.all([
+    db.households.where('centerId').equals(centerId).toArray(),
+    db.monitoring_logs.where('centerId').equals(centerId).toArray().catch(() => []),
+    db.relief_goods_stubs.toArray().catch(() => []),
+  ]);
+  const householdsById = new Map(households.map((household) => [String(household.id), household]));
+  const center = centers.find((item) => item.id === centerId);
+  const centerName = center?.displayName || center?.name || 'Assigned Center';
+  const getRoomName = (roomId, fallback = '') =>
+    center?.rooms?.find((room) => room.id === roomId || room.dbId === roomId)?.name || fallback || 'Room not assigned';
+  const activities = [];
+
+  households.forEach((household) => {
+    const status = String(household.evacueeStatusRaw || household.evacueeStatus || '').trim().toLowerCase();
+    const isReturnedHome = status === 'returned home';
+    const isDecamped = status === 'decamped';
+    const isAssigned = Boolean(household.roomId && household.room && household.room !== 'Unassigned') && !isReturnedHome && !isDecamped;
+    const timestamp = household.updatedAt || household.createdAt;
+    if (!timestamp) return;
+    activities.push({
+      id: `offline-household-${household.id}-${timestamp}`,
+      path: '/mobile/households',
+      type: isReturnedHome ? 'Returned Home' : isDecamped ? 'Decamped from Center' : isAssigned ? 'Assigned to Center' : 'Household Registered',
+      title: `${household.headName || household.name || 'Household'} Family`,
+      sub: isAssigned
+        ? `${household.room} • ${household.center || centerName}`
+        : `${household.purok || ''}${household.purok && household.barangay ? ', ' : ''}${household.barangay || ''}`,
+      timestamp,
+      badge: isReturnedHome ? 'Returned Home' : isDecamped ? 'Decamped' : household.stubIssued ? 'Stub Issued' : isAssigned ? 'Assigned' : 'Updated',
+      badgeVariant: isReturnedHome || isAssigned ? 'mint' : isDecamped ? 'blue' : household.stubIssued ? 'green' : 'purple',
+      icon: isDecamped ? MapPin : Home,
+      iconColor: isReturnedHome ? '#16a34a' : isDecamped ? '#0284c7' : '#7c3aed',
+      iconBgClass: isReturnedHome ? 'green' : isDecamped ? 'blue' : isAssigned ? 'mint' : 'purple',
+    });
+  });
+
+  monitoringEntries.forEach((entry) => {
+    const log = entry.raw || entry;
+    const householdId = entry.householdId || log.householdId || log.household_id;
+    const household = householdsById.get(String(householdId));
+    const status = log.householdStatus || log.household_status || 'Recorded';
+    const isReturnedHome = String(status).trim().toLowerCase() === 'returned home';
+    const presentCount = Number(log.presentCount ?? log.present_count) || 0;
+    const totalMembers = Number(log.totalMembers ?? log.total_members) || 0;
+    const timestamp = entry.createdAt || log.createdAt || log.created_at;
+    if (!timestamp) return;
+    activities.push({
+      id: `offline-monitoring-${entry.id}`,
+      path: '/mobile/monitor',
+      type: isReturnedHome ? 'Returned Home' : 'Attendance Check',
+      title: `${household?.headName || household?.name || log.household?.head_name || 'Household'} Family`,
+      sub: isReturnedHome
+        ? `${centerName} • Returned Home • ${getRoomName(entry.roomId || log.room_id, household?.room)}`
+        : `${centerName} • ${presentCount}/${totalMembers} Present • ${getRoomName(entry.roomId || log.room_id, household?.room)}`,
+      timestamp,
+      badge: status,
+      badgeVariant: isReturnedHome ? 'mint' : 'blue',
+      icon: isReturnedHome ? Home : Activity,
+      iconColor: isReturnedHome ? '#16a34a' : '#0284c7',
+      iconBgClass: isReturnedHome ? 'green' : 'blue',
+    });
+  });
+
+  reliefStubs
+    .filter((stub) => stub.stub_issued && householdsById.has(String(stub.household_id)))
+    .forEach((stub) => {
+      const household = householdsById.get(String(stub.household_id));
+      const timestamp = stub.stub_issued_at || stub.created_at;
+      if (!timestamp) return;
+      activities.push({
+        id: `offline-relief-${stub.id}`,
+        path: '/mobile/households',
+        type: 'Relief Stub Issued',
+        title: `${household.headName || household.name || 'Household'} • ${stub.stub_code || 'Relief Stub'}`,
+        sub: `${household.room && household.room !== 'Unassigned' ? household.room : getRoomName(household.roomId)} • ${household.center || centerName}`,
+        timestamp,
+        badge: 'Issued',
+        badgeVariant: 'green',
+        icon: Ticket,
+        iconColor: '#7c3aed',
+        iconBgClass: 'green',
+      });
+    });
+
+  return activities.sort((left, right) => Date.parse(right.timestamp) - Date.parse(left.timestamp));
+}
+
 export default function MobileDashboard() {
   const navigate = useNavigate();
   const {
@@ -170,27 +258,7 @@ export default function MobileDashboard() {
 
     if (!isOnline()) {
       try {
-        const localHHs = activeCenterId
-          ? await db.households.where('centerId').equals(activeCenterId).toArray()
-          : [];
-        const localActivities = localHHs
-          .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0))
-          .slice(0, 15)
-          .map((h) => ({
-            id: `hh-${h.id}`,
-            path: '/mobile/households',
-            type: h.room && h.room !== 'Unassigned' ? 'Assigned to Center' : 'Household Registered',
-            title: `${h.headName || h.name || 'Household'} Family`,
-            sub: h.room && h.room !== 'Unassigned'
-              ? `${h.room} • ${h.center || 'Assigned Center'}`
-              : `${h.purok || ''}, ${h.barangay || ''}`,
-            timestamp: h.updatedAt || h.createdAt || new Date().toISOString(),
-            badge: h.stubIssued ? 'Stub Issued' : (h.room && h.room !== 'Unassigned' ? 'Assigned' : 'Registered'),
-            badgeVariant: h.room && h.room !== 'Unassigned' ? 'mint' : 'purple',
-            icon: Home,
-            iconColor: '#7c3aed',
-            iconBgClass: 'purple',
-          }));
+        const localActivities = await loadOfflineDashboardActivities(activeCenterId, centers);
         if (requestId === activityRequestSequence.current) {
           setActivityState({
             scopeKey: activityScopeKey,
@@ -396,33 +464,8 @@ export default function MobileDashboard() {
       if (requestId !== activityRequestSequence.current) return;
       console.warn('Could not fetch recent activities from cloud, checking Dexie:', err);
       try {
-        const localHHs = activeCenterId
-          ? await db.households.where('centerId').equals(activeCenterId).toArray()
-          : [];
-        if (localHHs.length > 0) {
-          const localActivities = localHHs
-            .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0))
-            .slice(0, 10)
-            .map((h) => {
-              const isAssigned = Boolean(h.room && h.room !== 'Unassigned');
-              const isReturnedHome = h.evacueeStatusRaw?.trim().toLowerCase() === 'returned home';
-              const isDecamped = h.evacueeStatus === 'Decamped' && !isReturnedHome;
-              return {
-                id: `hh-${h.id}`,
-                path: '/mobile/households',
-                type: isReturnedHome ? 'Returned Home' : isDecamped ? 'Decamped from Center' : isAssigned ? 'Assigned to Center' : 'Household Registered',
-                title: `${h.headName || h.name || 'Household'} Family`,
-                sub: isAssigned
-                  ? `${h.room} • ${h.center || 'Assigned Center'}`
-                  : `${h.purok || ''}, ${h.barangay || ''}`,
-                timestamp: h.updatedAt || h.createdAt || new Date().toISOString(),
-                badge: isReturnedHome ? 'Returned Home' : isDecamped ? 'Decamped' : h.stubIssued ? 'Stub Issued' : (isAssigned ? 'Assigned' : 'Registered'),
-                badgeVariant: isReturnedHome ? 'mint' : isDecamped ? 'blue' : isAssigned ? 'mint' : 'purple',
-                icon: isDecamped ? MapPin : Home,
-                iconColor: isReturnedHome ? '#16a34a' : isDecamped ? '#0284c7' : '#7c3aed',
-                iconBgClass: isReturnedHome ? 'green' : isDecamped ? 'blue' : isAssigned ? 'mint' : 'purple',
-              };
-            });
+        const localActivities = await loadOfflineDashboardActivities(activeCenterId, centers);
+        if (localActivities.length > 0) {
           setActivityState({
             scopeKey: activityScopeKey,
             activities: localActivities,
@@ -490,13 +533,18 @@ export default function MobileDashboard() {
       .on('postgres_changes', placementChanges, scheduleRefresh)
       .subscribe();
 
-    window.addEventListener('vinzons-households-changed', scheduleRefresh);
+    const localChangeEvents = [
+      'vinzons-households-changed',
+      'vinzons-monitoring-logs-updated',
+      'vinzons-relief-history-updated',
+    ];
+    localChangeEvents.forEach((eventName) => window.addEventListener(eventName, scheduleRefresh));
 
     return () => {
       activityRequestSequence.current += 1;
       window.clearTimeout(initialFetch);
       window.clearTimeout(refreshTimeout);
-      window.removeEventListener('vinzons-households-changed', scheduleRefresh);
+      localChangeEvents.forEach((eventName) => window.removeEventListener(eventName, scheduleRefresh));
       supabase.removeChannel(channel);
     };
   }, [fetchRecentActivities, loadScopedMetrics, activeCenterId]);

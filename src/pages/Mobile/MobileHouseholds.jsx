@@ -2224,7 +2224,7 @@ export default function MobileHouseholds() {
     }
     await Promise.all(refreshTasks);
   };
-  const { isRefreshing: isPullRefreshing, pullToRefreshProps } = useMobilePullToRefresh(refreshHouseholdSection);
+  const { pullToRefreshProps } = useMobilePullToRefresh(refreshHouseholdSection);
 
   /* ── RENDER ── */
   return (
@@ -2299,8 +2299,6 @@ export default function MobileHouseholds() {
           <Plus size={16} /><span>Register</span>
         </button>
       </header>
-      {isPullRefreshing && <span className="vin-mob-refresh-status" role="status">Refreshing household data…</span>}
-
       {householdFetchError && (
         <div role="alert" style={{ color: '#b91c1c', marginBottom: 12 }}>
           Could not load households from the database: {householdFetchError}
