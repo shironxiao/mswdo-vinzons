@@ -735,31 +735,7 @@ export default function MobileCenters() {
   const activeOperationPlacements = useMemo(() => {
     if (activeEventLoading) return [];
     const eventPlacements = getEventRoomPlacementsWithHouseholdFallback(placements, households, activeEvent);
-    const knownHouseholdIds = new Set(eventPlacements.map((placement) => placement.household_id));
-    const activeEventPlacements = eventPlacements.filter((placement) => placement.status === 'Evacuated');
-    const operationStart = Date.parse(activeEvent?.declared_at || '');
-    const offlineCurrentAssignments = households
-      .filter((household) => {
-        if (
-          household.evacueeStatus !== 'Active' ||
-          !household.centerId ||
-          !household.roomId ||
-          knownHouseholdIds.has(household.id)
-        ) return false;
-        if (!Number.isFinite(operationStart)) return false;
-        const lastHouseholdChange = Math.max(
-          Date.parse(household.createdAt || '') || 0,
-          Date.parse(household.updatedAt || '') || 0
-        );
-        return lastHouseholdChange >= operationStart;
-      })
-      .map((household) => ({
-        household_id: household.id,
-        center_id: household.centerId,
-        room_id: household.roomId,
-        status: 'Evacuated',
-      }));
-    return [...activeEventPlacements, ...offlineCurrentAssignments];
+    return eventPlacements.filter((placement) => placement.status === 'Evacuated');
   }, [placements, households, activeEvent, activeEventLoading]);
   const centers = useMemo(() => dbCenters.map((center) => ({
     id: center.id,
