@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { Suspense, useState, useEffect } from 'react';
 import { Outlet, NavLink, useNavigate } from 'react-router-dom';
 import {
   Wifi,
@@ -136,7 +136,19 @@ export default function MobileLayout({ children }) {
 
         {/* Dynamic Page Viewport */}
         <main className="vin-mobile-content">
-          {children || <Outlet />}
+          {children || (
+            <Suspense fallback={(
+              <div
+                role="status"
+                aria-live="polite"
+                style={{ minHeight: '35vh', display: 'grid', placeItems: 'center', color: '#6b21a8', fontWeight: 600 }}
+              >
+                Loading section…
+              </div>
+            )}>
+              <Outlet />
+            </Suspense>
+          )}
         </main>
 
         {/* Bottom Navigation Bar */}

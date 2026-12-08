@@ -725,18 +725,22 @@ export default function MobileCenters() {
     setAssignedCenter,
   } = useMobileCenter();
   const { activeEvent, loading: activeEventLoading } = useActiveEvent();
+  const online = isOnline();
   // Center room totals must be based on every household assigned to a center.
   // The default hook intentionally loads only the first page for general lists.
   const { households, refresh: refreshHouseholds } = useHouseholds(dbCenters, { fetchAll: true, pollingIntervalMs: 300000 });
-  const { placements, refresh: refreshPlacements } = useEventRoomPlacements(
+  const { placements, loading: placementsLoading, ready: placementsReady, refresh: refreshPlacements } = useEventRoomPlacements(
     activeEvent?.id,
-    { pollingIntervalMs: 300000 }
+    { pollingIntervalMs: 300000, forceInitialFetch: true }
   );
   const activeOperationPlacements = useMemo(() => {
-    if (activeEventLoading) return [];
-    const eventPlacements = getEventRoomPlacementsWithHouseholdFallback(placements, households, activeEvent);
+    if (activeEventLoading || placementsLoading) return [];
+    if (online && !placementsReady) return [];
+    const eventPlacements = online
+      ? placements.filter((placement) => placement.event_id === activeEvent?.id)
+      : getEventRoomPlacementsWithHouseholdFallback(placements, households, activeEvent);
     return eventPlacements.filter((placement) => placement.status === 'Evacuated');
-  }, [placements, households, activeEvent, activeEventLoading]);
+  }, [placements, households, activeEvent, activeEventLoading, placementsLoading, placementsReady, online]);
   const centers = useMemo(() => dbCenters.map((center) => ({
     id: center.id,
     name: center.displayName || center.name,
@@ -832,7 +836,7 @@ export default function MobileCenters() {
   };
 
   const refreshCenterSection = async () => {
-    if (isOnline()) await Promise.all([refreshCenters(), refreshHouseholds(), refreshPlacements()]);
+    if (online) await Promise.all([refreshCenters(), refreshHouseholds(), refreshPlacements()]);
     else await refreshHouseholds();
   };
   const { pullToRefreshProps } = useMobilePullToRefresh(refreshCenterSection);

@@ -1798,6 +1798,7 @@ export function useEventRoomPlacements(eventId, {
   includeMemberAgeDetails = false,
   centerId = null,
   pollingIntervalMs = 30000,
+  forceInitialFetch = false,
 } = {}) {
   const householdSelect = includeMemberAgeDetails
     ? HOUSEHOLD_REPORT_SELECT
@@ -1810,6 +1811,13 @@ export function useEventRoomPlacements(eventId, {
   const placements = placementState.cacheKey === cacheKey
     ? placementState.data
     : roomPlacementsCache.get(cacheKey)?.data || [];
+  const [placementLoadState, setPlacementLoadState] = useState(() => ({
+    cacheKey,
+    loading: true,
+    ready: false,
+  }));
+  const placementsLoading = placementLoadState.cacheKey !== cacheKey || placementLoadState.loading;
+  const placementsReady = placementLoadState.cacheKey === cacheKey && placementLoadState.ready;
   const refreshTimeoutRef = useRef(null);
   const fetchSequence = useRef(0);
 
@@ -1817,6 +1825,7 @@ export function useEventRoomPlacements(eventId, {
     const requestId = ++fetchSequence.current;
     if (!eventId || eventId === 'default-active-event') {
       setPlacementState({ cacheKey, data: [] });
+      setPlacementLoadState({ cacheKey, loading: false, ready: true });
       return;
     }
 
@@ -1827,8 +1836,11 @@ export function useEventRoomPlacements(eventId, {
       Date.now() - cached.updatedAt < ADMIN_DATA_CACHE_TTL_MS
     ) {
       setPlacementState({ cacheKey, data: cached.data });
+      setPlacementLoadState({ cacheKey, loading: false, ready: true });
       return;
     }
+
+    setPlacementLoadState({ cacheKey, loading: true, ready: false });
 
     try {
       const PAGE_SIZE = 300;
@@ -1863,16 +1875,18 @@ export function useEventRoomPlacements(eventId, {
       if (requestId === fetchSequence.current) {
         roomPlacementsCache.set(cacheKey, { data: allPlacements, complete: true, updatedAt: Date.now() });
         setPlacementState({ cacheKey, data: allPlacements });
+        setPlacementLoadState({ cacheKey, loading: false, ready: true });
       }
     } catch (placementError) {
       if (requestId === fetchSequence.current) {
+        setPlacementLoadState({ cacheKey, loading: false, ready: false });
         console.error('Could not load evacuation placements:', placementError);
       }
     }
   }, [eventId, centerId, householdSelect, cacheKey]);
 
   useEffect(() => {
-    const initialFetch = window.setTimeout(fetchPlacements, 0);
+    const initialFetch = window.setTimeout(() => fetchPlacements(forceInitialFetch), 0);
     if (!eventId || eventId === 'default-active-event') {
       return () => {
         window.clearTimeout(initialFetch);
@@ -1928,10 +1942,10 @@ export function useEventRoomPlacements(eventId, {
       householdSyncChannel?.removeEventListener('message', scheduleRefresh);
       supabase.removeChannel(channel);
     };
-  }, [eventId, centerId, fetchPlacements, cacheKey, pollingIntervalMs]);
+  }, [eventId, centerId, fetchPlacements, cacheKey, pollingIntervalMs, forceInitialFetch]);
 
   const refreshPlacements = useCallback(() => fetchPlacements(true), [fetchPlacements]);
-  return { placements, refresh: refreshPlacements };
+  return { placements, loading: placementsLoading, ready: placementsReady, refresh: refreshPlacements };
 }
 
 /**
