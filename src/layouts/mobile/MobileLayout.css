@@ -173,6 +173,86 @@
   overscroll-behavior-y: contain;
 }
 
+.vin-mobile-operation-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 1px solid #f4c76b;
+  border-radius: 12px;
+  background: #fff8e7;
+  color: #7c3d12;
+  line-height: 1.4;
+}
+
+.vin-mobile-operation-notice > svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.vin-mobile-operation-notice div {
+  display: grid;
+  gap: 2px;
+}
+
+.vin-mobile-operation-notice strong {
+  font-size: 0.9rem;
+}
+
+.vin-mobile-operation-notice span {
+  font-size: 0.8rem;
+}
+
+.vin-mobile-operation-dialog-overlay {
+  z-index: 1400;
+  align-items: center;
+  padding: 20px;
+}
+
+.vin-mobile-operation-dialog {
+  width: min(100%, 440px);
+  max-height: min(90vh, 560px);
+  align-items: center;
+  border-radius: 22px;
+  padding: 26px 22px 22px;
+  text-align: center;
+  box-shadow: 0 24px 70px rgba(15, 23, 42, 0.28);
+}
+
+.vin-mobile-operation-dialog-icon {
+  width: 58px;
+  height: 58px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #fff1d6;
+  color: #a35408;
+}
+
+.vin-mobile-operation-dialog h2 {
+  margin: 0;
+  color: #172033;
+  font-size: 1.2rem;
+}
+
+.vin-mobile-operation-dialog p {
+  margin: 0;
+  color: #536174;
+  line-height: 1.55;
+}
+
+.vin-mobile-operation-dialog button {
+  width: 100%;
+  min-height: 48px;
+  border: 0;
+  border-radius: 12px;
+  background: #6b21a8;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+
 /* ---------------------------------------------------------
    Mobile Bottom Navigation Bar
    --------------------------------------------------------- */
