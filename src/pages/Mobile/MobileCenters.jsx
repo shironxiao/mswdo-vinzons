@@ -426,7 +426,7 @@ function RoomsSheet({ center, centersList, onClose, onRefresh }) {
         </div>
         {isCurrentStation ? (
           <div style={{ fontSize: '0.74rem', color: '#64748b', textAlign: 'center', marginTop: 10 }}>
-            Tip: Tap any room to adjust capacity · tap 🗑 to delete
+            Tip: Tap any room to adjust capacity
           </div>
         ) : (
           <div style={{ fontSize: '0.74rem', color: '#94a3b8', textAlign: 'center', marginTop: 10 }}>

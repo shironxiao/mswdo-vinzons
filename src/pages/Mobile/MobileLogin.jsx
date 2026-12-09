@@ -122,7 +122,7 @@ export default function MobileLogin() {
                   id="email"
                   name="email"
                   type="email"
-                  placeholder="Enter your User Management email"
+                  placeholder="Enter your email"
                   value={formData.email}
                   onChange={handleChange}
                   autoComplete="username"
