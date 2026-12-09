@@ -1795,8 +1795,7 @@ export default function MobileMonitor() {
                             <Clock size={13} color="#64748b" />
                             <span>{formatDateTime(item.stubIssuedAt)}</span>
                           </div>
-                          <div style={{ fontSize: '0.74rem', color: '#64748b', display: 'flex', justifyContent: 'space-between' }}>
-                            <span>Stub: <strong>{item.stubCode}</strong></span>
+                          <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
                             <span>{item.centerName} • {item.roomName}</span>
                           </div>
                         </div>
@@ -2103,7 +2102,7 @@ export default function MobileMonitor() {
                             {hItem.waveLabel || `Wave ${reliefScanModal.history.length - idx}`}
                           </div>
                           <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
-                            {formatDateTime(hItem.stubIssuedAt)} • Stub: {hItem.stubCode}
+                            {formatDateTime(hItem.stubIssuedAt)}
                           </div>
                         </div>
                         <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#16a34a', background: '#f0fdf4', padding: '2px 6px', borderRadius: 4, border: '1px solid #bbf7d0' }}>
