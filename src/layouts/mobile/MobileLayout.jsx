@@ -1,4 +1,4 @@
-import { Suspense, useState, useEffect } from 'react';
+import { Component, Suspense, useState, useEffect } from 'react';
 import { Outlet, NavLink, useNavigate } from 'react-router-dom';
 import {
   Wifi,
@@ -17,6 +17,35 @@ import { syncNow } from '../../lib/syncService.js';
 import { hasActiveEvacuationOperation, useActiveEvent } from '../../lib/evacuationEventService.js';
 import mswoLogo from '../../assets/mswdo logo.png';
 import './MobileLayout.css';
+
+class MobileSectionErrorBoundary extends Component {
+  state = { error: null };
+
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+
+  componentDidCatch(error) {
+    console.error('Mobile section failed to render:', error);
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <section className="vin-mobile-section-error" role="alert">
+          <AlertCircle size={28} aria-hidden="true" />
+          <h2>This section could not be opened</h2>
+          <p>{this.state.error.message || 'An unexpected error occurred while loading this section.'}</p>
+          <button type="button" onClick={() => window.location.reload()}>
+            Reload App
+          </button>
+        </section>
+      );
+    }
+
+    return this.props.children;
+  }
+}
 
 export default function MobileLayout({ children }) {
   const navigate = useNavigate();
@@ -154,19 +183,21 @@ export default function MobileLayout({ children }) {
               </div>
             </div>
           )}
-          {children || (
-            <Suspense fallback={(
-              <div
-                role="status"
-                aria-live="polite"
-                style={{ minHeight: '35vh', display: 'grid', placeItems: 'center', color: '#6b21a8', fontWeight: 600 }}
-              >
-                Loading section…
-              </div>
-            )}>
-              <Outlet />
-            </Suspense>
-          )}
+          <MobileSectionErrorBoundary>
+            {children || (
+              <Suspense fallback={(
+                <div
+                  role="status"
+                  aria-live="polite"
+                  style={{ minHeight: '35vh', display: 'grid', placeItems: 'center', color: '#6b21a8', fontWeight: 600 }}
+                >
+                  Loading section…
+                </div>
+              )}>
+                <Outlet />
+              </Suspense>
+            )}
+          </MobileSectionErrorBoundary>
         </main>
 
         {/* Bottom Navigation Bar */}
