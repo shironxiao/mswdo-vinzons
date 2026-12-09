@@ -147,6 +147,8 @@ export async function concludeEvent(eventId) {
 /**
  * React hook to access and subscribe to the active disaster event
  */
+let activeEventChannelSequence = 0;
+
 export function useActiveEvent() {
   const [activeEvent, setActiveEvent] = useState(FALLBACK_EVENT);
   const [loading, setLoading] = useState(true);
@@ -162,7 +164,7 @@ export function useActiveEvent() {
     fetchActive();
 
     const channel = supabase
-      .channel('evacuation-events-live')
+      .channel(`evacuation-events-live-${++activeEventChannelSequence}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'evacuation_events' }, () => {
         fetchActive();
       })
