@@ -208,7 +208,7 @@ export default function EvacueeMonitoring() {
     filterCenter,
     setFilterCenter,
     defaultFilterCenter,
-  } = useAdminCenterFilter(centers, { defaultAll: true });
+  } = useAdminCenterFilter(centers);
   const { households, refresh: refreshHouseholds } = useHouseholds(centers, {
     fetchAll: true,
     memberDataMode: 'count',

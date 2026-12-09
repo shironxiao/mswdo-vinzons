@@ -437,7 +437,7 @@ export default function Household() {
     filterCenter,
     setFilterCenter,
     defaultFilterCenter,
-  } = useAdminCenterFilter(centers, { defaultAll: true });
+  } = useAdminCenterFilter(centers);
   const {
     households,
     setHouseholds,
