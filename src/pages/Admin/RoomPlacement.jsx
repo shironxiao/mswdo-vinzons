@@ -44,7 +44,7 @@ export default function RoomPlacement() {
   const { centers, refetch: refreshCenters } = useEvacuationCenters({
     pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
   });
-  const { filterCenter, setFilterCenter, defaultFilterCenter } = useAdminCenterFilter(centers);
+  const { filterCenter, setFilterCenter, defaultFilterCenter } = useAdminCenterFilter(centers, { defaultAll: true });
   const { households, refresh: refreshHouseholds } = useHouseholds(centers, {
     fetchAll: true,
     memberDataMode: 'room',
