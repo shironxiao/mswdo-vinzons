@@ -8,10 +8,6 @@ export const FALLBACK_EVENT = {
   status: 'Active',
 };
 
-export function hasActiveEvacuationOperation(event) {
-  return Boolean(event?.id && event.id !== 'default-active-event' && event.status === 'Active');
-}
-
 const ACTIVE_EVENT_CACHE_KEY = supabaseProjectStorageKey('vinzons_cached_active_event');
 
 function readCachedActiveEvent() {

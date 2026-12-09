@@ -46,7 +46,7 @@ import {
 import { fetchBarangayEvacuationAssignments } from '../../lib/barangayEvacuationAssignments.js';
 import { getCenterCommunityBarangay } from '../../lib/syncService.js';
 import { getCenterRoomName, sortRoomsNaturally } from '../../lib/evacuationCenters.js';
-import { hasActiveEvacuationOperation, useActiveEvent } from '../../lib/evacuationEventService.js';
+import { useActiveEvent } from '../../lib/evacuationEventService.js';
 import { useMobileCenter } from '../../context/MobileCenterContext.jsx';
 import { supabase } from '../../lib/supabase.js';
 import { isOnline } from '../../lib/offlineDb.js';
@@ -485,7 +485,7 @@ function getPlacementMemberCount(placement, householdsList = [], roomId = null, 
 /* ──────────────────────────────────────────────
    Room Assignment Sheet
    ────────────────────────────────────────────── */
-function RoomAssignSheet({ household, center, centers = [], centerRooms, onAssign, onOpenTransfer, onClose, operationAvailable = true }) {
+function RoomAssignSheet({ household, center, centers = [], centerRooms, onAssign, onOpenTransfer, onClose }) {
   const [selectedCenterId, setSelectedCenterId] = useState(center?.id || household.centerId || '');
   const [showCenterPicker, setShowCenterPicker] = useState(false);
   const [feedback, setFeedback] = useState(null);
@@ -632,7 +632,6 @@ function RoomAssignSheet({ household, center, centers = [], centerRooms, onAssig
               <button
                 type="button"
                 className="vin-room-switch-center-btn"
-                disabled={!operationAvailable}
                 onClick={() => {
                   onClose();
                   onOpenTransfer(household);
@@ -768,7 +767,7 @@ function RoomAssignSheet({ household, center, centers = [], centerRooms, onAssig
             type="button"
             className="vin-auto-assign-action-btn"
             onClick={handleAutoAssign}
-            disabled={!activeCenter?.id || !operationAvailable}
+            disabled={!activeCenter?.id}
           >
             Auto-Assign
           </button>
@@ -838,7 +837,7 @@ function RoomAssignSheet({ household, center, centers = [], centerRooms, onAssig
                 {/* Assign Button */}
                 <button
                   type="button"
-                  disabled={isCurrent || !operationAvailable}
+                  disabled={isCurrent}
                   className={`vin-room-select-btn ${isCurrent ? 'btn-current' : hasCapacity ? 'btn-fit' : 'btn-disabled'}`}
                   onClick={() => handleManualAssign(room)}
                 >
@@ -857,7 +856,7 @@ function RoomAssignSheet({ household, center, centers = [], centerRooms, onAssig
 /* ──────────────────────────────────────────────
    Transfer to Another Evacuation Center Sheet
    ────────────────────────────────────────────── */
-function TransferCenterSheet({ household, centers, centerRooms, currentStationId, onTransfer, onClose, operationAvailable = true }) {
+function TransferCenterSheet({ household, centers, centerRooms, currentStationId, onTransfer, onClose }) {
   const currentCenterId = household.centerId || currentStationId || '';
   const defaultTargetCenter =
     centers.find((c) => c.id !== currentCenterId)?.id ||
@@ -1093,7 +1092,6 @@ function TransferCenterSheet({ household, centers, centerRooms, currentStationId
                   type="button"
                   style={{ flex: 1, background: '#6d28d9', color: '#ffffff' }}
                   onClick={executeTransfer}
-                  disabled={!operationAvailable}
                 >
                   Confirm Transfer
                 </button>
@@ -1218,7 +1216,7 @@ function TransferCenterSheet({ household, centers, centerRooms, currentStationId
             className="vin-hh-filter-sheet-apply"
             style={{ flex: 1, marginTop: 0 }}
             onClick={handleConfirmTransfer}
-            disabled={!operationAvailable || isSubmitting || !targetCenterId || (!assignLater && !selectedRoomDetails)}
+            disabled={isSubmitting || !targetCenterId || (!assignLater && !selectedRoomDetails)}
           >
             {isSubmitting
               ? 'Transferring...'
@@ -1245,7 +1243,6 @@ export default function MobileHouseholds() {
     totalCount: dbTotalCount,
   } = useHouseholds(centers, { pollingIntervalMs: 300000 });
   const { activeEvent } = useActiveEvent();
-  const hasActiveOperation = hasActiveEvacuationOperation(activeEvent);
   const { placements = [], refresh: refreshPlacements } = useEventRoomPlacements(
     activeEvent?.id,
     { pollingIntervalMs: 300000 }
@@ -1675,9 +1672,6 @@ export default function MobileHouseholds() {
 
   /* ── Room assignment ── */
   const handleAssignRoom = async (hhId, selectedRoom, centerId) => {
-    if (!hasActiveOperation) {
-      return { success: false, message: 'No active operation. Ask your admin to start one before assigning a household.' };
-    }
     const center = centers.find((item) => item.id === centerId);
     const room = centerRooms[centerId]?.find((item) =>
       (item.dbId && selectedRoom?.dbId && item.dbId === selectedRoom.dbId) || item.id === selectedRoom?.id
@@ -1743,9 +1737,6 @@ export default function MobileHouseholds() {
 
   /* ── Transfer to another evacuation center (with or without room) ── */
   const handleTransferCenter = async (hhId, { centerId, room = null, assignRoomLater = true }) => {
-    if (!hasActiveOperation) {
-      return { success: false, message: 'No active operation. Ask your admin to start one before transferring a household.' };
-    }
     const targetCenter = centers.find((item) => item.id === centerId);
     if (!targetCenter?.id) {
       return { success: false, message: 'Could not find that destination evacuation center.' };
@@ -1944,26 +1935,6 @@ export default function MobileHouseholds() {
   };
   const handleSaveHousehold = async (e, confirmReview = false) => {
     e?.preventDefault();
-    if (modalMode === 'register' && !hasActiveOperation) {
-      setRegistrationSaveError('No active operation. Ask your admin to start one before registering a household. Your draft is still here.');
-      return;
-    }
-    if (modalMode === 'edit' && !hasActiveOperation) {
-      const originalHousehold = masterlistHouseholds.find((household) => household.id === activeForm.id) ||
-        households.find((household) => household.id === activeForm.id);
-      const placementChanged = originalHousehold && (
-        String(activeForm.center || '').trim() !== String(originalHousehold.center || '').trim() ||
-        String(activeForm.room || 'Unassigned').trim() !== String(originalHousehold.room || 'Unassigned').trim()
-      );
-      if (placementChanged) {
-        setFeedbackDialog({
-          type: 'error',
-          title: 'No active operation',
-          message: 'Ask your admin to start an operation before changing a household’s center or room.',
-        });
-        return;
-      }
-    }
     let errors = {};
     if (modalMode === 'register') {
       errors = validateHouseholdRegistration(activeForm);
@@ -2324,13 +2295,7 @@ export default function MobileHouseholds() {
             )}
           </p>
         </div>
-        <button
-          type="button"
-          className="vin-mob-register-btn"
-          onClick={openRegister}
-          disabled={!hasActiveOperation}
-          title={!hasActiveOperation ? 'An admin must start an operation before registering households.' : undefined}
-        >
+        <button type="button" className="vin-mob-register-btn" onClick={openRegister}>
           <Plus size={16} /><span>Register</span>
         </button>
       </header>
@@ -2643,7 +2608,6 @@ export default function MobileHouseholds() {
           onAssign={handleAssignRoom}
           onOpenTransfer={(hh) => setTransferringHousehold(hh)}
           onClose={() => setAssigningHousehold(null)}
-          operationAvailable={hasActiveOperation}
         />
       )}
 
@@ -2656,7 +2620,6 @@ export default function MobileHouseholds() {
           currentStationId={queryCenterId}
           onTransfer={handleTransferCenter}
           onClose={() => setTransferringHousehold(null)}
-          operationAvailable={hasActiveOperation}
         />
       )}
 

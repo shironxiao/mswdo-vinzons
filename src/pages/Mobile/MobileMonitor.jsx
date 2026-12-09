@@ -27,7 +27,7 @@ import {
   HOUSEHOLD_MEMBER_ROOMS_CHANGED_EVENT,
   RELIEF_HISTORY_CHANGED_EVENT,
 } from '../../lib/householdService.js';
-import { hasActiveEvacuationOperation, useActiveEvent } from '../../lib/evacuationEventService.js';
+import { useActiveEvent } from '../../lib/evacuationEventService.js';
 import { useMobileCenter } from '../../context/MobileCenterContext.jsx';
 import { getMobileUser } from '../../auth/userAuth.jsx';
 import { normalizeMonitoringLog, useMonitoringLogs, recordMonitoringLog } from '../../lib/monitoringService.js';
@@ -116,7 +116,6 @@ export default function MobileMonitor() {
     )?.id || null;
   const { households, loading: loadingHouseholds, isLoadingMore: loadingMoreHouseholds, refresh: refreshHouseholds, setHouseholds } = useHouseholds(centers, { centerId: activeCenterId, evacueeStatus: 'Active', fetchAll: !activeCenterId, pollingIntervalMs: 300000 });
   const { activeEvent } = useActiveEvent();
-  const hasActiveOperation = hasActiveEvacuationOperation(activeEvent);
   const { placements, refresh: refreshPlacements } = useEventRoomPlacements(
     activeEvent?.id,
     { centerId: activeCenterId, pollingIntervalMs: 300000 }
@@ -565,11 +564,6 @@ export default function MobileMonitor() {
 
   const handleSaveUpdate = async () => {
     if (!activeFamily || isSavingMonitor) return;
-    if (!hasActiveOperation) {
-      setToastMsg('No active operation. Ask your admin to start one before recording monitoring activity.');
-      window.setTimeout(() => setToastMsg(''), 4000);
-      return;
-    }
     const presentCount = Object.values(attendance).filter((s) => s === 'Accounted For').length;
     const lateCount = Object.values(attendance).filter((s) => s === 'Late').length;
     const absentCount = Object.values(attendance).filter((s) => s === 'Absent').length;
@@ -847,11 +841,6 @@ export default function MobileMonitor() {
   };
 
   const requestReliefIssueConfirmation = async (hhId, waveNumber = null, householdName = '') => {
-    if (!hasActiveOperation) {
-      setToastMsg('No active operation. Ask your admin to start one before issuing relief goods.');
-      window.setTimeout(() => setToastMsg(''), 4000);
-      return;
-    }
     let nextWave = waveNumber;
     if (!nextWave) {
       try {
@@ -918,7 +907,6 @@ export default function MobileMonitor() {
   /* ── Confirm Relief Pack Distribution (Supports Multi-Wave Rounds) ── */
   const handleConfirmIssueRelief = async (hhId, waveNumber = 1) => {
     try {
-      if (!hasActiveOperation) throw new Error('No active operation. Ask your admin to start one before issuing relief goods.');
       const activeEventId = activeEvent?.status === 'Active' && activeEvent.id !== 'default-active-event'
         ? activeEvent.id
         : null;
@@ -2540,16 +2528,8 @@ export default function MobileMonitor() {
               </button>
               <button
                 type="button"
-                disabled={isDecamping || !hasActiveOperation}
+                disabled={isDecamping}
                 onClick={async () => {
-                  if (!hasActiveOperation) {
-                    setReturnedHomeDoneMsg({
-                      type: 'error',
-                      title: 'No active operation',
-                      message: 'Ask your admin to start an operation before updating a household status.',
-                    });
-                    return;
-                  }
                   const targetHh = reliefScanModal.household;
                   const hhId = targetHh?.householdId || targetHh?.id;
                   const hh = centerHouseholds.find((h) => h.id === hhId) || targetHh;
@@ -2641,16 +2621,8 @@ export default function MobileMonitor() {
               </button>
               <button
                 type="button"
-                disabled={isDecamping || !hasActiveOperation}
+                disabled={isDecamping}
                 onClick={async () => {
-                  if (!hasActiveOperation) {
-                    setReturnedHomeDoneMsg({
-                      type: 'error',
-                      title: 'No active operation',
-                      message: 'Ask your admin to start an operation before updating a household status.',
-                    });
-                    return;
-                  }
                   setIsDecamping(true);
                   const hhId = activeFamily.householdId || activeFamily.id;
                   const hh = centerHouseholds.find((h) => h.id === hhId);

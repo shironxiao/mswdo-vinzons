@@ -14,15 +14,11 @@ import { useMobileCenter } from '../../context/MobileCenterContext.jsx';
 import { logoutMobileSession } from '../../auth/userAuth.jsx';
 import { getPendingMutationsCount, SYNC_QUEUE_EVENT } from '../../lib/offlineDb.js';
 import { syncNow } from '../../lib/syncService.js';
-import { hasActiveEvacuationOperation, useActiveEvent } from '../../lib/evacuationEventService.js';
 import mswoLogo from '../../assets/mswdo logo.png';
 import './MobileLayout.css';
 
 export default function MobileLayout({ children }) {
   const navigate = useNavigate();
-  const { activeEvent, loading: operationLoading } = useActiveEvent();
-  const hasActiveOperation = hasActiveEvacuationOperation(activeEvent);
-  const [showNoActiveOperationDialog, setShowNoActiveOperationDialog] = useState(false);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [logoutError, setLogoutError] = useState('');
   const [isLoggingOut, setIsLoggingOut] = useState(false);
@@ -43,11 +39,6 @@ export default function MobileLayout({ children }) {
       : true
   );
   const [pendingCount, setPendingCount] = useState(0);
-
-  useEffect(() => {
-    if (operationLoading) return;
-    setShowNoActiveOperationDialog(!hasActiveOperation);
-  }, [operationLoading, hasActiveOperation]);
 
   const handleLogout = async () => {
     if (isLoggingOut) return;
@@ -145,15 +136,6 @@ export default function MobileLayout({ children }) {
 
         {/* Dynamic Page Viewport */}
         <main className="vin-mobile-content">
-          {!operationLoading && !hasActiveOperation && (
-            <div className="vin-mobile-operation-notice" role="status">
-              <AlertCircle size={20} aria-hidden="true" />
-              <div>
-                <strong>No active operation</strong>
-                <span>Contact your admin to start an operation. You can still view records and sync, but new evacuation activity is disabled.</span>
-              </div>
-            </div>
-          )}
           {children || (
             <Suspense fallback={(
               <div
@@ -188,32 +170,6 @@ export default function MobileLayout({ children }) {
           })}
         </nav>
       </div>
-
-      {showNoActiveOperationDialog && !operationLoading && !hasActiveOperation && (
-        <div
-          className="vin-mob-sheet-overlay vin-mobile-operation-dialog-overlay"
-          role="presentation"
-        >
-          <section
-            className="vin-mob-sheet-content vin-mobile-operation-dialog"
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="vin-no-active-operation-title"
-            aria-describedby="vin-no-active-operation-message"
-          >
-            <div className="vin-mobile-operation-dialog-icon">
-              <AlertCircle size={28} aria-hidden="true" />
-            </div>
-            <h2 id="vin-no-active-operation-title">No active operation</h2>
-            <p id="vin-no-active-operation-message">
-              An admin must start an operation before you can register households, assign rooms, record monitoring, or issue relief goods. You can still view records and sync this device.
-            </p>
-            <button type="button" autoFocus onClick={() => setShowNoActiveOperationDialog(false)}>
-              Understood
-            </button>
-          </section>
-        </div>
-      )}
 
       {/* Custom Logout Confirmation Dialog */}
       {showReconnectPrompt && (
