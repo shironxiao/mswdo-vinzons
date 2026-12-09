@@ -253,44 +253,6 @@
   font-size: 0.95rem;
 }
 
-.vin-mobile-section-error {
-  min-height: 45vh;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding: 24px 16px;
-  color: #475569;
-  text-align: center;
-}
-
-.vin-mobile-section-error > svg {
-  color: #b45309;
-}
-
-.vin-mobile-section-error h2 {
-  margin: 0;
-  color: #172033;
-  font-size: 1.1rem;
-}
-
-.vin-mobile-section-error p {
-  max-width: 36rem;
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.vin-mobile-section-error button {
-  min-height: 44px;
-  padding: 0 18px;
-  border: 0;
-  border-radius: 10px;
-  background: #6b21a8;
-  color: #fff;
-  font-weight: 700;
-}
-
 /* ---------------------------------------------------------
    Mobile Bottom Navigation Bar
    --------------------------------------------------------- */
