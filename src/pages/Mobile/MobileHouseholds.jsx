@@ -109,6 +109,8 @@ function validateHouseholdRegistration(form) {
 
   if (!form.headFirstName?.trim()) setError('headFirstName', 'This field is required.');
   if (!form.headLastName?.trim()) setError('headLastName', 'This field is required.');
+  if (!form.barangay?.trim()) setError('barangay', 'This field is required.');
+  if (!form.purok?.trim()) setError('purok', 'This field is required.');
   validateAge(form.age, 'headAge');
   validateIncome(form.monthlyIncome, 'headMonthlyIncome');
   validateProfile(form, 'head');
@@ -2714,8 +2716,8 @@ export default function MobileHouseholds() {
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <div className="vin-mob-input-group">
-                  <label className="vin-mob-input-label">AGE</label>
-                  <ValidatedMobileField type="number" placeholder="45" className="vin-mob-select"
+                  <label className="vin-mob-input-label">Age</label>
+                  <ValidatedMobileField type="number" placeholder="Age" className="vin-mob-select"
                     field="headAge" errors={validationErrors}
                     value={activeForm.age}
                     onChange={(e) => {
@@ -2735,15 +2737,23 @@ export default function MobileHouseholds() {
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <div className="vin-mob-input-group">
                   <label className="vin-mob-input-label" htmlFor="mobile-barangay">BARANGAY</label>
-                  <input id="mobile-barangay" type="text" maxLength={100} placeholder="Barangay"
+                  <ValidatedMobileField id="mobile-barangay" type="text" maxLength={100} placeholder="Barangay"
+                    field="barangay" errors={validationErrors}
                     className="vin-mob-select" value={activeForm.barangay}
-                    onChange={(e) => setActiveForm({ ...activeForm, barangay: e.target.value })} />
+                    onChange={(e) => {
+                      clearValidationError('barangay');
+                      setActiveForm({ ...activeForm, barangay: e.target.value });
+                    }} />
                 </div>
                 <div className="vin-mob-input-group">
                   <label className="vin-mob-input-label" htmlFor="mobile-purok">PUROK / SITIO</label>
-                  <input id="mobile-purok" type="text" maxLength={50} placeholder="Purok or sitio"
+                  <ValidatedMobileField id="mobile-purok" type="text" maxLength={50} placeholder="Purok or sitio"
+                    field="purok" errors={validationErrors}
                     className="vin-mob-select" value={activeForm.purok}
-                    onChange={(e) => setActiveForm({ ...activeForm, purok: e.target.value })} />
+                    onChange={(e) => {
+                      clearValidationError('purok');
+                      setActiveForm({ ...activeForm, purok: e.target.value });
+                    }} />
                 </div>
               </div>
               <div className="vin-mob-input-group">
@@ -2808,7 +2818,7 @@ export default function MobileHouseholds() {
                 <span className="vin-mob-input-label">HOUSEHOLD HEAD PROFILE</span>
                 <div className="vin-mob-input-group">
                   <label className="vin-mob-input-label" htmlFor="mobile-monthly-income">MONTHLY INCOME</label>
-                  <ValidatedMobileField id="mobile-monthly-income" type="number" min="0" max="99999999.99" step="0.01" placeholder="0.00"
+                  <ValidatedMobileField id="mobile-monthly-income" type="number" min="0" max="99999999.99" step="0.01" placeholder="0"
                     className="vin-mob-select" field="headMonthlyIncome" errors={validationErrors}
                     value={activeForm.monthlyIncome}
                     onChange={(e) => {
@@ -3027,7 +3037,7 @@ export default function MobileHouseholds() {
                     <div className="vin-mob-input-group">
                       <label className="vin-mob-input-label" htmlFor={`mobile-member-monthly-income-${idx}`}>MONTHLY INCOME</label>
                       <ValidatedMobileField id={`mobile-member-monthly-income-${idx}`} type="number" min="0" max="99999999.99" step="0.01"
-                        placeholder="0.00" className="vin-mob-select" value={m.monthlyIncome ?? ''}
+                        placeholder="0" className="vin-mob-select" value={m.monthlyIncome ?? ''}
                         field={`member-${idx}.monthlyIncome`} errors={validationErrors}
                         onChange={(e) => {
                           clearValidationError(`member-${idx}.monthlyIncome`);
@@ -3220,7 +3230,7 @@ export default function MobileHouseholds() {
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.3fr', gap: 8 }}>
                 <div className="vin-mob-input-group">
-                  <label className="vin-mob-input-label">AGE *</label>
+                  <label className="vin-mob-input-label">Age *</label>
                   <input
                     type="number"
                     min="0"
@@ -3328,7 +3338,7 @@ export default function MobileHouseholds() {
                     min="0"
                     max="99999999.99"
                     step="0.01"
-                    placeholder="0.00"
+                    placeholder="0"
                     className="vin-mob-select"
                     value={memberDraft.monthlyIncome ?? ''}
                     onChange={(e) => setMemberDraft((prev) => ({ ...prev, monthlyIncome: e.target.value }))}

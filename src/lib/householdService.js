@@ -1496,6 +1496,7 @@ export function useHouseholds(centersList = [], {
   pollingIntervalMs = 30000,
   evacueeStatus = null,
   progressiveLoading = true,
+  forceInitialFetch = false,
 } = {}) {
   if (!['full', 'room', 'count'].includes(memberDataMode)) {
     throw new Error(`Unsupported household member data mode: ${memberDataMode}`);
@@ -1515,7 +1516,7 @@ export function useHouseholds(centersList = [], {
       : []
   ));
   const [totalCount, setTotalCount] = useState(cachedHouseholds?.totalCount || 0);
-  const [loading, setLoading] = useState(!cachedHouseholds?.rows?.length);
+  const [loading, setLoading] = useState(forceInitialFetch || !cachedHouseholds?.rows?.length);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [error, setError] = useState(null);
   const fetchSequence = useRef(0);
@@ -1540,7 +1541,7 @@ export function useHouseholds(centersList = [], {
           hasLoadedHouseholdsRef.current = true;
           setHouseholds((curr) => (curr.length === 0 ? offlineRows : curr));
           setTotalCount((curr) => (curr === 0 ? offlineRows.length : curr));
-          setLoading(false);
+          if (!(forceInitialFetch && isOnline())) setLoading(false);
         }
       } catch (err) {
         // ignore
@@ -1591,7 +1592,9 @@ export function useHouseholds(centersList = [], {
       return;
     }
 
-    setLoading(!hasLoadedHouseholdsRef.current && !cached?.rows?.length);
+    setLoading(forceInitialFetch
+      ? force
+      : !hasLoadedHouseholdsRef.current && !cached?.rows?.length);
     setIsLoadingMore(Boolean(centerId || fetchAll) && isInitialLoad);
     try {
       // 1. Fetch exact total count first (super fast HEAD count query)
@@ -1699,6 +1702,10 @@ export function useHouseholds(centersList = [], {
           setIsLoadingMore(false);
           return;
         }
+        if (forceInitialFetch) {
+          setHouseholds([]);
+          setTotalCount(0);
+        }
       } catch {}
       setError(err?.message || 'Failed to fetch households');
     } finally {
@@ -1718,11 +1725,12 @@ export function useHouseholds(centersList = [], {
     evacueeStatus,
     fetchOfflineRows,
     progressiveLoading,
+    forceInitialFetch,
   ]);
 
   useEffect(() => {
     let refreshTimeout;
-    const initialFetch = window.setTimeout(fetchHouseholds, 0);
+    const initialFetch = window.setTimeout(() => fetchHouseholds(forceInitialFetch), 0);
     const scheduleRefresh = () => {
       window.clearTimeout(initialFetch);
       window.clearTimeout(refreshTimeout);
@@ -1779,7 +1787,7 @@ export function useHouseholds(centersList = [], {
       householdSyncChannel?.removeEventListener('message', scheduleRefresh);
       supabase.removeChannel(channel);
     };
-  }, [fetchHouseholds, centerId, pollingIntervalMs]);
+  }, [fetchHouseholds, centerId, pollingIntervalMs, forceInitialFetch]);
 
   const refreshHouseholds = useCallback(() => fetchHouseholds(true), [fetchHouseholds]);
 

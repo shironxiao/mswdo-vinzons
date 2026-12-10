@@ -528,7 +528,6 @@ export function CategorySelectSheet({
             placeholder={`Search ${HOUSEHOLD_CATEGORIES.length} categories...`}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            autoFocus
           />
           {searchQuery && (
             <button

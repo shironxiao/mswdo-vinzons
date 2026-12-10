@@ -114,7 +114,7 @@ export default function MobileMonitor() {
     centers.find((center) =>
       center.displayName === assignedCenter || center.name === assignedCenter
     )?.id || null;
-  const { households, loading: loadingHouseholds, isLoadingMore: loadingMoreHouseholds, refresh: refreshHouseholds, setHouseholds } = useHouseholds(centers, { centerId: activeCenterId, evacueeStatus: 'Active', fetchAll: !activeCenterId, pollingIntervalMs: 300000 });
+  const { households, loading: loadingHouseholds, isLoadingMore: loadingMoreHouseholds, refresh: refreshHouseholds, setHouseholds } = useHouseholds(centers, { centerId: activeCenterId, evacueeStatus: 'Active', fetchAll: !activeCenterId, pollingIntervalMs: 300000, forceInitialFetch: true });
   const { activeEvent } = useActiveEvent();
   const { placements, refresh: refreshPlacements } = useEventRoomPlacements(
     activeEvent?.id,
@@ -139,6 +139,7 @@ export default function MobileMonitor() {
     () => activeCenterId ? placements.filter((placement) => placement.center_id === activeCenterId) : placements,
     [placements, activeCenterId]
   );
+  const centerSelectionUnresolved = Boolean(assignedCenter && !activeCenterId);
 
   const [attendanceOverrides, setAttendanceOverrides] = useState({});
   const [search, setSearch] = useState('');
@@ -264,6 +265,7 @@ export default function MobileMonitor() {
   // Dynamic monitor records derived from live Supabase households & monitoring logs
   // Only households assigned to an evacuation center room are included in the room monitor
   const records = useMemo(() => {
+    if (loadingHouseholds || centerSelectionUnresolved) return [];
     // 1. Filter: exclude unassigned households and decamped evacuees
     const assignedHouseholds = centerHouseholds.filter((h) => {
       if (['Decamped', 'Returned Home'].includes(h.evacueeStatus)) return false;
@@ -407,7 +409,7 @@ export default function MobileMonitor() {
         evacueeStatusRaw: h.evacueeStatusRaw || '',
       };
     });
-  }, [centerHouseholds, centerPlacements, centers, centerLogs, attendanceOverrides]);
+  }, [centerHouseholds, centerPlacements, centers, centerLogs, attendanceOverrides, loadingHouseholds, centerSelectionUnresolved]);
 
   const isAllCenters = !assignedCenter || assignedCenter === 'All Centers';
   const activeFilters =
