@@ -1573,8 +1573,13 @@ export default function MobileHouseholds() {
     if (modalMode !== 'register') {
       if (registerHistoryPushedRef.current) {
         registerHistoryPushedRef.current = false;
-        if (window.history.state?.mobileRegisterHousehold) {
-          window.history.back();
+        const currentState = window.history.state;
+        if (currentState?.mobileRegisterHousehold) {
+          const { mobileRegisterHousehold, ...remainingState } = currentState;
+          // Do not call history.back() here: the previous entry may be a
+          // different mobile section, which unmounts this page during the
+          // registration success flow. Clear only the temporary modal marker.
+          window.history.replaceState(remainingState, '', window.location.href);
         }
       }
       return;
@@ -2939,22 +2944,26 @@ export default function MobileHouseholds() {
               {activeForm.members.map((m, idx) => (
                 <div key={idx} className="vin-mob-member-box">
                   <div className="vin-mob-member-top">
-                    <ValidatedMobileField type="text" placeholder="First name" aria-label={`Member ${idx + 1} first name`} className="vin-mob-select"
-                      field={`member-${idx}.firstName`} errors={validationErrors}
-                      value={m.firstName ?? ''} onChange={(e) => setMemberNamePart(idx, 'firstName', e.target.value)}
-                      style={{ padding: '8px', minWidth: 0 }} />
-                    <input type="text" placeholder="Middle" aria-label={`Member ${idx + 1} middle name`} className="vin-mob-select"
-                      value={m.middleName ?? ''} onChange={(e) => setMemberNamePart(idx, 'middleName', e.target.value)}
-                      style={{ padding: '8px', minWidth: 0 }} />
+                    <div className="vin-mob-member-name-field">
+                      <ValidatedMobileField type="text" placeholder="First name" aria-label={`Member ${idx + 1} first name`} className="vin-mob-select"
+                        field={`member-${idx}.firstName`} errors={validationErrors}
+                        value={m.firstName ?? ''} onChange={(e) => setMemberNamePart(idx, 'firstName', e.target.value)}
+                        style={{ padding: '8px', minWidth: 0 }} />
+                    </div>
+                    <div className="vin-mob-member-name-field">
+                      <input type="text" placeholder="Middle" aria-label={`Member ${idx + 1} middle name`} className="vin-mob-select"
+                        value={m.middleName ?? ''} onChange={(e) => setMemberNamePart(idx, 'middleName', e.target.value)}
+                        style={{ padding: '8px', minWidth: 0 }} />
+                    </div>
                     <div className="vin-mob-member-last-name-wrap">
-                      <ValidatedMobileField type="text" placeholder="Last name" aria-label={`Member ${idx + 1} last name`} className="vin-mob-select"
-                        field={`member-${idx}.lastName`} errors={validationErrors}
-                        value={m.lastName ?? ''} onChange={(e) => setMemberNamePart(idx, 'lastName', e.target.value)}
-                        style={{ padding: '8px 34px 8px 8px', minWidth: 0 }} />
                       <button type="button" className="vin-mob-member-delete-btn" onClick={() => removeMember(idx)}
                         aria-label={`Delete family member ${idx + 1}`} title="Delete member">
                         <Trash2 size={14} />
                       </button>
+                      <ValidatedMobileField type="text" placeholder="Last name" aria-label={`Member ${idx + 1} last name`} className="vin-mob-select"
+                        field={`member-${idx}.lastName`} errors={validationErrors}
+                        value={m.lastName ?? ''} onChange={(e) => setMemberNamePart(idx, 'lastName', e.target.value)}
+                        style={{ padding: '8px', minWidth: 0 }} />
                     </div>
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.3fr', gap: 8 }}>
