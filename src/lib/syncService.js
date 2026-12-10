@@ -21,6 +21,7 @@ import {
   RELIEF_HISTORY_CHANGED_EVENT,
 } from './householdService.js';
 import { fetchBarangayEvacuationAssignments } from './barangayEvacuationAssignments.js';
+import { cacheEvacuationCenters } from './evacuationCenters.js';
 import { normalizeMonitoringLog, notifyMonitoringLogsChanged } from './monitoringService.js';
 
 let isSyncing = false;
@@ -588,8 +589,25 @@ export async function pullCloudData(options = {}) {
         }
       });
 
-      await db.centers.bulkPut(formattedCenters);
-      await db.rooms.bulkPut(formattedRooms);
+      const centerIds = new Set(formattedCenters.map((center) => String(center.id)));
+      const roomIds = new Set(formattedRooms.map((room) => String(room.id)));
+      const [cachedCenters, cachedRooms] = await Promise.all([
+        db.centers.toArray(),
+        db.rooms.toArray(),
+      ]);
+      const staleCenterIds = cachedCenters
+        .filter((center) => !centerIds.has(String(center.id)))
+        .map((center) => center.id);
+      const staleRoomIds = cachedRooms
+        .filter((room) => !roomIds.has(String(room.id)))
+        .map((room) => room.id);
+      await db.transaction('rw', db.centers, db.rooms, async () => {
+        await db.centers.bulkPut(formattedCenters);
+        await db.rooms.bulkPut(formattedRooms);
+        if (staleCenterIds.length) await db.centers.bulkDelete(staleCenterIds);
+        if (staleRoomIds.length) await db.rooms.bulkDelete(staleRoomIds);
+      });
+      cacheEvacuationCenters(centersData);
     }
 
     // 2. Pull Households for active center (or top 500 if all centers)
@@ -613,7 +631,12 @@ export async function pullCloudData(options = {}) {
     const { data: hhData, error: hhErr } = await hhQuery;
 
     if (!hhErr && Array.isArray(hhData)) {
-      const localRows = hhData.map((h) => ({
+      const cachedHouseholds = await db.households.bulkGet(hhData.map((row) => row.id));
+      const localRows = hhData.map((h, index) => ({
+        // The lightweight sync query does not include members or profile
+        // fields. Keep those richer fields from an offline center download
+        // instead of replacing the complete local household with a summary.
+        ...(cachedHouseholds[index] || {}),
         id: h.id,
         householdCode: h.household_code || `HH-${String(h.id).slice(-4)}`,
         headName: h.head_name,
@@ -861,6 +884,7 @@ export async function downloadCenterOfflinePack(centerId, centersList = [], onPr
       .map((m) => m.payload?.householdId || m.payload?.id || m.payload?.tempId)
       .filter(Boolean)
   );
+  const previousPack = await getSyncMeta(`center_pack_${centerId}`);
 
   // 1. Fetch barangay & purok assignments for this center
   onProgress?.({ percent: 15, label: 'Loading community assignments...' });
@@ -887,16 +911,20 @@ export async function downloadCenterOfflinePack(centerId, centersList = [], onPr
       totalRooms: centerData.total_rooms,
       status: 'Active',
     });
-    if (Array.isArray(centerData.rooms) && centerData.rooms.length > 0) {
-      await db.rooms.bulkPut(
-        centerData.rooms.map((r) => ({
-          id: r.id,
-          centerId: centerData.id,
-          name: r.room_name,
-          capacity: r.capacity_individuals,
-        }))
-      );
+    if (Array.isArray(centerData.rooms)) {
+      const currentRoomRows = centerData.rooms.map((r) => ({
+        id: r.id,
+        centerId: centerData.id,
+        name: r.room_name,
+        capacity: r.capacity_individuals,
+      }));
+      const currentRoomIds = new Set(currentRoomRows.map((room) => String(room.id)));
+      const cachedRoomIds = await db.rooms.where('centerId').equals(centerId).primaryKeys();
+      const staleRoomIds = cachedRoomIds.filter((id) => !currentRoomIds.has(String(id)));
+      if (currentRoomRows.length) await db.rooms.bulkPut(currentRoomRows);
+      if (staleRoomIds.length) await db.rooms.bulkDelete(staleRoomIds);
     }
+    cacheEvacuationCenters([centerData], { merge: true });
   }
   await yieldToUi();
 
@@ -989,6 +1017,29 @@ export async function downloadCenterOfflinePack(centerId, centersList = [], onPr
     if (reliefError) throw reliefError;
     if (reliefRecords?.length) await db.relief_goods_stubs.bulkPut(reliefRecords);
     await yieldToUi();
+  }
+
+  // Replace this pack's previous household snapshot. Without removing old
+  // IDs, households deleted or reassigned online remain visible offline.
+  const otherPacks = await getCenterOfflinePacks();
+  const keepFromOtherPacks = new Set();
+  Object.values(otherPacks).forEach((pack) => {
+    if (String(pack.centerId) !== String(centerId)) {
+      (pack.householdIds || []).forEach((id) => keepFromOtherPacks.add(String(id)));
+    }
+  });
+  const downloadedIds = new Set([...downloadedHouseholdIds].map(String));
+  const stalePackIds = (previousPack?.householdIds || []).filter((id) =>
+    !downloadedIds.has(String(id)) &&
+    !keepFromOtherPacks.has(String(id)) &&
+    !protectedHouseholdIds.has(id)
+  );
+  if (stalePackIds.length) {
+    await db.households.bulkDelete(stalePackIds);
+    await db.household_details.bulkDelete(stalePackIds);
+    await Promise.all(stalePackIds.map((id) =>
+      db.monitoring_logs.where('householdId').equals(id).delete()
+    ));
   }
 
   const nowIso = new Date().toISOString();

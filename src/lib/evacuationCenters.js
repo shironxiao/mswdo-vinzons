@@ -118,6 +118,36 @@ export function normalizeCenters(rows = []) {
   );
 }
 
+/** Store a normalized center snapshot for offline mobile screens. */
+export function cacheEvacuationCenters(rows = [], { merge = false } = {}) {
+  const incoming = Array.isArray(rows) ? rows : [];
+  let snapshot = incoming;
+  if (merge) {
+    const cached = getCachedCenters().map((center) => ({
+      id: center.id,
+      name: center.name,
+      location: center.location,
+      capacity: center.capacity,
+      total_rooms: center.total_rooms,
+      rooms: (center.rooms || []).map((room) => ({
+        id: room.dbId || room.id,
+        room_name: room.name || room.roomName,
+        capacity_individuals: room.capacity,
+      })),
+    }));
+    const byId = new Map(cached.map((center) => [String(center.id), center]));
+    incoming.forEach((center) => byId.set(String(center.id), center));
+    snapshot = [...byId.values()];
+  }
+  const normalized = normalizeCenters(snapshot);
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+  } catch {
+    // Ignore unavailable storage or quota errors; Dexie remains another cache.
+  }
+  return normalized;
+}
+
 function isNetworkFailure(error) {
   const message = String(error?.message || '').toLowerCase();
   return !isOnline() ||
@@ -145,13 +175,7 @@ export async function fetchEvacuationCenters() {
 
   if (error) throw error;
 
-  const normalized = normalizeCenters(data || []);
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
-  } catch {
-    // ignore localStorage quota errors
-  }
-  return normalized;
+  return cacheEvacuationCenters(data || []);
 }
 
 export async function createEvacuationCenter({ name, location, total_rooms, capacity, rooms }) {
