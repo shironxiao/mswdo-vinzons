@@ -557,7 +557,8 @@ export default function MobileSettings() {
             <span>{downloadAllButtonLabel}</span>
           </button>
 
-          {orderedCenters.length > 0 && !isDownloadingAll && (
+          {orderedCenters.length > 0 && !isDownloadingAll &&
+            (allCenterPacksCurrent || freshnessCheckPending || freshnessUnavailableOffline) && (
             <div
               style={{
                 padding: '9px 11px',
@@ -652,7 +653,7 @@ export default function MobileSettings() {
             </div>
           )}
 
-          {(showAllCenters ? orderedCenters : orderedCenters.slice(0, activeCenterId ? 1 : 3)).map((center) => {
+          {(showAllCenters ? orderedCenters : []).map((center) => {
             const pack = offlinePacks[center.id];
             const isDownloadingThis = downloadingCenterId === center.id ||
               (isDownloadingAll && downloadJob.currentCenterId === center.id);
@@ -810,7 +811,7 @@ export default function MobileSettings() {
             );
           })}
 
-          {orderedCenters.length > (activeCenterId ? 1 : 3) && (
+          {orderedCenters.length > 0 && (
             <button
               type="button"
               onClick={() => setShowAllCenters((prev) => !prev)}
@@ -833,7 +834,7 @@ export default function MobileSettings() {
               <span>
                 {showAllCenters
                   ? 'Show Fewer Centers'
-                  : `Show All Centers (${orderedCenters.length - (activeCenterId ? 1 : 3)} more)`}
+                  : `Show All Centers (${orderedCenters.length})`}
               </span>
             </button>
           )}
