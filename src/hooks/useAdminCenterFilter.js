@@ -25,7 +25,11 @@ function readLastCenterId() {
   }
 }
 
-export function useAdminCenterFilter(centers = [], { valueAsId = false, defaultAll = false } = {}) {
+export function useAdminCenterFilter(centers = [], {
+  valueAsId = false,
+  defaultAll = false,
+  requireSelection = false,
+} = {}) {
   const [selection, setSelection] = useState(null);
   const [lastCenterId, setLastCenterId] = useState(readLastCenterId);
   const sortedCenters = useMemo(
@@ -50,7 +54,9 @@ export function useAdminCenterFilter(centers = [], { valueAsId = false, defaultA
       center.name === selection
     )
     : null;
-  const defaultFilterCenter = defaultAll || !defaultCenter
+  const defaultFilterCenter = requireSelection
+    ? ''
+    : defaultAll || !defaultCenter
     ? ALL_CENTERS
     : valueAsId
       ? defaultCenter.id

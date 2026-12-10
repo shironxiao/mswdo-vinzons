@@ -645,7 +645,7 @@ export default function Reports() {
   const {
     filterCenter: selectedCenterId,
     setFilterCenter: setSelectedCenterId,
-  } = useAdminCenterFilter(centers, { valueAsId: true });
+  } = useAdminCenterFilter(centers, { valueAsId: true, requireSelection: true });
   const { households, refresh: refreshHouseholds } = useHouseholds(centers, {
     fetchAll: true,
     pollingIntervalMs: ADMIN_POLLING_INTERVAL_MS,
@@ -699,17 +699,11 @@ export default function Reports() {
     };
   }, []);
 
-  const selectedCenter = centers.find((center) => center.id === selectedCenterId) || centers[0];
-  const eventCenterIds = useMemo(() => [...new Set([
-    ...placements
-      .filter((placement) => placement.event_id === selectedEvent?.id)
-      .map((placement) => placement.center_id),
-    ...(selectedEvent?.status === 'Active'
-      ? households
-        .filter((household) => household.evacueeStatus === 'Active' && household.centerId)
-        .map((household) => household.centerId)
-      : []),
-  ].filter(Boolean))].sort(), [placements, selectedEvent?.id, selectedEvent?.status, households]);
+  const selectedCenter = centers.find((center) => center.id === selectedCenterId) || null;
+  const eventCenterIds = useMemo(
+    () => selectedCenter?.id ? [selectedCenter.id] : [],
+    [selectedCenter?.id]
+  );
   const {
     logs: monitoringLogs,
     loading: monitoringLogsLoading,
@@ -1021,6 +1015,7 @@ export default function Reports() {
                 setReportPage(1);
               }}
             >
+              <option value="" disabled>Select a center</option>
               {centers.map((center) => (
                 <option key={center.id} value={center.id}>{center.displayName || center.name}</option>
               ))}
@@ -1034,7 +1029,7 @@ export default function Reports() {
                 setBarangayName(event.target.value);
                 setReportPage(1);
               }}
-              disabled={centerAssignmentsLoading || assignedBarangaysForCenter.length <= 1}
+              disabled={!selectedCenter || centerAssignmentsLoading || assignedBarangaysForCenter.length <= 1}
             >
               {centerAssignmentsLoading ? (
                 <option value="">Loading assigned barangays...</option>
@@ -1140,7 +1135,9 @@ export default function Reports() {
             )}
           </div>
           <span>
-            {centerHouseholds.length} {centerHouseholds.length === 1 ? 'family' : 'families'} • {centerEvacueesCount} people
+            {selectedCenter
+              ? `${centerHouseholds.length} ${centerHouseholds.length === 1 ? 'family' : 'families'} • ${centerEvacueesCount} people`
+              : 'Select a center to view totals'}
           </span>
         </div>
         <div className="dromic-meta-grid">
@@ -1178,7 +1175,9 @@ export default function Reports() {
               {dromicRows.length === 0 ? (
                 <tr>
                   <td colSpan={DROMIC_COLUMN_COUNT}>
-                    {monitoringLogsLoading
+                    {!selectedCenter
+                      ? 'Select an evacuation center to display report data.'
+                      : monitoringLogsLoading
                       ? 'Loading monitoring log data...'
                       : centerEvacueesAll.length === 0
                       ? 'No evacuee households are placed at this center for the current operation.'
