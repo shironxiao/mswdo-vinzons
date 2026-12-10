@@ -609,6 +609,7 @@ export function ProfileSelectSheet({
   selectImmediately = false,
   title,
   otherMaxLength = 100,
+  autoFocusSearch = true,
   onSelect,
   onClose,
 }) {
@@ -660,7 +661,7 @@ export function ProfileSelectSheet({
             placeholder={`Search ${optionValues.length} options...`}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            autoFocus
+            autoFocus={autoFocusSearch}
           />
           {searchQuery && (
             <button type="button" className="vin-center-picker-clear-btn"

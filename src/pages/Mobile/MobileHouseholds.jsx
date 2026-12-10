@@ -1540,6 +1540,8 @@ export default function MobileHouseholds() {
   const [showFormCategoryPicker, setShowFormCategoryPicker] = useState(null); // null | { target: 'head' } | { target: 'member', index: number }
   const [showFormProfilePicker, setShowFormProfilePicker] = useState(null);
   const [showMemberAssistancePicker, setShowMemberAssistancePicker] = useState(null);
+  const [showMemberDraftProfilePicker, setShowMemberDraftProfilePicker] = useState(null);
+  const [showMemberRoomPicker, setShowMemberRoomPicker] = useState(null);
   const [showGenderPicker, setShowGenderPicker] = useState(null);
   const [showFormChoicePicker, setShowFormChoicePicker] = useState(null);
   const [showYesNoPicker, setShowYesNoPicker] = useState(null);
@@ -1558,7 +1560,7 @@ export default function MobileHouseholds() {
     barangay: '', purok: '', headOccupation: '',
     center: '',
     room: 'Unassigned', vulnerabilities: [], members: [],
-    monthlyIncome: '',
+    monthlyIncome: '0',
     hasWorkedDole: null, doleEmploymentYear: '',
     hasReceivedGovernmentAssistance: null, govAssistanceAvailed: [],
     governmentAssistanceYear: '', hasReceivedReliefAssistance: null,
@@ -1830,7 +1832,7 @@ export default function MobileHouseholds() {
       head: '', headFirstName: '', headMiddleName: '', headLastName: '',
       age: '', sex: 'Male', barangay: '', purok: '', headOccupation: '',
       center: defaultCenter, room: defaultRoom?.name || 'Unassigned',
-      vulnerabilities: [], members: [], monthlyIncome: '',
+      vulnerabilities: [], members: [], monthlyIncome: '0',
       hasWorkedDole: null, doleEmploymentYear: '',
       hasReceivedGovernmentAssistance: null, govAssistanceAvailed: [],
       governmentAssistanceYear: '', hasReceivedReliefAssistance: null,
@@ -1859,6 +1861,9 @@ export default function MobileHouseholds() {
     setActiveForm({
       ...emptyForm,
       ...restoredForm,
+      monthlyIncome: restoredForm?.monthlyIncome == null || restoredForm.monthlyIncome === ''
+        ? '0'
+        : restoredForm.monthlyIncome,
       members: Array.isArray(restoredForm?.members) ? restoredForm.members : [],
     });
     setModalMode('register');
@@ -2132,7 +2137,7 @@ export default function MobileHouseholds() {
       occupation: '',
       room: '',
       vulnerabilities: [],
-      monthlyIncome: '',
+      monthlyIncome: '0',
       hasWorkedDole: null,
       doleEmploymentYear: '',
       hasReceivedGovernmentAssistance: null,
@@ -2185,6 +2190,17 @@ export default function MobileHouseholds() {
   };
   const setYesNoValue = (target, index, field, choice) => {
     const value = choice === '' ? null : choice === 'Yes';
+    if (target === 'memberDraft') {
+      setMemberDraft((prev) => prev ? ({
+        ...prev,
+        [field]: value,
+        ...(field === 'hasWorkedDole' && value !== true ? { doleEmploymentYear: '' } : {}),
+        ...(field === 'hasReceivedGovernmentAssistance' && value !== true
+          ? { govAssistanceAvailed: [], governmentAssistanceYear: '' }
+          : {}),
+      }) : prev);
+      return;
+    }
     const prefix = target === 'head' ? 'head' : `member-${index}`;
     clearValidationError(`${prefix}.${field}`);
     if (value !== true) {
@@ -2218,11 +2234,30 @@ export default function MobileHouseholds() {
     });
   };
   const getYesNoChoice = ({ target, index, field }) => {
-    const value = target === 'head'
-      ? activeForm[field]
-      : activeForm.members[index]?.[field];
+    const value = target === 'memberDraft'
+      ? memberDraft?.[field]
+      : target === 'head'
+        ? activeForm[field]
+        : activeForm.members[index]?.[field];
     return value == null ? '' : value ? 'Yes' : 'No';
   };
+
+  const getMemberRoomOptions = () => [
+    {
+      id: 'Same as Household',
+      name: 'Same as Household',
+      description: `Use ${activeForm.room || 'Unassigned'}`,
+    },
+    ...(((activeForm.centerId && centerRooms?.[activeForm.centerId]) || []).map((room) => {
+      const value = room.name || room.id;
+      return {
+        id: value,
+        name: value,
+        capacity: room.capacity,
+        occupied: room.occupied || 0,
+      };
+    })),
+  ];
 
   const refreshHouseholdSection = async () => {
     const refreshTasks = [refreshHouseholds()];
@@ -2908,7 +2943,7 @@ export default function MobileHouseholds() {
                   </ValidatedMobileField>
                 </div>
                 <div className="vin-mob-input-group">
-                  <label className="vin-mob-input-label" htmlFor="mobile-other-income-source">OTHER SOURCE OF INCOME</label>
+                  <label className="vin-mob-input-label" htmlFor="mobile-other-income-source">OTHER SOURCE OF INCOME (OPTIONAL)</label>
                   <input id="mobile-other-income-source" type="text" maxLength={200}
                     placeholder="Other source of income" className="vin-mob-select"
                     value={activeForm.otherIncomeSource}
@@ -3022,25 +3057,15 @@ export default function MobileHouseholds() {
                   </div>
                   <div className="vin-mob-input-group">
                     <span className="vin-mob-input-label">ASSIGNED ROOM (OPTIONAL)</span>
-                    <select
+                    <button
+                      type="button"
                       className="vin-mob-select"
-                      value={m.room ?? ''}
-                      onChange={(e) => {
-                        const u = [...activeForm.members];
-                        u[idx] = { ...u[idx], room: e.target.value };
-                        setActiveForm({ ...activeForm, members: u });
-                      }}
+                      style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', textAlign: 'left' }}
+                      onClick={() => setShowMemberRoomPicker({ target: 'member', index: idx })}
                     >
-                      <option value="">Same as Household ({activeForm.room || 'Unassigned'})</option>
-                      {((activeForm.centerId && centerRooms?.[activeForm.centerId]) || []).map((r) => {
-                        const val = r.name || r.id;
-                        return (
-                          <option key={r.dbId || r.id} value={val}>
-                            {formatRoomLabel(val)} ({r.occupied}/{r.capacity})
-                          </option>
-                        );
-                      })}
-                    </select>
+                      {m.room ? formatRoomLabel(m.room) : `Same as Household (${activeForm.room || 'Unassigned'})`}
+                      <ChevronDown size={14} />
+                    </button>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 8 }}>
                     <span className="vin-mob-input-label">MEMBER PROFILE</span>
@@ -3141,7 +3166,7 @@ export default function MobileHouseholds() {
                       </ValidatedMobileField>
                     </div>
                     <div className="vin-mob-input-group">
-                      <label className="vin-mob-input-label" htmlFor={`mobile-member-other-income-${idx}`}>OTHER SOURCE OF INCOME</label>
+                      <label className="vin-mob-input-label" htmlFor={`mobile-member-other-income-${idx}`}>OTHER SOURCE OF INCOME (OPTIONAL)</label>
                       <input id={`mobile-member-other-income-${idx}`} type="text" maxLength={200}
                         placeholder="Other source of income" className="vin-mob-select" value={m.otherIncomeSource || ''}
                         onChange={(e) => setActiveForm((prev) => ({
@@ -3256,14 +3281,14 @@ export default function MobileHouseholds() {
                 </div>
                 <div className="vin-mob-input-group">
                   <label className="vin-mob-input-label">SEX</label>
-                  <select
+                  <button
+                    type="button"
                     className="vin-mob-select"
-                    value={memberDraft.sex}
-                    onChange={(e) => setMemberDraft((prev) => ({ ...prev, sex: e.target.value }))}
+                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', textAlign: 'left' }}
+                    onClick={() => setShowGenderPicker({ target: 'memberDraft' })}
                   >
-                    <option value="Female">Female</option>
-                    <option value="Male">Male</option>
-                  </select>
+                    {memberDraft.sex || 'Select gender'}<ChevronDown size={14} />
+                  </button>
                 </div>
                 <div className="vin-mob-input-group">
                   <label className="vin-mob-input-label">VULNERABILITY</label>
@@ -3295,48 +3320,39 @@ export default function MobileHouseholds() {
 
               <div className="vin-mob-input-group">
                 <label className="vin-mob-input-label">RELATIONSHIP TO HOUSEHOLD HEAD</label>
-                <select
+                <button
+                  type="button"
                   className="vin-mob-select"
-                  value={memberDraft.relationship}
-                  onChange={(e) => setMemberDraft((prev) => ({ ...prev, relationship: e.target.value }))}
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', textAlign: 'left' }}
+                  onClick={() => setShowFormChoicePicker({ target: 'memberDraft', field: 'relationship' })}
                 >
-                  {HOUSEHOLD_RELATIONSHIPS.map((rel) => (
-                    <option key={rel} value={rel}>{rel}</option>
-                  ))}
-                </select>
+                  {memberDraft.relationship || 'Select relationship'}<ChevronDown size={14} />
+                </button>
               </div>
 
               <div className="vin-mob-input-group">
                 <label className="vin-mob-input-label">OCCUPATION</label>
-                <select
+                <button
+                  type="button"
                   className="vin-mob-select"
-                  value={memberDraft.occupation}
-                  onChange={(e) => setMemberDraft((prev) => ({ ...prev, occupation: e.target.value }))}
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', textAlign: 'left' }}
+                  onClick={() => setShowFormChoicePicker({ target: 'memberDraft', field: 'occupation' })}
                 >
-                  <option value="">Select occupation (optional)</option>
-                  {OCCUPATION_OPTIONS.map((occ) => (
-                    <option key={occ} value={occ}>{occ}</option>
-                  ))}
-                </select>
+                  {memberDraft.occupation || 'Select occupation (optional)'}<ChevronDown size={14} />
+                </button>
               </div>
 
               <div className="vin-mob-input-group">
                 <label className="vin-mob-input-label">ASSIGNED ROOM (OPTIONAL)</label>
-                <select
+                <button
+                  type="button"
                   className="vin-mob-select"
-                  value={memberDraft.room ?? ''}
-                  onChange={(e) => setMemberDraft((prev) => ({ ...prev, room: e.target.value }))}
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', textAlign: 'left' }}
+                  onClick={() => setShowMemberRoomPicker({ target: 'memberDraft' })}
                 >
-                  <option value="">Same as Household ({activeForm.room || 'Unassigned'})</option>
-                  {((activeForm.centerId && centerRooms?.[activeForm.centerId]) || []).map((r) => {
-                    const val = r.name || r.id;
-                    return (
-                      <option key={r.dbId || r.id} value={val}>
-                        {formatRoomLabel(val)} ({r.occupied}/{r.capacity})
-                      </option>
-                    );
-                  })}
-                </select>
+                  {memberDraft.room ? formatRoomLabel(memberDraft.room) : `Same as Household (${activeForm.room || 'Unassigned'})`}
+                  <ChevronDown size={14} />
+                </button>
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 4 }}>
@@ -3357,22 +3373,15 @@ export default function MobileHouseholds() {
 
                 <div className="vin-mob-input-group">
                   <label className="vin-mob-input-label">WORKED IN DOLE BEFORE?</label>
-                  <select
+                  <button
+                    type="button"
                     className="vin-mob-select"
-                    value={memberDraft.hasWorkedDole == null ? '' : memberDraft.hasWorkedDole ? 'yes' : 'no'}
-                    onChange={(e) => {
-                      const val = e.target.value === '' ? null : e.target.value === 'yes';
-                      setMemberDraft((prev) => ({
-                        ...prev,
-                        hasWorkedDole: val,
-                        doleEmploymentYear: val ? prev.doleEmploymentYear : '',
-                      }));
-                    }}
+                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', textAlign: 'left' }}
+                    onClick={() => setShowYesNoPicker({ target: 'memberDraft', field: 'hasWorkedDole', title: 'Worked in DOLE before?' })}
                   >
-                    <option value="">Select yes or no</option>
-                    <option value="yes">Yes</option>
-                    <option value="no">No</option>
-                  </select>
+                    {memberDraft.hasWorkedDole == null ? 'Select yes or no' : memberDraft.hasWorkedDole ? 'Yes' : 'No'}
+                    <ChevronDown size={14} />
+                  </button>
                 </div>
 
                 {memberDraft.hasWorkedDole === true && (
@@ -3393,23 +3402,15 @@ export default function MobileHouseholds() {
 
                 <div className="vin-mob-input-group">
                   <label className="vin-mob-input-label">GOVERNMENT ASSISTANCE RECEIVED?</label>
-                  <select
+                  <button
+                    type="button"
                     className="vin-mob-select"
-                    value={memberDraft.hasReceivedGovernmentAssistance == null ? '' : memberDraft.hasReceivedGovernmentAssistance ? 'yes' : 'no'}
-                    onChange={(e) => {
-                      const val = e.target.value === '' ? null : e.target.value === 'yes';
-                      setMemberDraft((prev) => ({
-                        ...prev,
-                        hasReceivedGovernmentAssistance: val,
-                        govAssistanceAvailed: val ? prev.govAssistanceAvailed : [],
-                        governmentAssistanceYear: val ? prev.governmentAssistanceYear : '',
-                      }));
-                    }}
+                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', textAlign: 'left' }}
+                    onClick={() => setShowYesNoPicker({ target: 'memberDraft', field: 'hasReceivedGovernmentAssistance', title: 'Government assistance received?' })}
                   >
-                    <option value="">Select yes or no</option>
-                    <option value="yes">Yes</option>
-                    <option value="no">No</option>
-                  </select>
+                    {memberDraft.hasReceivedGovernmentAssistance == null ? 'Select yes or no' : memberDraft.hasReceivedGovernmentAssistance ? 'Yes' : 'No'}
+                    <ChevronDown size={14} />
+                  </button>
                 </div>
 
                 {memberDraft.hasReceivedGovernmentAssistance === true && (
@@ -3430,22 +3431,19 @@ export default function MobileHouseholds() {
 
                 <div className="vin-mob-input-group">
                   <label className="vin-mob-input-label">RECEIVED ANY RELIEF ASSISTANCE?</label>
-                  <select
+                  <button
+                    type="button"
                     className="vin-mob-select"
-                    value={memberDraft.hasReceivedReliefAssistance == null ? '' : memberDraft.hasReceivedReliefAssistance ? 'yes' : 'no'}
-                    onChange={(e) => {
-                      const val = e.target.value === '' ? null : e.target.value === 'yes';
-                      setMemberDraft((prev) => ({ ...prev, hasReceivedReliefAssistance: val }));
-                    }}
+                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', textAlign: 'left' }}
+                    onClick={() => setShowYesNoPicker({ target: 'memberDraft', field: 'hasReceivedReliefAssistance', title: 'Received any relief assistance?' })}
                   >
-                    <option value="">Select yes or no</option>
-                    <option value="yes">Yes</option>
-                    <option value="no">No</option>
-                  </select>
+                    {memberDraft.hasReceivedReliefAssistance == null ? 'Select yes or no' : memberDraft.hasReceivedReliefAssistance ? 'Yes' : 'No'}
+                    <ChevronDown size={14} />
+                  </button>
                 </div>
 
                 <div className="vin-mob-input-group">
-                  <label className="vin-mob-input-label">OTHER SOURCE OF INCOME</label>
+                  <label className="vin-mob-input-label">OTHER SOURCE OF INCOME (OPTIONAL)</label>
                   <input
                     type="text"
                     maxLength={200}
@@ -3458,16 +3456,14 @@ export default function MobileHouseholds() {
 
                 <div className="vin-mob-input-group">
                   <label className="vin-mob-input-label">FLOOD DEPTH</label>
-                  <select
+                  <button
+                    type="button"
                     className="vin-mob-select"
-                    value={memberDraft.floodDepthLevel ?? ''}
-                    onChange={(e) => setMemberDraft((prev) => ({ ...prev, floodDepthLevel: e.target.value }))}
+                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', textAlign: 'left' }}
+                    onClick={() => setShowMemberDraftProfilePicker('floodDepthLevel')}
                   >
-                    <option value="">Select flood depth</option>
-                    {(HOUSEHOLD_PROFILE_OPTIONS.floodDepthLevel || []).map((opt) => (
-                      <option key={opt} value={opt}>{opt}</option>
-                    ))}
-                  </select>
+                    {memberDraft.floodDepthLevel || 'Select flood depth'}<ChevronDown size={14} />
+                  </button>
                 </div>
 
                 <div className="vin-mob-input-group">
@@ -3703,6 +3699,7 @@ export default function MobileHouseholds() {
           options={HOUSEHOLD_PROFILE_OPTIONS[showFormProfilePicker]}
           multiple={showFormProfilePicker === 'govAssistanceAvailed'}
           selectImmediately={showFormProfilePicker === 'floodDepthLevel'}
+          autoFocusSearch={showFormProfilePicker !== 'floodDepthLevel'}
           title={{
             govAssistanceAvailed: 'Select Government Assistance',
             floodDepthLevel: 'Select Flood Depth',
@@ -3738,16 +3735,61 @@ export default function MobileHouseholds() {
           onClose={() => setShowMemberAssistancePicker(null)}
         />
       )}
+      {showMemberDraftProfilePicker && (
+        <ProfileSelectSheet
+          selected={memberDraft?.[showMemberDraftProfilePicker]}
+          options={HOUSEHOLD_PROFILE_OPTIONS[showMemberDraftProfilePicker] || []}
+          selectImmediately
+          autoFocusSearch={false}
+          title={showMemberDraftProfilePicker === 'floodDepthLevel' ? 'Select Flood Depth' : 'Select Option'}
+          onSelect={(value) => setMemberDraft((prev) => prev ? ({
+            ...prev,
+            [showMemberDraftProfilePicker]: value,
+          }) : prev)}
+          onClose={() => setShowMemberDraftProfilePicker(null)}
+        />
+      )}
+      {showMemberRoomPicker && (
+        <RoomSelectSheet
+          selected={showMemberRoomPicker.target === 'memberDraft'
+            ? (memberDraft?.room || 'Same as Household')
+            : (activeForm.members[showMemberRoomPicker.index]?.room || 'Same as Household')}
+          centerName={activeForm.center}
+          centersList={centers}
+          roomOptions={getMemberRoomOptions()}
+          showAllOption={false}
+          onSelect={(value) => {
+            const room = value === 'Same as Household' ? '' : value;
+            if (showMemberRoomPicker.target === 'memberDraft') {
+              setMemberDraft((prev) => prev ? ({ ...prev, room }) : prev);
+            } else {
+              setActiveForm((prev) => ({
+                ...prev,
+                members: prev.members.map((member, index) => (
+                  index === showMemberRoomPicker.index ? { ...member, room } : member
+                )),
+              }));
+            }
+          }}
+          onClose={() => setShowMemberRoomPicker(null)}
+        />
+      )}
       {showGenderPicker && (
         <GenderSelectSheet
-          selected={showGenderPicker.target === 'member'
-            ? activeForm.members[showGenderPicker.index]?.sex
-            : activeForm.sex}
-          title={showGenderPicker.target === 'member'
-            ? `Gender for ${activeForm.members[showGenderPicker.index]?.name || `Member #${showGenderPicker.index + 1}`}`
-            : 'Select Household Head Gender'}
+          selected={showGenderPicker.target === 'memberDraft'
+            ? memberDraft?.sex
+            : showGenderPicker.target === 'member'
+              ? activeForm.members[showGenderPicker.index]?.sex
+              : activeForm.sex}
+          title={showGenderPicker.target === 'memberDraft'
+            ? 'Select Member Gender'
+            : showGenderPicker.target === 'member'
+              ? `Gender for ${activeForm.members[showGenderPicker.index]?.name || `Member #${showGenderPicker.index + 1}`}`
+              : 'Select Household Head Gender'}
           onSelect={(sex) => {
-            if (showGenderPicker.target === 'member') {
+            if (showGenderPicker.target === 'memberDraft') {
+              setMemberDraft((prev) => prev ? ({ ...prev, sex }) : prev);
+            } else if (showGenderPicker.target === 'member') {
               setActiveForm((prev) => ({
                 ...prev,
                 members: prev.members.map((member, index) =>
@@ -3779,7 +3821,9 @@ export default function MobileHouseholds() {
         <ChoiceSelectSheet
           selected={showFormChoicePicker.target === 'head'
             ? activeForm[showFormChoicePicker.field]
-            : activeForm.members[showFormChoicePicker.index]?.[showFormChoicePicker.field]}
+            : showFormChoicePicker.target === 'memberDraft'
+              ? memberDraft?.[showFormChoicePicker.field]
+              : activeForm.members[showFormChoicePicker.index]?.[showFormChoicePicker.field]}
           options={
             showFormChoicePicker.field === 'relationship'
               ? HOUSEHOLD_RELATIONSHIPS
@@ -3796,6 +3840,8 @@ export default function MobileHouseholds() {
           onSelect={(value) => {
             if (showFormChoicePicker.target === 'head') {
               setActiveForm((prev) => ({ ...prev, [showFormChoicePicker.field]: value }));
+            } else if (showFormChoicePicker.target === 'memberDraft') {
+              setMemberDraft((prev) => prev ? ({ ...prev, [showFormChoicePicker.field]: value }) : prev);
             } else {
               setActiveForm((prev) => ({
                 ...prev,
