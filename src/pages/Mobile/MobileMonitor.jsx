@@ -114,7 +114,7 @@ export default function MobileMonitor() {
     centers.find((center) =>
       center.displayName === assignedCenter || center.name === assignedCenter
     )?.id || null;
-  const { households, loading: loadingHouseholds, isLoadingMore: loadingMoreHouseholds, refresh: refreshHouseholds, setHouseholds } = useHouseholds(centers, { centerId: activeCenterId, evacueeStatus: 'Active', fetchAll: !activeCenterId, pollingIntervalMs: 300000, forceInitialFetch: true });
+  const { households, loading: loadingHouseholds, refresh: refreshHouseholds, setHouseholds } = useHouseholds(centers, { centerId: activeCenterId, evacueeStatus: 'Active', fetchAll: !activeCenterId, pollingIntervalMs: 300000, forceInitialFetch: true });
   const { activeEvent } = useActiveEvent();
   const { placements, refresh: refreshPlacements } = useEventRoomPlacements(
     activeEvent?.id,
@@ -1021,9 +1021,6 @@ export default function MobileMonitor() {
           <p className="vin-mob-subtitle">
             {records.filter((r) => r.status === 'Present' || r.status === 'Recorded').length} Present •{' '}
             {records.filter((r) => r.stubIssued).length}/{records.length} Relief Distributed
-            {(loadingHouseholds || loadingMoreHouseholds) && (
-              <span style={{ color: '#6d28d9', fontWeight: 700 }}> • Loading...</span>
-            )}
           </p>
         </div>
         <button
