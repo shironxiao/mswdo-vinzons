@@ -1990,13 +1990,26 @@ export async function createHousehold(formData, centersList = [], eventId = null
     centerId = found ? found.id : null;
   }
 
-  const stubCode = formData.stubCode || `STB-${String(Date.now()).slice(-6)}`;
-  const householdCode = formData.householdCode || `HH-${String(Date.now()).slice(-4)}`;
   const hasRoomName = Boolean(
     formData.room &&
     String(formData.room).trim().toLowerCase() !== 'unassigned'
   );
+  const selectedCenter = centersList.find((center) => center.id === centerId);
+  const centerName = selectedCenter?.displayName || selectedCenter?.name || formData.center || 'Unassigned Center';
+  let localRoomId = null;
+  if (centerId && hasRoomName) {
+    try {
+      const localRoom = await db.rooms
+        .where('centerId')
+        .equals(centerId)
+        .filter((room) => String(room.name || '').trim().toLowerCase() === String(formData.room).trim().toLowerCase())
+        .first();
+      localRoomId = localRoom?.id || null;
+    } catch {}
+  }
 
+  const stubCode = formData.stubCode || `STB-${String(Date.now()).slice(-6)}`;
+  const householdCode = formData.householdCode || `HH-${String(Date.now()).slice(-4)}`;
   // Handle Offline Mode directly
   if (!isOnline()) {
     const tempId = `temp-hh-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -2014,7 +2027,10 @@ export async function createHousehold(formData, centersList = [], eventId = null
       status: centerId && hasRoomName ? 'Evacuated' : 'Not Active',
       vulnerabilities: Array.isArray(formData.vulnerabilities) ? formData.vulnerabilities : [],
       centerId,
-      roomId: null,
+      center: centerName,
+      roomId: localRoomId,
+      room: hasRoomName ? formData.room : 'Unassigned',
+      familyCount: 1 + (Array.isArray(formData.members) ? formData.members.length : 0),
       stubCode,
       stubIssued: false,
       stubIssuedAt: null,
@@ -2034,7 +2050,7 @@ export async function createHousehold(formData, centersList = [], eventId = null
         householdCode,
         stubCode,
         centerId,
-        roomId: null,
+        roomId: localRoomId,
       });
     } catch (e) {
       console.warn('Could not save offline household locally:', e);
@@ -2180,7 +2196,10 @@ export async function createHousehold(formData, centersList = [], eventId = null
       status: centerId && hasRoomName ? 'Evacuated' : 'Not Active',
       vulnerabilities: Array.isArray(formData.vulnerabilities) ? formData.vulnerabilities : [],
       centerId,
-      roomId: null,
+      center: centerName,
+      roomId: localRoomId,
+      room: hasRoomName ? formData.room : 'Unassigned',
+      familyCount: 1 + (Array.isArray(formData.members) ? formData.members.length : 0),
       stubCode,
       stubIssued: false,
       stubIssuedAt: null,
@@ -2200,7 +2219,7 @@ export async function createHousehold(formData, centersList = [], eventId = null
         householdCode,
         stubCode,
         centerId,
-        roomId: null,
+        roomId: localRoomId,
       });
     } catch {}
 

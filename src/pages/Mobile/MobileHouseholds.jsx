@@ -2439,10 +2439,10 @@ export default function MobileHouseholds() {
                     (!item.centerId && assignedToSelectedCenter)
                   );
                   const itemCenterName = item.centerId
-                    ? item.center
+                    ? (item.center || assignedCenterObj?.displayName || assignedCenterObj?.name || 'Unassigned Center')
                     : assignedToSelectedCenter
                       ? (assignedCenterObj?.displayName || assignedCenterObj?.name || assignedCenter || item.center)
-                      : item.center;
+                      : (item.center || 'Unassigned Center');
                   const itemRoom = getHouseholdRoomLabel(item, centers);
                   const needsRoom = isHouseholdNeedsRoom(item);
 
@@ -2472,7 +2472,7 @@ export default function MobileHouseholds() {
                             <span className="vin-mob-sub-dot">•</span>
                             <span className={isAtSelectedStation ? 'vin-mob-sub-current-station' : 'vin-mob-sub-other-center'}>
                               <Building2 size={13} style={{ display: 'inline', marginRight: 4, verticalAlign: '-2px' }} />
-                              {itemCenterName.split(' ').slice(0, 2).join(' ')}
+                              {String(itemCenterName).split(' ').slice(0, 2).join(' ')}
                             </span>
                           </div>
                           <div className="vin-mob-head-badges">
