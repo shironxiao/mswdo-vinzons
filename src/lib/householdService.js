@@ -2049,6 +2049,7 @@ export async function createHousehold(formData, centersList = [], eventId = null
         tempId,
         householdCode,
         stubCode,
+        eventId,
         centerId,
         roomId: localRoomId,
       });
@@ -2218,6 +2219,7 @@ export async function createHousehold(formData, centersList = [], eventId = null
         tempId,
         householdCode,
         stubCode,
+        eventId,
         centerId,
         roomId: localRoomId,
       });

@@ -23,6 +23,7 @@ import {
 import { fetchBarangayEvacuationAssignments } from './barangayEvacuationAssignments.js';
 import { cacheEvacuationCenters } from './evacuationCenters.js';
 import { normalizeMonitoringLog, notifyMonitoringLogsChanged } from './monitoringService.js';
+import { getCachedActiveEvent } from './evacuationEventService.js';
 
 let isSyncing = false;
 let lastSyncError = null;
@@ -222,6 +223,42 @@ export async function flushPendingMutations() {
             .from('household_members')
             .insert(memberRows);
           if (memberInsertError) throw memberInsertError;
+        }
+
+        // Online registration also creates an operation-scoped placement.
+        // Without it, a synced household exists in the masterlist but is
+        // missing from the active center, monitoring, and relief views.
+        if (insertedH.center_id && roomId) {
+          const cachedEvent = getCachedActiveEvent();
+          const eventId = payload.eventId || (
+            cachedEvent?.status === 'Active' && cachedEvent.id !== 'default-active-event'
+              ? cachedEvent.id
+              : null
+          );
+          let existingPlacementQuery = supabase
+            .from('room_placements')
+            .select('id')
+            .eq('household_id', insertedH.id)
+            .eq('center_id', insertedH.center_id)
+            .eq('room_id', roomId)
+            .eq('status', 'Evacuated');
+          existingPlacementQuery = eventId
+            ? existingPlacementQuery.eq('event_id', eventId)
+            : existingPlacementQuery.is('event_id', null);
+          const { data: existingPlacements, error: placementLookupError } = await existingPlacementQuery.limit(1);
+          if (placementLookupError) throw placementLookupError;
+
+          if (!existingPlacements?.length) {
+            const { error: placementInsertError } = await supabase.from('room_placements').insert({
+              household_id: insertedH.id,
+              center_id: insertedH.center_id,
+              room_id: roomId,
+              event_id: eventId,
+              status: 'Evacuated',
+              check_in_at: new Date().toISOString(),
+            });
+            if (placementInsertError) throw placementInsertError;
+          }
         }
 
         // Update local Dexie record to replace temp id with server id

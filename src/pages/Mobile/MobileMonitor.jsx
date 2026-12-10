@@ -2015,8 +2015,16 @@ export default function MobileMonitor() {
                   </button>
                   <button
                     type="button"
-                    className="vin-btn-cancel"
-                    style={{ flex: 1, padding: '12px', borderRadius: 12, fontWeight: 700 }}
+                    style={{
+                      flex: 1,
+                      padding: '12px',
+                      borderRadius: 12,
+                      border: 'none',
+                      background: 'linear-gradient(135deg, #7c3aed 0%, #6b21a8 100%)',
+                      color: '#ffffff',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
                     disabled={isDecamping}
                     onClick={() => setReliefScanModal(null)}
                   >
