@@ -638,6 +638,40 @@ export async function pullCloudData(options = {}) {
       }));
 
       await db.households.bulkPut(localRows);
+
+      // A normal bulkPut only inserts or updates rows. It never removes a
+      // household that was deleted remotely, so old evacuees could reappear
+      // from Dexie the next time Monitor is opened offline. Reconcile a
+      // center-scoped pull (or an unscoped pull below its 500-row limit) when
+      // the response is known to be complete.
+      const completePull = centerId && centerId !== 'all'
+        ? hhData.length < 1000
+        : !centerId && hhData.length < 500;
+      if (completePull) {
+        const cloudIds = new Set(hhData.map((row) => String(row.id)));
+        const pending = await getPendingMutations();
+        const protectedIds = new Set();
+        pending.forEach((mutation) => {
+          const payload = mutation.payload || {};
+          if (mutation.type === 'DELETE_HOUSEHOLD') return;
+          [payload.householdId, payload.id, payload.tempId].forEach((id) => {
+            if (id != null) protectedIds.add(String(id));
+          });
+        });
+        const cachedRows = centerId && centerId !== 'all'
+          ? await db.households.where('centerId').equals(centerId).toArray()
+          : await db.households.toArray();
+        const staleIds = cachedRows
+          .filter((row) => !cloudIds.has(String(row.id)) && !protectedIds.has(String(row.id)))
+          .map((row) => row.id);
+        if (staleIds.length) {
+          await db.households.bulkDelete(staleIds);
+          await db.household_details.bulkDelete(staleIds);
+          await Promise.all(staleIds.map((id) =>
+            db.monitoring_logs.where('householdId').equals(id).delete()
+          ));
+        }
+      }
     }
 
     // Record last sync timestamp
