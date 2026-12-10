@@ -67,8 +67,10 @@ function getMonitoringMembers(household) {
         id,
         key: id || `${householdId}-member-${index}`,
         name,
-        categories: typeof member === 'object' && member && member.vulnerabilities
-          ? (Array.isArray(member.vulnerabilities) ? member.vulnerabilities : [member.vulnerabilities])
+        categories: typeof member === 'object' && member && (member.categories || member.vulnerabilities)
+          ? (Array.isArray(member.categories || member.vulnerabilities)
+            ? (member.categories || member.vulnerabilities)
+            : [member.categories || member.vulnerabilities])
           : [],
         isHead: Boolean(
           member?.isHead ||
@@ -507,18 +509,34 @@ export default function MobileMonitor() {
   }, [historyFamily, centerLogs]);
 
   const openMonitoringSheet = (family) => {
-    setActiveFamily(family);
+    const householdId = family.householdId || family.id;
+    const safeMembers = getMonitoringMembers(family).map((member, index) => ({
+      ...member,
+      key: member.key || `${householdId || 'household'}-member-${index}`,
+      name: String(member.name || '').trim(),
+      categories: Array.isArray(member.categories) ? member.categories : [],
+    })).filter((member) => member.name);
+    const safeFamily = {
+      ...family,
+      householdId,
+      name: String(family.name || family.headName || 'Household'),
+      center: String(family.center || 'Unassigned Center'),
+      room: String(family.room || 'Unassigned'),
+      members: safeMembers,
+    };
+    setActiveFamily(safeFamily);
     const now = new Date();
     const currentTimeStr = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
 
     // Look up previous log for this family if any
-    const prevLog = centerLogs.find((l) => l.householdId === (family.householdId || family.id));
+    const prevLog = centerLogs.find((l) => String(l.householdId) === String(householdId));
     const initAttendance = {};
     const initTimes = {};
     const initRoomSelections = {};
 
-    family.members.forEach((member) => {
-      const prevMem = prevLog?.membersAttendance?.find((item) => (
+    safeMembers.forEach((member) => {
+      const attendanceRows = Array.isArray(prevLog?.membersAttendance) ? prevLog.membersAttendance : [];
+      const prevMem = attendanceRows.find((item) => (
         item && typeof item === 'object' && (
           (member.id && item.member_id === member.id) ||
           ((!member.id || !item.member_id) && item.name === member.name)
@@ -606,14 +624,16 @@ export default function MobileMonitor() {
           member,
         };
       });
-      await updateHouseholdMemberRoomAssignments(
-        householdId,
-        memberRooms.map(({ memberId, roomId, roomName }) => ({
+      const persistedMemberRoomAssignments = memberRooms
+        .filter(({ memberId }) => memberId)
+        .map(({ memberId, roomId, roomName }) => ({
           memberId,
           roomId: isHouseholdDeparting ? null : roomId,
           roomName: isHouseholdDeparting ? null : roomName,
-        }))
-      );
+        }));
+      if (persistedMemberRoomAssignments.length > 0) {
+        await updateHouseholdMemberRoomAssignments(householdId, persistedMemberRoomAssignments);
+      }
 
       if (isHouseholdDeparting) {
         const household = centerHouseholds.find((item) => item.id === householdId);
