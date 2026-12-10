@@ -431,11 +431,15 @@ export default function MobileMonitor() {
     (isAllCenters ? (filterCenter !== 'All Centers' ? 1 : 0) : (filterRoom !== 'All Rooms' ? 1 : 0));
 
   const filtered = records.filter((r) => {
+    const familyName = String(r.name || '');
+    const centerName = String(r.center || '');
+    const roomName = String(r.room || '');
+    const roomNameList = Array.isArray(r.roomNames) ? r.roomNames : [];
     const matchSearch =
-      r.name.toLowerCase().includes(search.toLowerCase()) ||
-      r.center.toLowerCase().includes(search.toLowerCase()) ||
-      r.room.toLowerCase().includes(search.toLowerCase()) ||
-      r.roomNames.some((roomName) => roomName.toLowerCase().includes(search.toLowerCase()));
+      familyName.toLowerCase().includes(search.toLowerCase()) ||
+      centerName.toLowerCase().includes(search.toLowerCase()) ||
+      roomName.toLowerCase().includes(search.toLowerCase()) ||
+      roomNameList.some((name) => String(name || '').toLowerCase().includes(search.toLowerCase()));
     const matchStatus =
       filterStatus === 'All' ||
       (filterStatus === 'Present' && (r.status === 'Present' || r.status === 'Recorded')) ||
@@ -451,7 +455,7 @@ export default function MobileMonitor() {
       ? (filterCenter === 'All Centers' || isCenterMatch(r.center, filterCenter, centers))
       : (
         filterRoom === 'All Rooms' ||
-        r.roomNames.some((roomName) => roomName === filterRoom || `Room ${roomName}` === filterRoom)
+        roomNameList.some((name) => name === filterRoom || `Room ${name}` === filterRoom)
       );
     return matchSearch && matchStatus && matchRelief && matchCenter && matchRoom;
   });
@@ -529,7 +533,7 @@ export default function MobileMonitor() {
     const currentTimeStr = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
 
     // Look up previous log for this family if any
-    const prevLog = centerLogs.find((l) => String(l.householdId) === String(householdId));
+    const prevLog = (Array.isArray(centerLogs) ? centerLogs : []).find((l) => String(l?.householdId) === String(householdId));
     const initAttendance = {};
     const initTimes = {};
     const initRoomSelections = {};
@@ -692,7 +696,7 @@ export default function MobileMonitor() {
             center: familyToSave.center,
             room: familyToSave.room,
           },
-          ...currentLogs.filter((log) => log.id !== newLog.id),
+          ...(Array.isArray(currentLogs) ? currentLogs : []).filter((log) => log.id !== newLog.id),
         ]);
       }
       setAttendanceOverrides((prev) => ({
@@ -1343,7 +1347,7 @@ export default function MobileMonitor() {
                     borderRadius: 999,
                   }}
                 >
-                  {activeFamily.evacueeStatusRaw?.toLowerCase() === 'returned home' ? 'Returned Home' : 'Decamped'}
+                  {String(activeFamily.evacueeStatusRaw || '').toLowerCase() === 'returned home' ? 'Returned Home' : 'Decamped'}
                 </span>
               ) : (
                 <button
@@ -1452,10 +1456,10 @@ export default function MobileMonitor() {
               </button>
             </div>
 
-            {activeFamily.members.map((member, memberIndex) => {
+            {(Array.isArray(activeFamily.members) ? activeFamily.members : []).map((member, memberIndex) => {
               const selectedRoomId = memberRoomSelections[member.key] ?? '';
-              const centerObj = centers.find((c) => c.id === activeFamily.centerId || c.name === activeFamily.center || c.displayName === activeFamily.center);
-              const centerRoomList = (centerObj?.rooms || []).filter((room) => room.dbId);
+              const centerObj = (Array.isArray(centers) ? centers : []).find((c) => c.id === activeFamily.centerId || c.name === activeFamily.center || c.displayName === activeFamily.center);
+              const centerRoomList = (Array.isArray(centerObj?.rooms) ? centerObj.rooms : []).filter((room) => room?.dbId);
               const selectedRoomIsListed = centerRoomList.some((room) => room.dbId === selectedRoomId);
               const roomFieldId = `member-room-${member.key}`;
               const categories = (Array.isArray(member.categories) ? member.categories : [])
