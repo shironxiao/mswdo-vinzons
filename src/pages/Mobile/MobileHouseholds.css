@@ -239,9 +239,6 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .vin-mob-member-top {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) auto !important;
-  }
 }
 
 .vin-hh-scan-error {

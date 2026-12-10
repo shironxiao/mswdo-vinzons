@@ -2938,7 +2938,7 @@ export default function MobileHouseholds() {
               </div>
               {activeForm.members.map((m, idx) => (
                 <div key={idx} className="vin-mob-member-box">
-                  <div className="vin-mob-member-top" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr)) auto', gap: 6 }}>
+                  <div className="vin-mob-member-top">
                     <ValidatedMobileField type="text" placeholder="First name" aria-label={`Member ${idx + 1} first name`} className="vin-mob-select"
                       field={`member-${idx}.firstName`} errors={validationErrors}
                       value={m.firstName ?? ''} onChange={(e) => setMemberNamePart(idx, 'firstName', e.target.value)}
@@ -2946,15 +2946,16 @@ export default function MobileHouseholds() {
                     <input type="text" placeholder="Middle" aria-label={`Member ${idx + 1} middle name`} className="vin-mob-select"
                       value={m.middleName ?? ''} onChange={(e) => setMemberNamePart(idx, 'middleName', e.target.value)}
                       style={{ padding: '8px', minWidth: 0 }} />
-                    <ValidatedMobileField type="text" placeholder="Last name" aria-label={`Member ${idx + 1} last name`} className="vin-mob-select"
-                      field={`member-${idx}.lastName`} errors={validationErrors}
-                      value={m.lastName ?? ''} onChange={(e) => setMemberNamePart(idx, 'lastName', e.target.value)}
-                      style={{ padding: '8px', minWidth: 0 }} />
-                    <button type="button" onClick={() => removeMember(idx)}
-                      style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#dc2626', cursor: 'pointer', padding: '6px 10px', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '.75rem', fontWeight: 700 }}>
-                      <Trash2 size={14} />
-                      <span>Delete</span>
-                    </button>
+                    <div className="vin-mob-member-last-name-wrap">
+                      <ValidatedMobileField type="text" placeholder="Last name" aria-label={`Member ${idx + 1} last name`} className="vin-mob-select"
+                        field={`member-${idx}.lastName`} errors={validationErrors}
+                        value={m.lastName ?? ''} onChange={(e) => setMemberNamePart(idx, 'lastName', e.target.value)}
+                        style={{ padding: '8px 34px 8px 8px', minWidth: 0 }} />
+                      <button type="button" className="vin-mob-member-delete-btn" onClick={() => removeMember(idx)}
+                        aria-label={`Delete family member ${idx + 1}`} title="Delete member">
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.3fr', gap: 8 }}>
                     <ValidatedMobileField type="number" placeholder="Age" className="vin-mob-select" value={m.age}

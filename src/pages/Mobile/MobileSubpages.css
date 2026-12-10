@@ -318,9 +318,31 @@
 }
 
 .vin-mob-member-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 6px;
+}
+
+.vin-mob-member-last-name-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.vin-mob-member-delete-btn {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid #fecaca;
+  border-radius: 7px;
+  background: #fef2f2;
+  color: #dc2626;
+  cursor: pointer;
 }
 
 .vin-mob-add-member-btn {
