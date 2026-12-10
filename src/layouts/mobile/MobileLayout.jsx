@@ -228,7 +228,20 @@ export default function MobileLayout({ children }) {
                   Review records
                 </button>
               )}
-              <button type="button" onClick={() => setAutoSyncResult(null)} style={{ border: '1px solid #cbd5e1', borderRadius: 8, padding: '9px 14px', background: '#fff', color: '#475569', fontWeight: 700 }}>
+              <button
+                type="button"
+                onClick={() => setAutoSyncResult(null)}
+                style={{
+                  minWidth: 96,
+                  minHeight: 50,
+                  border: `1px solid ${autoSyncResult.failures?.length ? '#cbd5e1' : '#15803d'}`,
+                  borderRadius: 8,
+                  padding: '12px 18px',
+                  background: autoSyncResult.failures?.length ? '#fff' : '#15803d',
+                  color: autoSyncResult.failures?.length ? '#475569' : '#fff',
+                  fontWeight: 700,
+                }}
+              >
                 Done
               </button>
             </div>

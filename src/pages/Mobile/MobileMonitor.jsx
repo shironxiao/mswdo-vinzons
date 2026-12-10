@@ -2279,9 +2279,6 @@ export default function MobileMonitor() {
                     : 'Log Record'}
                 </span>
               </div>
-              <button type="button" className="vin-mob-sheet-close" onClick={() => setSelectedLogDetails(null)}>
-                <X size={18} />
-              </button>
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 6 }}>

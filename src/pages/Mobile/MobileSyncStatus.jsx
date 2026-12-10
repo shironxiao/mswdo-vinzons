@@ -96,6 +96,8 @@ export default function MobileSyncStatus() {
         type: res.failures?.length ? 'warning' : 'success',
         text: res.failures?.length
           ? `${flushedCount} record(s) synced; ${res.failures.length} record(s) need review below.`
+          : res.discarded > 0
+          ? `${flushedCount} record(s) synced. Removed ${res.discarded} obsolete offline change(s) for households that are no longer stored on this device.`
           : flushedCount > 0
           ? `Uploaded ${flushedCount} pending offline record(s) and synced with cloud!`
           : 'Database is up to date with Supabase cloud.',

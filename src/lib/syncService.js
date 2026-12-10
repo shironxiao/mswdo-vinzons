@@ -35,6 +35,46 @@ function notifySyncState() {
   }
 }
 
+function replaceValueDeep(value, oldId, newId) {
+  if (value === oldId) return newId;
+  if (Array.isArray(value)) return value.map((item) => replaceValueDeep(item, oldId, newId));
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+    key,
+    replaceValueDeep(item, oldId, newId),
+  ]));
+}
+
+function findTemporaryHouseholdIds(value, found = new Set()) {
+  if (typeof value === 'string' && value.startsWith('temp-hh-')) found.add(value);
+  else if (Array.isArray(value)) value.forEach((item) => findTemporaryHouseholdIds(item, found));
+  else if (value && typeof value === 'object') {
+    Object.values(value).forEach((item) => findTemporaryHouseholdIds(item, found));
+  }
+  return found;
+}
+
+async function remapQueuedHouseholdId(pendingList, tempId, householdId, currentMutationId) {
+  for (const mutation of pendingList) {
+    if (mutation.id <= currentMutationId || mutation.type === 'CREATE_HOUSEHOLD') continue;
+    if (!findTemporaryHouseholdIds(mutation.payload).has(tempId)) continue;
+
+    const nextPayload = replaceValueDeep(mutation.payload, tempId, householdId);
+    mutation.payload = nextPayload;
+    await db.pending_mutations.update(mutation.id, { payload: nextPayload });
+  }
+
+  const localDetails = await db.household_details.get(tempId).catch(() => null);
+  if (localDetails) {
+    await db.household_details.delete(tempId);
+    await db.household_details.put({ ...localDetails, id: householdId });
+  }
+  await db.monitoring_logs.where('householdId').equals(tempId)
+    .modify((row) => { row.householdId = householdId; });
+  await db.relief_goods_stubs.where('household_id').equals(tempId)
+    .modify((row) => { row.household_id = householdId; });
+}
+
 /**
  * Push pending local mutations to Supabase in FIFO order
  */
@@ -45,9 +85,43 @@ export async function flushPendingMutations() {
   if (pendingList.length === 0) return { flushed: 0, pending: 0 };
 
   let flushedCount = 0;
+  let discardedCount = 0;
   const failures = [];
 
+  // Remove orphaned edits from older app sessions. A temporary household ID
+  // is only valid while its CREATE_HOUSEHOLD mutation (and local row) exist.
+  // Once both are gone, retrying these edits can only fail UUID validation.
+  const queuedCreates = new Set(pendingList
+    .filter((mutation) => mutation.type === 'CREATE_HOUSEHOLD')
+    .map((mutation) => String(mutation.payload?.tempId || '')));
+  for (const mutation of pendingList) {
+    if (mutation.type === 'CREATE_HOUSEHOLD') continue;
+    const referencedTempIds = findTemporaryHouseholdIds(mutation.payload);
+    for (const tempId of referencedTempIds) {
+      const mappedId = await getSyncMeta(`household_id_map:${tempId}`);
+      if (mappedId) {
+        await remapQueuedHouseholdId(pendingList, tempId, mappedId, 0);
+        mutation.payload = replaceValueDeep(mutation.payload, tempId, mappedId);
+        await db.pending_mutations.update(mutation.id, { payload: mutation.payload });
+      }
+    }
+  }
+
+  for (const mutation of pendingList) {
+    if (mutation.type === 'CREATE_HOUSEHOLD') continue;
+    const tempRefs = [...findTemporaryHouseholdIds(mutation.payload)];
+    if (!tempRefs.length) continue;
+    const hasLiveReference = await Promise.all(tempRefs.map(async (tempId) => (
+      queuedCreates.has(tempId) || Boolean(await db.households.get(tempId).catch(() => null))
+    )));
+    if (!hasLiveReference.some(Boolean)) {
+      await removePendingMutation(mutation.id);
+      discardedCount += 1;
+    }
+  }
+
   for (const item of pendingList) {
+    if (!await db.pending_mutations.get(item.id)) continue;
     try {
       const { type, payload } = item;
 
@@ -97,6 +171,11 @@ export async function flushPendingMutations() {
           .single();
 
         if (hError) throw hError;
+
+        if (payload.tempId) {
+          await setSyncMeta(`household_id_map:${payload.tempId}`, insertedH.id);
+          await remapQueuedHouseholdId(pendingList, payload.tempId, insertedH.id, item.id);
+        }
 
         // Upsert household profile
         await supabase.from('household_profiles').upsert(
@@ -545,7 +624,7 @@ export async function flushPendingMutations() {
   }
 
   notifySyncQueueChanged();
-  return { flushed: flushedCount, pending: await getPendingMutationsCount(), failures };
+  return { flushed: flushedCount, discarded: discardedCount, pending: await getPendingMutationsCount(), failures };
 }
 
 /**
@@ -748,6 +827,7 @@ export async function syncNow(options = {}) {
     return {
       status: 'success',
       flushed: pushResult.flushed,
+      discarded: pushResult.discarded || 0,
       pending: pushResult.pending,
       failures: pushResult.failures || [],
       pulled: pullResult.success,
