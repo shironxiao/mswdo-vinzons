@@ -1005,8 +1005,31 @@ export default function MobileSettings() {
                 : 'Auto-sync mode will upload queued offline changes automatically when the device reconnects.'}
             </p>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
-              <button type="button" onClick={() => setPendingSyncMode(null)} style={{ border: '1px solid #cbd5e1', borderRadius: 8, padding: '9px 14px', background: '#fff', color: '#475569', fontWeight: 700 }}>Cancel</button>
-              <button type="button" className="vin-mob-sheet-submit-btn" onClick={confirmSyncMode}>Confirm</button>
+              <button
+                type="button"
+                onClick={() => setPendingSyncMode(null)}
+                style={{
+                  flex: 1,
+                  minHeight: 50,
+                  boxSizing: 'border-box',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: 8,
+                  padding: '12px 14px',
+                  background: '#fff',
+                  color: '#475569',
+                  fontWeight: 700,
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="vin-mob-sheet-submit-btn"
+                onClick={confirmSyncMode}
+                style={{ flex: 1, minHeight: 50, boxSizing: 'border-box', marginTop: 0 }}
+              >
+                Confirm
+              </button>
             </div>
           </section>
         </div>
