@@ -290,16 +290,25 @@ export function getEventRoomPlacementsWithHouseholdFallback(
       .map((placement) => placement.household_id)
   );
   const directPlacements = households
-    .filter((household) => (
-      household.evacueeStatus === 'Active' &&
-      household.centerId &&
-      (
-        (household.roomId && household.room && household.room.trim().toLowerCase() !== 'unassigned') ||
-        household.hasAssignedMemberRoom ||
-        household.members?.some((member) => member.roomId || member.room_id)
-      ) &&
-      !placedHouseholdIds.has(household.id)
-    ))
+    .filter((household) => {
+      const householdStatus = String(household.evacueeStatus || '').trim().toLowerCase();
+      const hasActiveHouseholdStatus = [
+        'active',
+        'present',
+        'for follow-up',
+        'transferred',
+      ].includes(householdStatus);
+      return (
+        hasActiveHouseholdStatus &&
+        household.centerId &&
+        (
+          (household.roomId && household.room && household.room.trim().toLowerCase() !== 'unassigned') ||
+          household.hasAssignedMemberRoom ||
+          household.members?.some((member) => member.roomId || member.room_id)
+        ) &&
+        !placedHouseholdIds.has(household.id)
+      );
+    })
     .map((household) => ({
       household_id: household.id,
       center_id: household.centerId,

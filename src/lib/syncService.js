@@ -631,7 +631,10 @@ export async function pullCloudData(options = {}) {
     const { data: hhData, error: hhErr } = await hhQuery;
 
     if (!hhErr && Array.isArray(hhData)) {
-      const cachedHouseholds = await db.households.bulkGet(hhData.map((row) => row.id));
+      const [cachedHouseholds, cachedRooms] = await Promise.all([
+        db.households.bulkGet(hhData.map((row) => row.id)),
+        db.rooms.bulkGet(hhData.map((row) => row.room_id)),
+      ]);
       const localRows = hhData.map((h, index) => ({
         // The lightweight sync query does not include members or profile
         // fields. Keep those richer fields from an offline center download
@@ -649,8 +652,16 @@ export async function pullCloudData(options = {}) {
         centerId: h.center_id,
         center: h.center?.name || 'Unassigned Center',
         roomId: h.room_id,
-        room: h.room?.room_name || 'Unassigned',
-        evacueeStatus: h.evacuee_status,
+        room: h.room?.room_name || cachedRooms[index]?.name || cachedHouseholds[index]?.room || 'Unassigned',
+        // Database statuses such as "Present" are valid active-monitoring
+        // states too. Normalize an assigned household to Active so offline
+        // Center occupancy fallback includes it after a sync.
+        evacueeStatus: ['Decamped', 'Returned Home'].includes(String(h.evacuee_status || '').trim())
+          ? String(h.evacuee_status).trim()
+          : (h.center_id && (h.room_id || cachedHouseholds[index]?.members?.some((member) => member.roomId || member.room_id)))
+            ? 'Active'
+            : 'Not Active',
+        evacueeStatusRaw: h.evacuee_status || '',
         status: h.evacuee_status === 'Active' ? 'Evacuated' : 'Decamped',
         vulnerabilities: h.vulnerabilities || [],
         stubIssued: Boolean(h.stub_issued),
