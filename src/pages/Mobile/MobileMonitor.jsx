@@ -99,6 +99,7 @@ function getMonitoringMembers(household) {
         key: `${householdId}-head`,
         name: headName,
         isHead: true,
+        categories: [],
         roomId: household.roomId || null,
         roomName: household.room || null,
       });
@@ -1437,7 +1438,7 @@ export default function MobileMonitor() {
               const centerRoomList = (centerObj?.rooms || []).filter((room) => room.dbId);
               const selectedRoomIsListed = centerRoomList.some((room) => room.dbId === selectedRoomId);
               const roomFieldId = `member-room-${member.key}`;
-              const categories = member.categories
+              const categories = (Array.isArray(member.categories) ? member.categories : [])
                 .map((category) => String(category).trim())
                 .filter((category) => category && category.toLowerCase() !== 'none');
               return (
