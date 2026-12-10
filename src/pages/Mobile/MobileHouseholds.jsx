@@ -209,6 +209,7 @@ function StubIssuancePanel({ household, households, centers, onClose }) {
       (householdHeadName && memberName === householdHeadName)
     );
   });
+  const totalFamilyMembers = members.length + 1;
   const householdCategories = getMemberCategoryText(household?.vulnerabilities);
   const duplicates = members
     .map((m) => {
@@ -269,7 +270,7 @@ function StubIssuancePanel({ household, households, centers, onClose }) {
           </div>
           <div className="vin-hh-stub-meta">
             <div><span className="vin-mob-field-label">ROOM</span><div>{getHouseholdRoomLabel(household, centers)}</div></div>
-            <div><span className="vin-mob-field-label">MEMBERS</span><div>{household.familyCount}</div></div>
+            <div><span className="vin-mob-field-label">MEMBERS</span><div>{totalFamilyMembers}</div></div>
             <div><span className="vin-mob-field-label">BARANGAY</span><div>{household.barangay || 'Unassigned'}</div></div>
             <div><span className="vin-mob-field-label">PUROK / SITIO</span><div>{household.purok || 'Unassigned'}</div></div>
             <div>
