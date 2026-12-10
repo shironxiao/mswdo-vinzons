@@ -176,6 +176,16 @@ export default function MobileMonitor() {
     householdStatus: 'Present',
     remarks: '',
   });
+  const removeDepartedHouseholdFromMonitor = (householdId) => {
+    setHouseholds((current) => current.filter(
+      (household) => String(household.id) !== String(householdId)
+    ));
+    setAttendanceOverrides((current) => {
+      const next = { ...current };
+      delete next[householdId];
+      return next;
+    });
+  };
   useEffect(() => {
     const handleMemberRoomsChanged = (event) => {
       const { householdId, assignments } = event.detail || {};
@@ -625,6 +635,7 @@ export default function MobileMonitor() {
           ? activeEvent.id
           : null;
         await decampHousehold(householdId, eventId, terminalStatus);
+        removeDepartedHouseholdFromMonitor(householdId);
       }
 
       const savedLog = await recordMonitoringLog({
@@ -2550,6 +2561,7 @@ export default function MobileMonitor() {
                       ? activeEvent.id
                       : null;
                     await decampHousehold(hh.id, eventId, 'Returned Home');
+                    removeDepartedHouseholdFromMonitor(hh.id);
                     await recordReturnedHomeLog(
                       hh,
                       hh.centerId || targetHh.centerId,
@@ -2633,6 +2645,7 @@ export default function MobileMonitor() {
                       ? activeEvent.id
                       : null;
                     await decampHousehold(hh.id, eventId, 'Returned Home');
+                    removeDepartedHouseholdFromMonitor(hh.id);
                     await recordReturnedHomeLog(
                       hh,
                       hh.centerId || activeFamily.centerId,

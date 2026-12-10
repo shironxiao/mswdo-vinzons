@@ -1830,7 +1830,7 @@ export function useEventRoomPlacements(eventId, {
     : roomPlacementsCache.get(cacheKey)?.data || [];
   const [placementLoadState, setPlacementLoadState] = useState(() => ({
     cacheKey,
-    loading: true,
+    loading: isOnline(),
     ready: false,
   }));
   const placementsLoading = placementLoadState.cacheKey !== cacheKey || placementLoadState.loading;
@@ -1843,6 +1843,15 @@ export function useEventRoomPlacements(eventId, {
     if (!eventId || eventId === 'default-active-event') {
       setPlacementState({ cacheKey, data: [] });
       setPlacementLoadState({ cacheKey, loading: false, ready: true });
+      return;
+    }
+
+    // Placements are fetched from Supabase and are not required to display
+    // offline occupancy: cached household room assignments provide that
+    // fallback. Avoid waiting for a network timeout whenever Centers mounts
+    // without a connection.
+    if (!isOnline()) {
+      setPlacementLoadState({ cacheKey, loading: false, ready: false });
       return;
     }
 
