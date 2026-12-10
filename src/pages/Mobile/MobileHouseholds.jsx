@@ -196,7 +196,19 @@ function getHouseholdRoomLabel(household, centers) {
    Household Details & QR Panel
    ────────────────────────────────────────────── */
 function StubIssuancePanel({ household, households, centers, onClose }) {
-  const members = Array.isArray(household?.members) ? household.members : [];
+  const householdHeadName = String(household?.name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const members = (Array.isArray(household?.members) ? household.members : []).filter((member) => {
+    const memberName = getMobileMemberName(member).replace(/\s+/g, ' ').toLowerCase();
+    const relationship = String(
+      member?.relationship || member?.relationshipToHead || member?.relationship_to_head || ''
+    ).trim().toLowerCase();
+    return !(
+      member?.isHead ||
+      member?.is_household_head ||
+      relationship === 'head' ||
+      (householdHeadName && memberName === householdHeadName)
+    );
+  });
   const householdCategories = getMemberCategoryText(household?.vulnerabilities);
   const duplicates = members
     .map((m) => {
@@ -215,7 +227,7 @@ function StubIssuancePanel({ household, households, centers, onClose }) {
     <div className="vin-mob-sheet-overlay" onClick={onClose}>
       <div className="vin-mob-sheet-content" onClick={(e) => e.stopPropagation()}>
         <div className="vin-mob-sheet-header">
-          <h2 className="vin-mob-sheet-title">Household Details &amp; QR</h2>
+          <h2 className="vin-mob-sheet-title">Household Details</h2>
           <button type="button" className="vin-mob-sheet-close" onClick={onClose}><X size={18} /></button>
         </div>
 
