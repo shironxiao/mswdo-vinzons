@@ -40,6 +40,13 @@ function getCenterAndRoom(row, centers) {
   };
 }
 
+function isCurrentEvacueeHousehold(household) {
+  const status = String(
+    household?.evacueeStatusRaw || household?.evacueeStatus || household?.status || ''
+  ).trim().toLowerCase();
+  return ['active', 'present', 'for follow-up', 'transferred'].includes(status);
+}
+
 async function loadOfflineDashboardActivities(centerId, centers) {
   const [households, monitoringEntries, reliefStubs] = await Promise.all([
     db.households.where('centerId').equals(centerId).toArray(),
@@ -154,6 +161,7 @@ export default function MobileDashboard() {
   });
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const activityRequestSequence = useRef(0);
+  const metricsRequestSequence = useRef(0);
 
   // Fast, lightweight counts queried directly via Supabase HEAD requests
   const [metrics, setMetrics] = useState({
@@ -171,6 +179,8 @@ export default function MobileDashboard() {
 
   // Load lightweight exact HEAD counts scoped to the assigned center, with Dexie fallback
   const loadScopedMetrics = useCallback(async () => {
+    const requestId = ++metricsRequestSequence.current;
+    setMetrics((previous) => ({ ...previous, loading: true }));
     if (!activeCenterId) {
       setMetrics({
         householdsCount: 0,
@@ -184,9 +194,11 @@ export default function MobileDashboard() {
     // If offline, directly read from local Dexie database
     if (!isOnline()) {
       try {
-        const hhLocal = await db.households.where('centerId').equals(activeCenterId).count();
+        const centerHouseholds = await db.households.where('centerId').equals(activeCenterId).toArray();
+        const hhLocal = centerHouseholds.filter(isCurrentEvacueeHousehold).length;
         const stubsLocal = await db.households.where('centerId').equals(activeCenterId).filter((household) => Boolean(household.stubIssued)).count();
         const monLocal = await db.monitoring_logs.where('centerId').equals(activeCenterId).count();
+        if (requestId !== metricsRequestSequence.current) return;
         setMetrics({
           householdsCount: hhLocal,
           stubsCount: stubsLocal,
@@ -204,7 +216,9 @@ export default function MobileDashboard() {
       let stubsQuery = supabase.from('households').select('id', { count: 'exact', head: true }).eq('stub_issued', true);
       let monQuery = supabase.from('monitoring_logs').select('id', { count: 'exact', head: true });
 
-      householdsQuery = householdsQuery.eq('center_id', activeCenterId);
+      householdsQuery = householdsQuery
+        .eq('center_id', activeCenterId)
+        .in('evacuee_status', ['Active', 'Present', 'For Follow-up', 'Transferred']);
       stubsQuery = stubsQuery.eq('center_id', activeCenterId);
       monQuery = monQuery.eq('center_id', activeCenterId);
 
@@ -212,6 +226,7 @@ export default function MobileDashboard() {
       const metricError = householdsRes.error || stubsRes.error || monRes.error;
       if (metricError) throw metricError;
 
+      if (requestId !== metricsRequestSequence.current) return;
       setMetrics({
         householdsCount: householdsRes.count ?? 0,
         stubsCount: stubsRes.count ?? 0,
@@ -221,9 +236,11 @@ export default function MobileDashboard() {
     } catch (err) {
       console.warn('Error loading dashboard scoped metrics, falling back to Dexie:', err);
       try {
-        const hhLocal = await db.households.where('centerId').equals(activeCenterId).count();
+        const centerHouseholds = await db.households.where('centerId').equals(activeCenterId).toArray();
+        const hhLocal = centerHouseholds.filter(isCurrentEvacueeHousehold).length;
         const stubsLocal = await db.households.where('centerId').equals(activeCenterId).filter((household) => Boolean(household.stubIssued)).count();
         const monLocal = await db.monitoring_logs.where('centerId').equals(activeCenterId).count();
+        if (requestId !== metricsRequestSequence.current) return;
         setMetrics({
           householdsCount: hhLocal,
           stubsCount: stubsLocal,
@@ -231,7 +248,9 @@ export default function MobileDashboard() {
           loading: false,
         });
       } catch {
-        setMetrics((prev) => ({ ...prev, loading: false }));
+        if (requestId === metricsRequestSequence.current) {
+          setMetrics((prev) => ({ ...prev, loading: false }));
+        }
       }
     }
   }, [activeCenterId]);
@@ -628,8 +647,8 @@ export default function MobileDashboard() {
           title="View Station Families in Monitor"
         >
           <div className="vin-mob-icon-box green"><Home size={22} /></div>
-          <div className="vin-mob-metric-val">{metrics.householdsCount}</div>
-          <div className="vin-mob-metric-lbl">{assignedCenterObj ? 'Station Families' : 'Households'}</div>
+          <div className="vin-mob-metric-val">{metrics.loading ? '…' : metrics.householdsCount}</div>
+          <div className="vin-mob-metric-lbl">{assignedCenterObj ? 'Active Families' : 'Active Households'}</div>
         </div>
 
         {/* Card 2: Center Rooms & Capacity */}
@@ -655,7 +674,7 @@ export default function MobileDashboard() {
           title="View Issued Stubs in Monitor"
         >
           <div className="vin-mob-icon-box yellow"><Ticket size={22} /></div>
-          <div className="vin-mob-metric-val">{metrics.stubsCount}</div>
+          <div className="vin-mob-metric-val">{metrics.loading ? '…' : metrics.stubsCount}</div>
           <div className="vin-mob-metric-lbl">Stubs Issued</div>
         </div>
 
@@ -669,7 +688,7 @@ export default function MobileDashboard() {
           <div className="vin-mob-icon-box mint">
             <Activity size={22} />
           </div>
-          <div className="vin-mob-metric-val">{metrics.monitoringCount}</div>
+          <div className="vin-mob-metric-val">{metrics.loading ? '…' : metrics.monitoringCount}</div>
           <div className="vin-mob-metric-lbl">Attendance Logs</div>
         </div>
       </div>
